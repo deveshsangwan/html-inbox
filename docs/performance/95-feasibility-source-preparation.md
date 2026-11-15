@@ -527,5 +527,41 @@ manual test change was needed; the wake insertion and new anchor matcher both su
 See [the integration scope and proposed validation](95-ownership-integration-2026-11-15.md).
 All stack-line literals, original390 input, manifests/grants and610-only timer
 exception remain HISTORICAL and must not be run/rebound on this source. The two
-cross-layer test gaps remain unapplied source proposals. No build/test or other
-runtime ran, no new-head benefit/CI/readiness is claimed, and push is held for root.
+cross-layer designs are now applied as the exact source-approved five cases below.
+No build/test or other runtime ran, no new-head benefit/CI/readiness is claimed,
+and push is held for root.
+
+## Approved ownership test source application
+
+Root approved the exact candidate SHA256
+`d8c1f4ed166d22a3e5e32081cc7b6231260d1bd514a2410632c05c8952ef2aac`
+on integration commit `c0bc34d0ab9a49bc6f3b6678dd3eb8d46fd336c8`.
+It is copied without edits or a mode change to the existing scheduling test.
+Four reader/device by full-refresh/explicit-admission cases and one real quarantine
+maintenance case remain UNEXECUTED. Existing tests keep their original bodies,
+errors and bounds. New cases use existing scheduling hooks with real production
+deadlines, positive entry/pending checks, and unconditional release and joining.
+No production, observer, classifier or controller changed.
+
+The final root source disposition is SHA256
+`48e8f3142240cad9da59632ce3c4f561aad6b53521378e5601f48b98a7aeb0a1`.
+Its disclosed initial serialization error occurred before root writes; the final
+file was read and verified before this application. Static copy/hash/source
+checks provide no compiler, runtime, cleanup, native-remount or performance credit.
+The earlier integration note and ignored proposal retain their original
+pre-application scope. Their test exclusion is superseded only by this exact
+source application, not by execution authority.
+
+The ignored 16-file validation plan now includes these five cases in the existing
+schedule suite. Bundle remains conditional on root's separate command/cache
+decision. Read-only inspection found seven NCC `.cache` files: three have nlink59
+and four nlink2, all mode0664. None is a private single-link file. The seven
+`.cache.js` companions each have nlink59. No cache bytes, links or modes were
+changed. No bundle or cache workaround ran.
+
+LOCAL is free after owner94's preflight stop. Push and every runtime command remain
+held pending a separate root decision. Parent08d's 16 green hosted jobs are
+separate evidence; all shared historical failures remain unresolved. Historical
+compiled literals, private390 input, archives, grants and the 610-only timer
+exception are unchanged and inapplicable to new-source diagnosis without a
+separately reviewed binding. No new-head benefit or readiness claim is made.

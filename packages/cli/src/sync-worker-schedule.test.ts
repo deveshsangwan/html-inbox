@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import fs, { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import platformTest, { type TestContext } from "node:test";
 import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
 import * as lifecycle from "./sync-lifecycle";
+import { maintainSyncIdentity } from "./sync-maintenance";
+import * as runtimeConfig from "./sync-runtime-config";
 import { SYNC_HISTORY_UNAVAILABLE, type SyncRoute } from "./sync-model";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { routeAuthorization } from "./sync-reconciliation";
@@ -23,7 +25,7 @@ function gate() {
   return { promise, release };
 }
 
-async function fixture(t: TestContext, temporary = false) {
+async function fixture(t: TestContext, temporary = false, options: { realWallClock?: boolean } = {}) {
   const home = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-scheduler-")));
   const releases: (() => void)[] = [];
   let close = async () => {};
@@ -36,7 +38,9 @@ async function fixture(t: TestContext, temporary = false) {
   await store.enroll();
   await store.setWorkerEnabled(true);
   const clock = { wall: Date.now(), monotonic: 0 };
-  t.mock.method(Date, "now", () => clock.wall);
+  if (!options.realWallClock) {
+    t.mock.method(Date, "now", () => clock.wall);
+  }
   t.mock.timers.enable({ apis: ["setInterval"] });
   const events: string[] = [];
   const worker = await startOwnedSyncWorker(home, { temporary, testHooks: {
@@ -92,6 +96,223 @@ test("idle clock observations avoid snapshots and empty outboxes retain periodic
   assert.equal(f.passes(), initialPasses);
   await f.advance(25_000);
   assert.equal(f.passes(), initialPasses + 1, "periodic reconciliation is independent of outbox contents");
+});
+
+
+for (const change of ["reader-identity", "device"] as const) {
+  for (const trigger of ["full-refresh", "explicit-run"] as const) {
+    test(`${change} cannot bypass ${trigger} or ordinary communication with an unchanged ledger stamp`, { timeout: 15_000 }, async (t) => {
+      const f = await fixture(t, false, { realWallClock: true });
+      const route = await f.route();
+      await f.worker.tick();
+      let callbacks = 0;
+      await f.store.startCommunication(routeAuthorization(route), () => { callbacks += 1; });
+      assert.equal(callbacks, 1, "the same authority reaches the healthy communication callback");
+      await f.advance(4750);
+
+      const ledgerPath = path.join(f.home, "sync", "ledger.json");
+      const before = await readFile(ledgerPath);
+      const stampFields = ["dev", "ino", "size", "mtimeNs", "ctimeNs", "mode", "uid", "gid", "nlink"] as const;
+      const stamp = await lstat(ledgerPath, { bigint: true });
+      const identityPath = path.join(f.home, "instance-id");
+      const identity = await readFile(identityPath, "utf8");
+      const replacement = change === "reader-identity" ? randomUUID() : identity;
+      if (change === "reader-identity") {
+        await writeFile(identityPath, replacement);
+      } else {
+        const originalLstat = fs.lstat;
+        t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
+          const info = await originalLstat(...args);
+          if (args[0] === f.home) {
+            const device = info.dev;
+            Object.defineProperty(info, "dev", { value: typeof device === "bigint" ? device + 1n : device + 1 });
+          }
+
+          return info;
+        });
+      }
+
+      const error = change === "reader-identity" ? /Reader identity differs from managed store identity/ :
+        /Managed ownership anchor changed \(dev\); original ownership is unproven/;
+      let credentials = 0;
+      t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () => {
+        credentials += 1;
+        throw new Error("Invalid identity reached credential resolution");
+      });
+      const failures: unknown[] = [];
+      const snapshot = ManagedSyncStore.prototype.snapshot;
+      t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+        try {
+          return await snapshot.call(this);
+        } catch (failure) {
+          failures.push(failure);
+          throw failure;
+        }
+      });
+      const passes = f.passes();
+      const ticketId = randomUUID();
+      let originalFailure: unknown;
+      let hasOriginalFailure = false;
+
+      try {
+        await assert.rejects(f.store.startCommunication(routeAuthorization(route), () => { callbacks += 1; }), error);
+        assert.equal(callbacks, 1);
+        const currentStamp = await lstat(ledgerPath, { bigint: true });
+        assert.deepEqual(stampFields.map(field => currentStamp[field]), stampFields.map(field => stamp[field]));
+        assert.deepEqual(await readFile(ledgerPath), before);
+
+        if (trigger === "full-refresh") {
+          await f.advance(250);
+        } else {
+          f.worker.requestRun({ ticketId, routeIds: [route.id], deadlineAt: Date.now() + 1000, requestMs: 100 });
+          await f.worker.tick();
+        }
+        const deadline = performance.now() + 5000;
+        while (!f.events.includes("closed")) {
+          assert.ok(performance.now() < deadline, "identity failure must join fatal worker shutdown");
+          await turn();
+        }
+
+        assert.equal(failures.length, 1, "the selected scheduling path must actually validate identity");
+        assert.ok(failures[0] instanceof Error);
+        assert.match(failures[0].message, error);
+        await assert.rejects(lstat(workerPaths(f.home).lifetime), { code: "ENOENT" });
+        assert.equal(await readWorkerRecordOffline(f.home), null);
+        assert.equal(f.passes(), passes);
+        assert.equal(credentials, 0);
+        assert.equal(callbacks, 1);
+        assert.equal(f.events.includes("gap"), false);
+        assert.deepEqual(await readFile(ledgerPath), before);
+        const finalStamp = await lstat(ledgerPath, { bigint: true });
+        assert.deepEqual(stampFields.map(field => finalStamp[field]), stampFields.map(field => stamp[field]));
+        assert.equal(await readFile(identityPath, "utf8"), replacement);
+        if (trigger === "explicit-run") {
+          assert.deepEqual(f.worker.status().tickets.find(ticket => ticket.ticketId === ticketId)?.routes, []);
+        }
+      } catch (error) {
+        originalFailure = error;
+        hasOriginalFailure = true;
+        throw error;
+      } finally {
+        const [closed] = await Promise.allSettled([f.worker.close()]);
+        if (closed.status === "rejected") {
+          throw new AggregateError([...(hasOriginalFailure ? [originalFailure] : []), closed.reason], "Identity observation and cleanup failed");
+        }
+      }
+    });
+  }
+}
+
+test("identity maintenance waits for the owned scheduling observation and shutdown join", { timeout: 15_000 }, async (t) => {
+  const f = await fixture(t, false, { realWallClock: true });
+  const input = { originalBytes: Buffer.from("<!doctype html><title>Retained</title>"), title: "Retained", type: "report", sourceFileName: "retained.html" };
+  await f.store.publish(input, "retained");
+  await f.worker.tick();
+  await f.advance(4750);
+  const before = await f.store.snapshot();
+  const ledgerPath = path.join(f.home, "sync", "ledger.json");
+  const ledgerBytes = await readFile(ledgerPath);
+  for (const name of ["viewer-config.json", "tailscale-serve.json"]) {
+    await writeFile(path.join(f.home, name), "synthetic saved exposure", { mode: 0o600 });
+  }
+
+  const entered = gate();
+  const held = f.hold();
+  const snapshot = ManagedSyncStore.prototype.snapshot;
+  let selected = false;
+  let active = false;
+  t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+    if (selected || this.home !== f.home) return snapshot.call(this);
+
+    selected = true;
+    active = true;
+    entered.release();
+    try {
+      await held.promise;
+      return await snapshot.call(this);
+    } finally {
+      active = false;
+    }
+  });
+  const passes = f.passes();
+  f.clock.wall += 250;
+  f.clock.monotonic += 250;
+  const observation = f.worker.tick();
+  let maintenance: ReturnType<typeof maintainSyncIdentity> | undefined;
+  let originalFailure: unknown;
+  let hasOriginalFailure = false;
+
+  try {
+    const entryDeadline = performance.now() + 5000;
+    while (!active) {
+      assert.ok(performance.now() < entryDeadline, "the worker observation must enter its gate");
+      await turn();
+    }
+    await entered.promise;
+    maintenance = maintainSyncIdentity(f.home, before.inboxId, "quarantine");
+    let maintenanceSettled = false;
+    void maintenance.then(() => { maintenanceSettled = true; }, () => { maintenanceSettled = true; });
+    const stopDeadline = performance.now() + 5000;
+    while (f.worker.status().processState !== "stopping") {
+      if (maintenanceSettled) {
+        await maintenance;
+        assert.fail("maintenance completed before the held worker entered shutdown");
+      }
+
+      assert.ok(performance.now() < stopDeadline, "real maintenance must reach the worker stop path");
+      await turn();
+    }
+
+    const observationWindow = new AbortController();
+    try {
+      assert.equal(await Promise.race([maintenance.then(() => true), delay(1000, false, { signal: observationWindow.signal })]), false,
+        "maintenance cannot commit while the owned read is held");
+    } finally {
+      observationWindow.abort();
+    }
+    assert.equal(active, true);
+    assert.equal(maintenanceSettled, false);
+    assert.equal(f.events.includes("closed"), false);
+    assert.ok(await lstat(workerPaths(f.home).lifetime));
+    assert.equal((await readWorkerRecordOffline(f.home))?.processId, f.worker.record.processId);
+    assert.deepEqual(await readFile(ledgerPath), ledgerBytes);
+
+    held.release();
+    const result = await maintenance;
+    await Promise.all([observation, f.worker.close()]);
+    assert.equal(active, false);
+    assert.equal(result.inboxId, before.inboxId);
+    assert.equal(result.quarantined, true);
+    const after = await f.store.snapshot();
+    assert.notEqual(after.storageIncarnation, before.storageIncarnation);
+    assert.equal(after.worker.ownerQuarantined, true);
+    assert.equal(after.worker.enabled, false);
+    assert.equal(after.runtime, null);
+    assert.deepEqual((await f.store.getDocument("retained"))?.originalBytes, input.originalBytes);
+    await assert.rejects(f.store.publish(input, "blocked"), /Owner mutation blocked by incomplete migration or restore quarantine/);
+    for (const name of ["viewer.json", "viewer-config.json", "tailscale-serve.json", "viewer-start.lock"]) {
+      await assert.rejects(lstat(path.join(f.home, name)), { code: "ENOENT" });
+    }
+    for (const file of [workerPaths(f.home).record, workerPaths(f.home).lifetime, workerPaths(f.home).startup,
+      path.join(workerPaths(f.home).directory, "maintenance-claim.json")]) {
+      await assert.rejects(lstat(file), { code: "ENOENT" });
+    }
+    assert.equal(f.passes(), passes);
+    assert.equal(f.events.includes("gap"), false);
+    assert.equal(f.events.filter(event => event === "closed").length, 1);
+  } catch (error) {
+    originalFailure = error;
+    hasOriginalFailure = true;
+    throw error;
+  } finally {
+    held.release();
+    const joined = await Promise.allSettled([observation, maintenance]);
+    const closed = await Promise.allSettled([f.worker.close()]);
+    const failures = [...joined, ...closed].flatMap(result => result.status === "rejected" ? [result.reason] : []);
+    if (failures.length) {
+      throw new AggregateError([...(hasOriginalFailure ? [originalFailure] : []), ...failures], "Maintenance observation and cleanup failed");
+    }
+  }
 });
 
 test("slow ticks share one read and coalesce pending wakes into one pass", async (t) => {
