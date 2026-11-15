@@ -559,9 +559,26 @@ and four nlink2, all mode0664. None is a private single-link file. The seven
 `.cache.js` companions each have nlink59. No cache bytes, links or modes were
 changed. No bundle or cache workaround ran.
 
-LOCAL is free after owner94's preflight stop. Push and every runtime command remain
-held pending a separate root decision. Parent08d's 16 green hosted jobs are
+At this source-application checkpoint, owner94's preflight slot was released.
+That availability granted no runtime authority to this change. Push and runtime
+require a separate root decision. Parent08d's 16 green hosted jobs are
 separate evidence; all shared historical failures remain unresolved. Historical
 compiled literals, private390 input, archives, grants and the 610-only timer
 exception are unchanged and inapplicable to new-source diagnosis without a
 separately reviewed binding. No new-head benefit or readiness claim is made.
+
+## Maintenance selector correction after R2
+
+At tested01472, R2's sole admitted typecheck exited2 with TS2341 for accessing
+private ManagedSyncStore.home at test225. Clean-dist, emission and both16-file
+runtime batches remained UNRUN. Complete verified original generated state was
+preserved; the saved post-run dist is not compiled01472 output. R1/R2 originals,
+including the additive terminal correction, remain unchanged.
+
+The maintenance hook now selects only the first snapshot. Setup reads and ticks
+finish before mock installation, intervals stay controlled, and the explicit
+5000ms tick reaches the hook before maintenance begins after active/entered.
+The selected-once flag, snapshot.call(this), held read, all assertions, real
+deadlines and finally release/join are unchanged. This is source reasoning,
+not passing typecheck or runtime proof. All five new cases remain unexecuted.
+Push and runtime validation remain held for a separate root decision.

@@ -222,7 +222,8 @@ test("identity maintenance waits for the owned scheduling observation and shutdo
   let selected = false;
   let active = false;
   t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
-    if (selected || this.home !== f.home) return snapshot.call(this);
+    // Setup reads are joined, and maintenance starts after the explicit tick enters.
+    if (selected) return snapshot.call(this);
 
     selected = true;
     active = true;
