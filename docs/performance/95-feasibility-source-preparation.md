@@ -517,3 +517,15 @@ full feasibility, behavior, raw-delivery or review gate is upgraded. The request
 phase boundary question is answered at these observed/source-reviewed boundaries.
 LOCAL is FREE, the grant is consumed, and no proposal/source/binding/helper/reviewer,
 application/test/build/import/parser/version, retry or next attempt is authorized.
+
+
+## Source-only parent integration, 15 November 2026
+
+Exact parent08d5 is ordinary-merged over owner710, with ownership recovery, native
+hub filtering and incoming0.6.3 metadata/docs retained. No scheduler algorithm or
+manual test change was needed; the wake insertion and new anchor matcher both survive.
+See [the integration scope and proposed validation](95-ownership-integration-2026-11-15.md).
+All stack-line literals, original390 input, manifests/grants and610-only timer
+exception remain HISTORICAL and must not be run/rebound on this source. The two
+cross-layer test gaps remain unapplied source proposals. No build/test or other
+runtime ran, no new-head benefit/CI/readiness is claimed, and push is held for root.
