@@ -156,17 +156,22 @@ test("simultaneous push and independent pull install one row; lost final ACK res
   assert.equal(Object.keys((await f.b.store.snapshot()).records).length, 1);
 });
 
-test("current holdings receipts acknowledge one page with one ledger replacement and exact repeats replace nothing", { timeout: 30_000 }, async (t) => {
+async function pairWithHeldDocuments(t: TestContext, ids: string[]) {
   const f = await pair(t);
   // An empty pass completes trusted terminal inventory so the receiver accepts live states directly.
   assert.equal((await f.run(f.a, f.outbound)).routes[0].status, "confirmed");
   assert.equal((await f.b.store.snapshot()).routes[f.inbound.id].state, "active");
-  const ids = ["held-0", "held-1", "held-2"];
   for (const id of ids) {
     await f.a.store.publish(input, id);
     assert.notEqual((await f.b.store.apply(routeAuthorization(f.inbound), await descriptor(f.a, id), bytes)).status, "needs-body");
   }
 
+  return f;
+}
+
+test("current holdings receipts acknowledge one page with one ledger replacement and exact repeats replace nothing", { timeout: 30_000 }, async (t) => {
+  const ids = ["held-0", "held-1", "held-2"];
+  const f = await pairWithHeldDocuments(t, ids);
   const batches: { receipts: number; replacements: number }[] = [];
   const acknowledgeHoldings = f.a.store.acknowledgeHoldings.bind(f.a.store);
   f.a.store.acknowledgeHoldings = async (authorization, incarnation, members) => {
@@ -188,14 +193,46 @@ test("current holdings receipts acknowledge one page with one ledger replacement
   assert.deepEqual(batches, [{ receipts: ids.length, replacements: 1 }, { receipts: ids.length, replacements: 0 }]);
 });
 
-test("a local deletion after the inventory cut neither blocks a held sibling nor lets the old receipt confirm the tombstone", { timeout: 30_000 }, async (t) => {
-  const f = await pair(t);
-  assert.equal((await f.run(f.a, f.outbound)).routes[0].status, "confirmed");
-  assert.equal((await f.b.store.snapshot()).routes[f.inbound.id].state, "active");
-  for (const id of ["cut-current", "cut-overtaken"]) {
-    await f.a.store.publish(input, id);
-    assert.notEqual((await f.b.store.apply(routeAuthorization(f.inbound), await descriptor(f.a, id), bytes)).status, "needs-body");
+test("a receiver incarnation change before acknowledgement rejects the whole holdings page until a fresh pass", { timeout: 30_000 }, async (t) => {
+  const ids = ["held-0", "held-1"];
+  const f = await pairWithHeldDocuments(t, ids);
+  const store = f.a.store;
+  const acknowledge = store.acknowledgeHoldings.bind(store);
+  let rejection: unknown;
+  store.acknowledgeHoldings = async (auth, incarnation, members) => {
+    store.acknowledgeHoldings = acknowledge;
+    assert.ok(Array.isArray(members));
+    assert.equal(members.length, ids.length);
+
+    // Another holdings observation supersedes the last member after the real HTTPS response arrives.
+    await store.reconcileHoldings(auth, [{ originInboxId: f.outbound.sourceInboxId, originDocumentId: ids[1],
+      fingerprint: null, available: false, storageIncarnation: randomUUID() }]);
+    try {
+      await acknowledge(auth, incarnation, members);
+    } catch (error) {
+      rejection = error;
+      throw error;
+    }
+  };
+
+  const failed = await f.run(f.a, f.outbound);
+  assert.ok(rejection instanceof Error);
+  assert.match(rejection.message, /replaced receiver storage incarnation/);
+  assert.equal(failed.routes[0].status, "blocked");
+  assert.equal(failed.routes[0].pending, ids.length);
+  assert.deepEqual(Object.keys((await store.snapshot()).receipts), []);
+
+  await store.retry(routeAuthorization(f.outbound));
+  const recovered = await f.run(f.a, f.outbound);
+  assert.equal(recovered.routes[0].status, "confirmed", JSON.stringify(recovered));
+  assert.equal(recovered.routes[0].transferred, 0);
+  for (const id of ids) {
+    assert.equal((await store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, id)).isCommitted, true);
   }
+});
+
+test("a local deletion after the inventory cut neither blocks a held sibling nor lets the old receipt confirm the tombstone", { timeout: 30_000 }, async (t) => {
+  const f = await pairWithHeldDocuments(t, ["cut-current", "cut-overtaken"]);
 
   const delivery = (id: string) => f.a.store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, id);
   const overtakenKey = canonicalKey(f.outbound.sourceInboxId, "cut-overtaken");

@@ -11,14 +11,14 @@ import { readInboxIdentity } from "./inbox-home";
 import { writeAtomicPrivateFileIfAbsent } from "./private-storage";
 import { isOwnedDirectory } from "./local-storage-checks";
 import { DurableFiles, checkDirectory, createStorageCounters, hasCode, openPrivateFile, optionalStat, readPrivateFile, withStoreLock, type StorageTestHooks } from "./sync-files";
-import { type SyncLedger, type ManagedRecord, type DurableReceipt, type OutboxEntry, type OwnerAnchor, parseLedger, parseReceipt, outboxKey, receiptKey } from "./sync-ledger";
+import { type SyncLedger, type ManagedRecord, type DurableReceipt, type OwnerAnchor, parseLedger, parseReceipt, outboxKey, receiptKey } from "./sync-ledger";
 import { readManagedLedgerBytes } from "./sync-ledger-reader";
 import { type OriginState, type OriginGrant, type SyncRoute, type RouteAuthorization, type CompleteInventory, SYNC_LIMITS, SYNC_DEFAULTS, IncompleteSyncHistoryError, canonicalKey, metadataEncoding, metadataProjection,
   parseOriginState, parseOriginalMetadata, parseAuthorization, parseRoute, parseCompleteInventory, sha256, signOriginState, stateFingerprint, sameImmutableDescriptor, verifyOriginState,
   assertExactKeys, inventoryDigest, parseInteger, parseObject, parseSafeId, parseUuid } from "./sync-model";
 
 import { SyncStaging } from "./sync-staging";
-import { canForwardRecord, currentCustodyReceipt, detachLedgerRoute, fenceLedgerRoute, hasTrustedOriginHistory, nextRouteRetry, pinnedOriginGrant, pinnedStateGrant, queueLedgerState } from "./sync-ledger-policy";
+import { canForwardRecord, currentCustodyReceipt, detachLedgerRoute, fenceLedgerRoute, hasTrustedOriginHistory, isOvertakenReceipt, nextRouteRetry, pinnedOriginGrant, pinnedStateGrant, queueLedgerState } from "./sync-ledger-policy";
 
 export const MANAGED_FORMAT_BARRIER = "HTML Inbox managed store v2\nUse an upgraded HTML Inbox client.\n";
 
@@ -723,7 +723,9 @@ export class ManagedSyncStore {
 
   async acknowledgeBatch(authorization: unknown, values: unknown): Promise<void> {
     const auth = parseAuthorization(authorization);
-    await this.acknowledgeReceipts(auth, parseReceiptPage(values));
+    const page = requireAcknowledgementPage(values);
+
+    await this.acknowledgeReceipts(auth, parseReceiptPage(page));
   }
 
   /**
@@ -733,11 +735,7 @@ export class ManagedSyncStore {
   async acknowledgeHoldings(authorization: unknown, storageIncarnation: unknown, members: unknown): Promise<void> {
     const auth = parseAuthorization(authorization);
     const incarnation = parseUuid(storageIncarnation);
-    if (!Array.isArray(members) || members.length < 1 || members.length > SYNC_LIMITS.manifestPage) {
-      throw new Error(`Acknowledgement batch requires 1 to ${SYNC_LIMITS.manifestPage} receipts`);
-    }
-
-    const page = members.map((value) => {
+    const page = requireAcknowledgementPage(members).map((value) => {
       const member = parseObject(value, "holdings acknowledgement");
       assertExactKeys(member, ["requested", "receipt"]);
       return { requested: parseOriginState(member.requested), receipt: member.receipt };
@@ -754,7 +752,6 @@ export class ManagedSyncStore {
 
   private async acknowledgeReceipts(auth: RouteAuthorization, receipts: DurableReceipt[], canSkipOvertaken = false): Promise<void> {
     await this.mutate(async (ledger) => {
-      this.authorizeRoute(ledger, auth, "outbound");
       let changed = false;
       for (const receipt of receipts) {
         const route = this.authorize(ledger, auth, receipt.originState, "outbound");
@@ -1893,12 +1890,16 @@ function readerMetadata(record: ManagedRecord, localInboxId: string): DocumentMe
     detached: !record.contributions.some((contribution) => contribution.state === "attached"), originalMetadata: metadataProjection(record.metadata) } };
 }
 
-/** Page-wide checks run before any member can be skipped, so a skip cannot hide a mixed or conflicting page. */
-function parseReceiptPage(values: unknown): DurableReceipt[] {
+function requireAcknowledgementPage(values: unknown): unknown[] {
   if (!Array.isArray(values) || values.length < 1 || values.length > SYNC_LIMITS.manifestPage) {
     throw new Error(`Acknowledgement batch requires 1 to ${SYNC_LIMITS.manifestPage} receipts`);
   }
 
+  return values;
+}
+
+/** Page-wide checks run before any member can be skipped, so a skip cannot hide a mixed or conflicting page. */
+function parseReceiptPage(values: unknown[]): DurableReceipt[] {
   const receipts = values.map(parseReceipt);
   // One page answers one authenticated holdings response, so it speaks for a single receiver incarnation.
   if (receipts.some((receipt) => receipt.storageIncarnation !== receipts[0].storageIncarnation)) {
@@ -1918,27 +1919,6 @@ function parseReceiptPage(values: unknown): DurableReceipt[] {
   }
 
   return receipts;
-}
-
-/**
- * The only permitted overtaking is a live receipt answered for a state that a newer local tombstone of the same
- * immutable document has replaced. Deletion is terminal, so any other pairing (a deleted receipt against a newer live
- * record, live against live, deleted against deleted) is a history conflict and stays fail-closed.
- */
-export function isOvertakenReceipt(receipt: DurableReceipt, entry: OutboxEntry | undefined, record: ManagedRecord | undefined): boolean {
-  if (receipt.originState.state !== "live" || record?.state !== "deleted") {
-    return false;
-  }
-
-  if (!entry || entry.disposition === "retired" || entry.fingerprint !== stateFingerprint(record)) {
-    return false;
-  }
-
-  if (entry.receiverStorageIncarnation !== null && entry.receiverStorageIncarnation !== receipt.storageIncarnation) {
-    return false;
-  }
-
-  return sameImmutableDescriptor(record, receipt.originState) && record.version > receipt.originState.version;
 }
 
 function isVisible(record: ManagedRecord): boolean {

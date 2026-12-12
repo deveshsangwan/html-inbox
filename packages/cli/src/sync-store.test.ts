@@ -12,9 +12,10 @@ import { LocalDocumentSource } from "./local-document-source";
 import { exportStaticSnapshot } from "./static-export";
 import { createOneShotStorageFault, type StorageEvent } from "./sync-files";
 import { outboxKey, receiptKey, type DurableReceipt } from "./sync-ledger";
+import { isOvertakenReceipt } from "./sync-ledger-policy";
 import { MANIFEST_DOMAIN, SYNC_LIMITS, canonicalKey, inventoryDigest, metadataEncoding, parseOriginState, parseRoute, sha256, signOriginState, stateEncoding, stateFingerprint, verifyOriginState,
   type CompleteInventory, type OriginState, type RouteAuthorization, type SyncRoute } from "./sync-model";
-import { MANAGED_FORMAT_BARRIER, ManagedSyncStore, isOvertakenReceipt, toOriginState } from "./sync-store";
+import { MANAGED_FORMAT_BARRIER, ManagedSyncStore, toOriginState } from "./sync-store";
 import { renderDocumentShell, renderIndex } from "./viewer-render";
 
 // Managed durability requires POSIX directory fsync; Windows opt-in rejection has its own active regression.
@@ -460,6 +461,8 @@ test("acknowledgement batches reject invalid bindings without partially retiring
 
   for (const values of [null, [], Array(SYNC_LIMITS.manifestPage + 1).fill(receipt)]) {
     await assert.rejects(f.source.store.acknowledgeBatch(f.auth, values), /batch requires/);
+    // Bare receipts are invalid holdings members. Reject an oversized page before inspecting any member.
+    await assert.rejects(f.source.store.acknowledgeHoldings(f.auth, receipt.storageIncarnation, values), /batch requires/);
     assert.deepEqual(await readFile(ledgerPath), bytes);
   }
 
