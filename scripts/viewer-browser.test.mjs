@@ -451,6 +451,8 @@ for (const mode of ["local", "static"]) {
     await page.keyboard.press("Tab");
     assert.equal(await command.evaluate((element) => element === document.activeElement), true);
     assert.equal(await selectedText(), expected);
+    await command.press("ArrowLeft");
+    assert.equal(await selectedText(), "", "Moving the caret should clear the selection");
     await command.click();
     assert.equal(await selectedText(), expected);
     await search.focus();

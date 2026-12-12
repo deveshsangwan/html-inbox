@@ -201,6 +201,12 @@ export function initializeViewer(): void {
         }
       });
       publishCommand.addEventListener("focus", () => publishCommand.select());
+      publishCommand.addEventListener("keyup", (event) => {
+        // WebKit collapses the selection after focus during Tab navigation.
+        if (event.key === "Tab" && publishCommand.selectionStart === publishCommand.selectionEnd) {
+          publishCommand.select();
+        }
+      });
       publishCommand.addEventListener("click", () => {
         publishCommand.focus({ preventScroll: true });
         publishCommand.select();
