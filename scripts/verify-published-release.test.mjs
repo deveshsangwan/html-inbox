@@ -40,7 +40,7 @@ test("confirmation waits for the public version and selected tag, then accepts a
   const maintenance = { ...manifest, version: "0.7.1" };
   const maintenancePath = "/html-inbox/0.7.1";
   const replies = [
-    [404, {}], [503, {}],
+    [404, {}], [408, {}], [429, {}], [503, {}],
     [200, maintenance], [200, {}],
     [200, maintenance], [200, { node20: "0.7.0" }],
     [200, maintenance], [200, { node20: maintenance.version, latest: "1.0.0", next: "1.1.0-rc.1+ci" }],
@@ -54,7 +54,28 @@ test("confirmation waits for the public version and selected tag, then accepts a
 
   await verifyPublishedRelease({ ...release, version: maintenance.version, tag: "node20", budgetMs: 10_000, retryMs: 5 });
   assert.equal(signals.size, 1);
-  assert.deepEqual(paths, [maintenancePath, maintenancePath, maintenancePath, tagsPath, maintenancePath, tagsPath, maintenancePath, tagsPath]);
+  assert.deepEqual(paths, [
+    maintenancePath, maintenancePath, maintenancePath, maintenancePath,
+    maintenancePath, tagsPath, maintenancePath, tagsPath, maintenancePath, tagsPath,
+  ]);
+});
+
+test("confirmation retries an interrupted body under the original deadline", async t => {
+  const paths = [];
+  const { signals } = await serveRegistry(t, (request, response) => {
+    paths.push(request.url);
+    if (paths.length === 1) {
+      response.writeHead(200, { "content-length": 100 });
+      response.write("{", () => response.destroy());
+      return;
+    }
+
+    response.end(JSON.stringify(request.url === manifestPath ? manifest : { latest: release.version }));
+  });
+
+  await verifyPublishedRelease({ ...release, budgetMs: 5_000, retryMs: 5 });
+  assert.deepEqual(paths, [manifestPath, manifestPath, tagsPath]);
+  assert.equal(signals.size, 1);
 });
 
 test("confirmation rejects a mismatched archive and malformed tag values without retrying", async t => {
@@ -72,6 +93,8 @@ test("confirmation rejects a mismatched archive and malformed tag values without
 
   packageMetadata = manifest;
   for (const [body, error] of [
+    [JSON.stringify({ "latest ": "0.6.3" }), /malformed tag map/],
+    [JSON.stringify({ "bad/name": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ error: "registry unavailable" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", next: "1.0.0-01" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3\n" }), /malformed tag map/],

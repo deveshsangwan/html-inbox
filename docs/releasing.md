@@ -123,13 +123,13 @@ inbox_release_tag=<latest or node20>
 )
 ```
 
-Keep the printed archive and digest if the upload result is uncertain. From the directory containing that archive, use the printed version and tag to repeat only the verifier command above. Confirm the saved archive still has the printed digest before using it for recovery.
+Keep the printed archive and digest if the upload result is uncertain. From the directory containing that archive, use the printed version and tag to repeat only the verifier command above. Confirm the saved archive still has the printed digest before using it for recovery. After verification and archival, remove the temporary clone and build directory.
 
 Complete any npm authentication or 2FA challenge. Local publication does not claim GitHub provenance. A dry run validates the archive; it does not prove that npm will authorize the real publish.
 
 ## Publish with GitHub Actions
 
-The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. It runs on GitHub-hosted Linux with Node.js 24 and grants `id-token: write` only to its publishing job. It needs no npm token secret.
+The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. The build job installs dependencies and runs tests without permission to request an identity token. A separate publishing job on a fresh GitHub-hosted Linux runner uses Node.js 24 and `id-token: write`. It downloads the archive outside the checkout and compares its SHA-512 to the build job’s pre-smoke digest before publishing with scripts disabled. It needs no npm token secret.
 
 The package owner must configure a trusted publisher once in [html-inbox package settings](https://www.npmjs.com/package/html-inbox/access). Use these exact values:
 

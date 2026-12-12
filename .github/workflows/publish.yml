@@ -27,12 +27,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write
+    outputs:
+      sha512: ${{ steps.smoke.outputs.sha512 }}
 
     steps:
       - name: Check out release
@@ -42,7 +41,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org/
 
       # The policy reads npm latest itself and validates it before anything reaches GITHUB_OUTPUT.
       - name: Verify release policy against npm latest
@@ -69,11 +67,14 @@ jobs:
         run: npm pack --pack-destination ../..
 
       - name: Verify exact release artifact
+        id: smoke
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           archive="html-inbox-${RELEASE_VERSION}.tgz"
           sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"
+          read -r digest _ < "$RUNNER_TEMP/release.sha512"
+          echo "sha512=$digest" >> "$GITHUB_OUTPUT"
           node scripts/package-smoke.mjs "$archive"
           sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
 
@@ -84,8 +85,33 @@ jobs:
           path: html-inbox-${{ steps.release.outputs.version }}.tgz
           if-no-files-found: error
 
-      # Testing and packing take minutes, so reread latest just before the irreversible publish.
+  # Only this fresh runner can request a publishing token. It installs no project dependencies.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check out the dispatched commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+
+      - name: Download the tested archive outside the checkout
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: html-inbox-v${{ inputs.version }}
+          path: ${{ runner.temp }}/download
+
       - name: Recheck release policy against current npm latest
+        id: release
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -95,12 +121,17 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}
         run: |
+          archive="html-inbox-${RELEASE_VERSION}.tgz"
+          [[ "$EXPECTED_SHA512" =~ ^[0-9a-f]{128}$ ]]
+          cp -- "$RUNNER_TEMP/download/$archive" "$archive"
+          printf '%s  %s\n' "$EXPECTED_SHA512" "$archive" > "$RUNNER_TEMP/release.sha512"
           git fetch --no-tags --depth=1 origin "$GITHUB_REF"
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
           echo "If upload or verification fails, inspect html-inbox@${RELEASE_VERSION} and ${RELEASE_TAG} on npm before retrying publication."
-          npm publish "./html-inbox-${RELEASE_VERSION}.tgz" --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
+          npm publish "./$archive" --ignore-scripts --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
 
       - name: Verify published version and tag
         env:

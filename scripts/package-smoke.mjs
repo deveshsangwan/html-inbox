@@ -71,6 +71,10 @@ try {
   );
   assert.equal(installedPackage.version, sourcePackage.version, "Archive must match the reviewed source version");
   assert.equal(installedPackage.tag, undefined, "Archive must not override the selected npm tag");
+  assert.deepEqual(installedPackage.publishConfig, {
+    access: "public",
+    registry: "https://registry.npmjs.org/",
+  }, "Archive publication settings must preserve the public registry and explicit command-line tag");
   assert.deepEqual(installedPackage.engines, sourcePackage.engines, "Archive must preserve the reviewed runtime contract");
   assert.deepEqual(
     await readFile(path.join(installedRoot, "README.md")),

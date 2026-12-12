@@ -93,19 +93,23 @@ const loopbackRegistryPreload = `data:text/javascript,${encodeURIComponent(`
     publicFetch(String(url).replace("https://registry.npmjs.org", process.env.RELEASE_POLICY_TEST_REGISTRY), init);
 `)}`;
 
-test("the workflow entry point reads npm latest itself and writes outputs only on acceptance", async () => {
-  const repositoryRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-  const { version } = JSON.parse(readFileSync(path.join(repositoryRoot, "packages/cli/package.json"), "utf8"));
+test("the workflow entry point reads npm latest itself and writes outputs only on acceptance", async t => {
   const directory = mkdtempSync(path.join(tmpdir(), "html-inbox-release-policy-"));
-  const outputPath = path.join(directory, "output");
-  const policyScript = path.join(repositoryRoot, "scripts/release-policy.mjs");
-  const linkedScript = path.join(directory, "linked-release-policy.mjs");
-  symlinkSync(policyScript, linkedScript);
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
 
-  // A synthetic 0.7.0 checkout reaches the release-control refusal, which 0.6.x stops before.
-  const compatibilityCheckout = path.join(directory, "compatibility-checkout");
-  mkdirSync(path.join(compatibilityCheckout, "packages/cli"), { recursive: true });
-  writeFileSync(path.join(compatibilityCheckout, "packages/cli/package.json"), JSON.stringify({ version: "0.7.0", engines: { node: ">=20" } }));
+  const outputPath = path.join(directory, "output");
+  const policyScript = fileURLToPath(new URL("./release-policy.mjs", import.meta.url));
+
+  function checkout(version) {
+    const root = path.join(directory, version);
+    mkdirSync(path.join(root, "packages/cli"), { recursive: true });
+    writeFileSync(path.join(root, "packages/cli/package.json"), JSON.stringify({ version, engines: { node: ">=20" } }));
+    return root;
+  }
+
+  const version = "0.6.3";
+  const patchCheckout = checkout(version);
+  const compatibilityCheckout = checkout("0.7.0");
 
   let registryMode = "available";
   const registry = createServer((request, response) => {
@@ -114,14 +118,14 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
       return;
     }
 
-    const bodies = { malformed: "<html>not dist-tags</html>", "wrong-shape": "null" };
+    const bodies = { ahead: JSON.stringify({ latest: "0.6.4" }), malformed: "<html>not dist-tags</html>", "wrong-shape": "null" };
     const body = bodies[registryMode] ?? JSON.stringify({ latest: version });
     response.writeHead(200, { "content-type": "application/json" }).end(body);
   });
   await new Promise((resolve) => registry.listen(0, "127.0.0.1", resolve));
   const registryUrl = `http://127.0.0.1:${registry.address().port}`;
 
-  const run = async ({ tag = "latest", ref = "refs/heads/main", script = policyScript, cwd = repositoryRoot, expectedVersion = version } = {}) => {
+  const run = async ({ tag = "latest", ref = "refs/heads/main", script = policyScript, cwd = patchCheckout, expectedVersion = version } = {}) => {
     try {
       await execFileAsync(process.execPath, ["--import", loopbackRegistryPreload, script], {
         cwd,
@@ -134,42 +138,68 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   };
   const assertNoOutput = () => assert.throws(() => readFileSync(outputPath), { code: "ENOENT" });
 
-  try {
-    assert.match((await run({ tag: "node20" })).stderr, /require npm tag latest/);
-    assertNoOutput();
+  t.after(() => new Promise(resolve => registry.close(resolve)));
 
-    const mainMinorRun = await run({ cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
-    assert.match(mainMinorRun.stderr, /waits for both skills and compatibility package qualification/);
-    assertNoOutput();
+  assert.match((await run({ tag: "node20" })).stderr, /require npm tag latest/);
+  assertNoOutput();
 
-    const releaseBranchRun = await run({ ref: "refs/heads/release/0.7", cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
-    assert.match(releaseBranchRun.stderr, /waits for branch protection/);
-    assertNoOutput();
+  const mainMinorRun = await run({ cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
+  assert.match(mainMinorRun.stderr, /waits for both skills and compatibility package qualification/);
+  assertNoOutput();
 
-    registryMode = "unavailable";
-    assert.match((await run()).stderr, /dist-tags failed: HTTP 503/);
-    assertNoOutput();
+  const releaseBranchRun = await run({ ref: "refs/heads/release/0.7", cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
+  assert.match(releaseBranchRun.stderr, /waits for branch protection/);
+  assertNoOutput();
 
-    registryMode = "malformed";
-    assert.match((await run()).stderr, /SyntaxError/);
-    assertNoOutput();
+  registryMode = "unavailable";
+  assert.match((await run()).stderr, /dist-tags failed: HTTP 503/);
+  assertNoOutput();
 
-    registryMode = "wrong-shape";
-    assert.match((await run()).stderr, /not a tag object/);
-    assertNoOutput();
+  registryMode = "malformed";
+  assert.match((await run()).stderr, /SyntaxError/);
+  assertNoOutput();
 
-    registryMode = "available";
+  registryMode = "wrong-shape";
+  assert.match((await run()).stderr, /not a tag object/);
+  assertNoOutput();
+
+  registryMode = "ahead";
+  assert.match((await run()).stderr, /must not move npm latest backward/);
+  assertNoOutput();
+
+  registryMode = "available";
+  assert.equal((await run()).isAccepted, true);
+  assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
+  rmSync(outputPath);
+
+  await t.test("a symlinked entry point still enforces policy", async symlinkTest => {
+    const linkedScript = path.join(directory, "linked-release-policy.mjs");
+    try {
+      symlinkSync(policyScript, linkedScript);
+    } catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        symlinkTest.skip("File symlink privilege unavailable");
+        return;
+      }
+
+      throw error;
+    }
+
     assert.equal((await run({ script: linkedScript })).isAccepted, true);
     assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
-  } finally {
-    await new Promise((resolve) => registry.close(resolve));
-    rmSync(directory, { recursive: true, force: true });
-  }
+  });
 });
 
 test("the publish workflow checks the tested archive, tip and tag in order", () => {
   const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
+  const [build, publish] = workflow.split(/\n  publish:\r?\n/);
+  assert.doesNotMatch(build, /id-token: write/);
+  assert.match(publish, /needs: build/);
+  assert.match(publish, /id-token: write/);
+  assert.doesNotMatch(publish, /pnpm|npm install|package-smoke/);
+
   const checks = [
+    "sha512: ${{ steps.smoke.outputs.sha512 }}",
     "node scripts/release-policy.mjs",
     "npm pack --pack-destination ../..",
     'archive="html-inbox-${RELEASE_VERSION}.tgz"',
@@ -177,13 +207,17 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     'node scripts/package-smoke.mjs "$archive"',
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
     "actions/upload-artifact@",
+    "actions/download-artifact@",
+    "path: ${{ runner.temp }}/download",
     "node scripts/release-policy.mjs",
     "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
     "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
+    "EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}",
+    'cp -- "$RUNNER_TEMP/download/$archive" "$archive"',
     'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
     'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"',
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
-    'npm publish "./html-inbox-${RELEASE_VERSION}.tgz" --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
+    'npm publish "./$archive" --ignore-scripts --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
     "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
     "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',

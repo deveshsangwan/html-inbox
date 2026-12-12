@@ -59,7 +59,7 @@ export async function readNpmDistTags(signal = AbortSignal.timeout(30_000)) {
     throw new Error("npm dist-tag lookup returned a value that is not a tag object");
   }
 
-  if (Object.entries(tags).some(([name, value]) => !name.trim() || !isRegistryVersion(value))) {
+  if (Object.entries(tags).some(([name, value]) => !name || encodeURIComponent(name) !== name || !isRegistryVersion(value))) {
     throw new Error("npm dist-tag lookup returned a malformed tag map");
   }
 
