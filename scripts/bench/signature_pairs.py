@@ -70,8 +70,13 @@ def plan_runs(args, nodes):
     for runtime, node in nodes.items():
         for count, size in args.cells:
             for pair in range(args.pairs):
-                # Reverse alternate pairs so warm-up and thermal drift do not favor one variant.
-                order = args.variants if pair % 2 == 0 else list(reversed(args.variants))
+                # Reverse adjacent blocks. With three variants, rotate the middle
+                # position too so each six-block cycle uses every ordering once.
+                offset = (pair // 2) % 3 if len(args.variants) == 3 else 0
+                order = args.variants[offset:] + args.variants[:offset]
+                if pair % 2:
+                    order.reverse()
+
                 for variant in order:
                     output = args.out / f'{runtime}-{count}-{size}-pair{pair}-{variant}'
                     build = builds['parent' if variant == 'parent' else 'candidate']

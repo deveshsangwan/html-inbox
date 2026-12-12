@@ -980,6 +980,21 @@ class InstrumentationTests(unittest.TestCase):
             self.assertEqual(run['log'].name, run['out'].name + '.log')
         self.assertEqual([run['variant'] for run in runs[:6]], ['parent', 'keys', 'candidate', 'candidate', 'keys', 'parent'])
 
+    def test_three_way_blocks_balance_each_position_then_repeat(self):
+        variants = ['parent', 'keys', 'candidate']
+        args = self.pair_arguments(Path('/synthetic/pairs'), 100, 7, variants)
+        runs = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
+        orders = [tuple(run['variant'] for run in runs if run['pair'] == block) for block in range(7)]
+
+        self.assertEqual(len(set(orders[:6])), 6)
+        self.assertEqual(orders[0], orders[6])
+        for position in range(3):
+            self.assertCountEqual([order[position] for order in orders[:6]], variants * 2)
+
+        args.variants = ['parent', 'candidate']
+        runs = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
+        self.assertEqual([run['variant'] for run in runs], (args.variants + args.variants[::-1]) * 3 + args.variants)
+
     def pair_environment(self, run):
         build = run['implementation']
         invocation = [str(RUNNER.resolve()), 'signatures', '--node', run['node'], '--counts', str(run['count']),

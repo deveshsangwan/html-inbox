@@ -123,7 +123,9 @@ In `environment.json`, use `signature_implementation.dist_js_sha256` for the sel
 
 The signature worker checks a completed pass on the selected route. After timing it requires positive request and byte counts, zero rejections, matching signed records and committed receipts on both peers, and confirmed sender obligations for the receiver's current storage incarnation.
 
-`signature_pairs.py` reverses variant order on alternate blocks. It verifies the two spawn controls, setup and measured child against the plan and fixture root. Only the measured child's stdout supplies observations. The driver writes `commands.jsonl` and `pairs-summary.json`. Take the median of each operation's within-block `cpu_ratio` values from `paired` for comparisons with the parent and `paired_vs_keys` for full versus keys. Use `--variants parent,keys,candidate` for both.
+`signature_pairs.py` reverses variant order on alternate blocks. With three variants it rotates the middle position after each forward/reverse pair. Use `--pairs 6` to cover every order once per runtime. Historical R8 kept keys in the middle for all five blocks.
+
+The driver verifies the two spawn controls, setup and measured child against the plan and fixture root. Only the measured child's stdout supplies observations. The driver writes `commands.jsonl` and `pairs-summary.json`. Take the median of each operation's within-block `cpu_ratio` values from `paired` for comparisons with the parent and `paired_vs_keys` for full versus keys. Use `--variants parent,keys,candidate` for both.
 
 Collection and aggregation check the reported mode against the selected build, signature counters, cache usage, memory, I/O, no-op traffic and worker closure. Each isolated snapshot, list, get and churn read must attempt one verification per record. Cold snapshots and freshly signed churn records must invoke native verification for every record. Worker activity can vary with the pass duration.
 
@@ -132,5 +134,5 @@ On INT, TERM or HUP the pairing driver forwards cancellation to the active runne
 ```sh
 python3 scripts/bench/signature_pairs.py --parent-dist "$PARENT_DIST" --parent-ref "$PARENT_SHA" \
   --candidate-dist "$CANDIDATE_DIST" --candidate-ref "$CANDIDATE_SHA" --node "$NODE20" --node "$NODE24" \
-  --cells 100:10240 --variants parent,keys,candidate --out "$OUT"
+  --cells 100:10240 --variants parent,keys,candidate --pairs 6 --out "$OUT"
 ```
