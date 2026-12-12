@@ -16,11 +16,11 @@ change a private fixture after the real `lstat` and before the helper resumes.
 | Replace the file with a `0777` file | Repairs to `0600` | Leaves `0777` |
 | Replace the directory with a `0777` directory | Repairs to `0700` | Leaves `0777` |
 
-Issue #92 requires preserving path replacement and error behavior. These
-tests characterize one interval. A later change can undo the repair. The
-tests do not cover symlink swaps. Path-based `chmod` can follow a symlink
-inserted after inspection. The shortcut skips that call if the original
-mode matched.
+The lost errors and unrepaired replacements violate #92's acceptance
+criteria. These tests characterize one interval. A later change can undo
+the repair. They do not cover symlink swaps. If the original mode matched,
+skipping `chmod` would avoid following a symlink inserted after inspection.
+That advantage in a different interleaving does not restore the lost behavior.
 
 During [listing](https://github.com/deveshsangwan/html-inbox/blob/74a843d6425ab50fd95ad926fd9a3d318946ce82/packages/cli/src/backend.ts#L267-L298),
 losing the directory's `ENOENT` can turn a silent missing document into an
@@ -34,8 +34,8 @@ the skipped call. We did not run a foreign-owner experiment.
 The POSIX replacement tests skip Windows, where `chmod` does not enforce
 owner-only ACLs. Carry the tests forward while the path contract applies.
 Neither 0.7.x nor 1.x gets this shortcut. Changing the contract would require
-separate approval and a measured benefit. Descriptor-based hardening also
-needs a decision about which object to change after a rename or unlink.
+separate approval and a measured benefit. Revisit the tests if a descriptor
+or no-follow design changes which object to repair after a rename or unlink.
 
 ## Evidence and reproduction
 
@@ -46,9 +46,10 @@ candidate build. Restoring the source reproduced all 398 baseline build files
 byte for byte. The observed behavior ruled out this shortcut before timing
 or counting calls. [November receipt](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92/november-24/outcome.json)
 
-After the tests began sharing fixture setup, the December 12 comparison at
-`9214c98e49d940ccd260f64de032e29a90ebea65` reproduced all four outcomes on
-both runtimes and restored all 398 files. [December TAP, candidate diff and verification](https://github.com/deveshsangwan/html-inbox/tree/4972b23f82282700b5836fef06810a2a5388a9f2/scripts/bench/evidence/permission-92/december-12)
+Both runtimes reproduced all four outcomes after the tests began
+[sharing setup at `9214c98`](https://github.com/deveshsangwan/html-inbox/tree/4972b23f82282700b5836fef06810a2a5388a9f2/scripts/bench/evidence/permission-92/december-12)
+and after the fixture began [allowing reinspection at `e6d94ef`](https://github.com/deveshsangwan/html-inbox/tree/1e538bd29450aef06883826a30a3b2d5e9aaa07b/scripts/bench/evidence/permission-92/reinspection-e6d94ef).
+Both runs restored all 398 files.
 
 Run from the root of a clean disposable Linux checkout with full history
 and matching dependencies already installed. Put Python 3.11 or
@@ -57,9 +58,10 @@ the absolute paths of the two Node versions above. The [pinned runner](https://g
 temporarily edits the source and replaces `packages/cli/dist`. Keep other
 builds and Git writes out of that checkout. Discard it after a timeout.
 
-The runner refuses any change to `private-storage.ts` since `39549d7`, even
-formatting. The final digest covers every compiled file, including tests.
-Compare it only with the [receipt for the same commit](https://github.com/deveshsangwan/html-inbox/pull/118).
+The runner requires the exact `private-storage.ts` bytes from `39549d7`.
+The digest covers all compiled files, including tests. At `e6d94ef` it was
+`2e8c2f279b7e03eb47d3982e9ece7ba4e33f441c074f687d5a9aa67dfa7eda49`.
+For other revisions use the [receipt for the same commit](https://github.com/deveshsangwan/html-inbox/pull/118).
 
 ```sh
 set -eu
@@ -86,6 +88,8 @@ reported "Your node_modules are out of sync with your lockfile. The workspace
 structure has changed since last install". The archive includes the failed
 offline install.
 
-Preserve both archive commits in every integration merge. Verify each with
-`git merge-base --is-ancestor <commit> HEAD` using `f2865f2` and `4972b23`.
+Preserve archive commits `f2865f2`, `4972b23` and `1e538bd` in each merge.
+Check each with `git merge-base --is-ancestor <commit> HEAD`. If a clone
+lacks these objects and GitHub still serves the PR ref, fetch its history
+with `git fetch --no-tags origin refs/pull/118/head`.
 [Historical report](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92.md) · [Raw evidence](https://github.com/deveshsangwan/html-inbox/tree/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92)
