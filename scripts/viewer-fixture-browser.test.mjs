@@ -201,6 +201,8 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
     releaseReporting.release();
     const failure = await startup;
     assert(failure instanceof AggregateError);
+    assert.match(failure.message, /cleanup could not be verified/);
+    assert.equal(await readRecord(home), null);
     assert.deepEqual(failure.errors, [startupError, rollbackError]);
     assert.equal(hasFinishedReporting, true);
     const reportingCalls = reporting.mock.callCount();
