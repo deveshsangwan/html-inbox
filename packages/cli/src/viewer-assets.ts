@@ -463,7 +463,6 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
 }
 @media (max-width: 30rem) {
   .document-type { max-width: 7rem; }
-  .reader__meta time { display: none; }
 }
 @media (forced-colors: active) {
   .document-type, .inbox-badge { border-color: CanvasText; }

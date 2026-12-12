@@ -73,12 +73,26 @@ function renderLibrary(
           .includes(normalizedQuery),
       )
     : allDocuments;
-  const hasUnavailableInboxes = hub?.sources.some((source) => !source.available) ?? false;
-  const publishInbox = hub?.sources.find((source) => source.name === hub.inbox) ?? hub?.sources[0];
+  const selectedInbox = hub?.sources.find((source) => source.name === hub.inbox);
+  const hasUnavailableInboxes = hub?.sources.some((source) =>
+    !source.available && (!hub.inbox || source.name === hub.inbox)) ?? false;
+  const publishInbox = selectedInbox ?? hub?.sources[0];
+  let emptyTitle = query ? "No matching documents" : "No documents yet";
+
+  if (selectedInbox) {
+    emptyTitle = query
+      ? `No matching documents in ${selectedInbox.name}.`
+      : `No documents in ${selectedInbox.name}.`;
+  }
+
+  if (hasUnavailableInboxes) {
+    emptyTitle = "No readable documents";
+  }
+
   const documentContent =
     documents.length === 0
       ? `<section class="empty-state" aria-labelledby="empty-title">
-          <h2 id="empty-title">${hasUnavailableInboxes ? "No readable documents" : query ? "No matching documents" : "No documents yet"}</h2>
+          <h2 id="empty-title">${escapeHtml(emptyTitle)}</h2>
           <p>${
             query
               ? `Nothing matches "${escapeHtml(query)}". Try another title, type, or source file name.`
@@ -126,7 +140,7 @@ function renderLibrary(
         <form class="search" role="search" method="get" action="${homePath}" ${options.clientSearch ? "data-client-search" : ""}>
           <label class="visually-hidden" for="document-search">Search documents</label>
           <div class="search__control">
-            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200" aria-keyshortcuts="/" autocomplete="off">
+            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200" aria-keyshortcuts="/" autocomplete="off">
             <button class="search__button" type="submit" data-search-submit>Search</button>
             ${
               options.clientSearch
@@ -141,7 +155,7 @@ function renderLibrary(
         </form>
         ${renderAppearanceMenu()}
       </header>
-      ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<p class="document-count" role="status" aria-live="polite" data-document-count>${countLabel}</p>
+      ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count>${countLabel}</p>
       ${
         options.clientSearch && allDocuments.length > 0
           ? '<section class="empty-state" aria-labelledby="client-empty-title" data-client-empty hidden><h2 id="client-empty-title">No matching documents</h2><p>Nothing matches "<span data-client-empty-query></span>". Try another title, type, or source file name.</p><button class="empty-state__action" type="button" data-empty-clear>Clear search</button></section>'
@@ -176,7 +190,7 @@ export function renderDocumentShell(
         <a class="back-link toolbar-control" href="${homePath}" aria-label="Back to inbox" title="Back to inbox"><span aria-hidden="true">&#8592;</span><span class="back-link__text">Back to inbox</span></a>
         <div class="reader__heading">
           <h1 class="document-title" title="${escapeHtml(metadata.title)}">${escapeHtml(metadata.title)}${renderOriginBadge(metadata)}</h1>
-          <p class="reader__meta"><span class="document-type">${escapeHtml(metadata.type)}</span><time datetime="${escapeHtml(metadata.createdAt)}" data-local-date>${escapeHtml(formatDate(metadata.createdAt, options.timeZone))}</time></p>
+          <p class="reader__meta"><span class="document-type">${escapeHtml(metadata.type)}</span></p>
         </div>
         <button class="toolbar-control hide-frame" type="button" data-hide-frame>Hide frame</button>
         <details class="viewer-menu" data-viewer-menu>
@@ -282,9 +296,10 @@ function renderCopyDialog(copyUrl: string): string {
       </dialog>`;
 }
 
-function renderInboxFilter(sources: HubInboxListing[], selected: string): string {
+function renderInboxFilter(sources: HubInboxListing[], selected: string, isEmpty: boolean): string {
   return `<label class="visually-hidden" for="inbox-filter">Inbox</label>
-            <select id="inbox-filter" name="inbox" aria-label="Inbox">
+            <span class="visually-hidden" id="inbox-filter-help">Changing the inbox reloads the page automatically. If it does not reload, use Search.</span>
+            <select id="inbox-filter" name="inbox" aria-label="Inbox" aria-describedby="inbox-filter-help document-count${isEmpty ? " empty-title" : ""}">
               <option value="">All selected inboxes</option>
               ${sources.map((source) => `<option value="${escapeHtml(source.name)}"${source.name === selected ? " selected" : ""}>${escapeHtml(source.name)}</option>`).join("")}
             </select>`;

@@ -94,6 +94,8 @@ for (const mode of ["local", "static"]) {
       const frame = page.frameLocator("[data-document-frame]");
       await frame.getByRole("heading", { name: "Theme-aware document" }).waitFor();
       await assertDocumentTheme(frame, "dark");
+      assert.equal(await page.locator("time[data-local-date]").count(), 1, "the reader shell must expose one publish timestamp");
+      assert.equal(await page.locator("time[data-local-date]").getAttribute("datetime"), documents[0].createdAt);
       assert.equal(await page.locator("body").getAttribute("data-frame-hidden"), null);
       assert.equal(await page.getByText("document-appearance.html", { exact: true }).isVisible(), false);
       assert.equal(await page.getByRole("button", { name: "Hide frame", exact: true }).isVisible(), true);
@@ -311,20 +313,29 @@ for (const mode of ["local", "static"]) {
     assert.equal(await search.inputValue(), "");
     assert.equal(await page.locator("[data-search-text]:visible").count(), 2);
 
-    if (mode === "static") {
-      for (const query of ["report", "operations.html"]) {
-        await search.fill(query);
-        assert.equal(await page.locator("[data-search-text]:visible").count(), 1);
-        const visibleLink = page.locator(".doc:not([hidden]) > .doc__title");
+    for (const query of ["report", "operations.html"]) {
+      await search.fill(query);
 
-        await search.press("ArrowDown");
-        assert.equal(await visibleLink.evaluate((element) => element === document.activeElement), true);
-        await page.keyboard.press("ArrowDown");
-        assert.equal(await visibleLink.evaluate((element) => element === document.activeElement), true);
-        await page.keyboard.press("ArrowUp");
-        assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+      if (mode === "local") {
+        await Promise.all([page.waitForEvent("load"), search.press("Enter")]);
+      }
+
+      assert.equal(await page.locator("[data-search-text]:visible").count(), 1);
+      const visibleLink = page.locator(".doc:not([hidden]) > .doc__title");
+      await search.press("ArrowDown");
+      assert.equal(await visibleLink.evaluate((element) => element === document.activeElement), true);
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await visibleLink.evaluate((element) => element === document.activeElement), true);
+      await page.keyboard.press("ArrowUp");
+      assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+
+      if (mode === "local") {
+        await Promise.all([page.waitForEvent("load"), search.press("Escape")]);
+      } else {
         await search.press("Escape");
       }
+
+      assert.equal(await page.locator("[data-search-text]:visible").count(), 2);
     }
 
     await search.press("ArrowDown");
@@ -335,6 +346,30 @@ for (const mode of ["local", "static"]) {
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
     assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+  });
+}
+
+for (const mode of ["local", "static"]) {
+  test(`${mode} empty inbox keeps search usable and its publish command selectable on a phone`, { timeout: 30_000 }, async (t) => {
+    const { page, inboxUrl } = await createBrowserFixture(t, mode, async () => []);
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.goto(inboxUrl);
+    assert.equal(await page.getByRole("heading", { name: "No documents yet", exact: true }).count(), 1);
+    assert.equal(await page.locator("[data-document-count]").textContent(), "0 documents");
+    assert.equal(await page.locator("[data-search-text]").count(), 0);
+
+    const search = page.getByRole("searchbox", { name: "Search documents" });
+    await page.keyboard.press("/");
+    await search.press("ArrowDown");
+    assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+    await search.press("Escape");
+    assert.equal(await search.inputValue(), "");
+
+    const command = page.locator(".empty-state code");
+    assert.equal(await command.getAttribute("tabindex"), "0");
+    await command.click();
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), await command.textContent());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   });
 }
 
@@ -365,45 +400,49 @@ for (const mode of ["local", "static"]) {
   });
 }
 
-test("sticky inbox controls stay above menus and keep keyboard focus visible", { timeout: 30_000 }, async (t) => {
-  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {
-    const documents = [];
+for (const mode of ["local", "static"]) {
+  test(`${mode} sticky inbox controls keep keyboard focus visible on phones and desktops`, { timeout: 30_000 }, async (t) => {
+    const { page, inboxUrl } = await createBrowserFixture(t, mode, async (backend) => {
+      const documents = [];
 
-    for (let index = 0; index < 24; index += 1) {
-      documents.push(await publishBrowserDocument(backend, `Report ${index}`, `report-${index}.html`, isolationHtml));
+      for (let index = 0; index < 24; index += 1) {
+        documents.push(await publishBrowserDocument(backend, `Report ${index}`, `report-${index}.html`, isolationHtml));
+      }
+
+      return documents;
+    });
+
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto(inboxUrl);
+      await page.locator(".doc__title").last().focus();
+
+      for (let index = 0; index < 23; index += 1) {
+        await page.keyboard.press("ArrowUp");
+        const hasVisibleFocus = await page.evaluate(() =>
+          document.activeElement.getBoundingClientRect().top >= document.querySelector(".library__bar").getBoundingClientRect().bottom,
+        );
+
+        assert.equal(hasVisibleFocus, true, `Sticky header covered keyboard focus at ${width}px`);
+      }
+
+      if (mode === "local") {
+        await page.locator(".doc__actions").nth(10).locator("summary").click();
+        await page.evaluate(() => {
+          const panel = document.querySelector(".doc__actions[open] .viewer-menu__panel").getBoundingClientRect();
+          scrollBy(0, panel.top - 20);
+        });
+        const hasUnobstructedHeader = await page.evaluate(() => {
+          const panel = document.querySelector(".doc__actions[open] .viewer-menu__panel").getBoundingClientRect();
+
+          return Boolean(document.elementFromPoint(panel.right - 10, 30)?.closest(".library__bar"));
+        });
+
+        assert.equal(hasUnobstructedHeader, true, `A row menu covered sticky controls at ${width}px`);
+      }
     }
-
-    return documents;
   });
-
-  for (const width of [390, 1440]) {
-    await page.setViewportSize({ width, height: 700 });
-    await page.goto(inboxUrl);
-    await page.locator(".doc__title").last().focus();
-
-    for (let index = 0; index < 23; index += 1) {
-      await page.keyboard.press("ArrowUp");
-      const hasVisibleFocus = await page.evaluate(() =>
-        document.activeElement.getBoundingClientRect().top >= document.querySelector(".library__bar").getBoundingClientRect().bottom,
-      );
-
-      assert.equal(hasVisibleFocus, true, `Sticky header covered keyboard focus at ${width}px`);
-    }
-
-    await page.locator(".doc__actions").nth(10).locator("summary").click();
-    await page.evaluate(() => {
-      const panel = document.querySelector(".doc__actions[open] .viewer-menu__panel").getBoundingClientRect();
-      scrollBy(0, panel.top - 20);
-    });
-    const hasUnobstructedHeader = await page.evaluate(() => {
-      const panel = document.querySelector(".doc__actions[open] .viewer-menu__panel").getBoundingClientRect();
-
-      return Boolean(document.elementFromPoint(panel.right - 10, 30)?.closest(".library__bar"));
-    });
-
-    assert.equal(hasUnobstructedHeader, true, `A row menu covered sticky controls at ${width}px`);
-  }
-});
+}
 
 test("local inbox searches stored reports with server rendering", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl } = await createBrowserFixture(t, "local", publishReports);
