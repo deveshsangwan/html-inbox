@@ -78,6 +78,13 @@ def build_variants(out, base):
     if len({build['files']['backend.js'] for build in builds.values()}) != len(builds):
         raise ValueError('Expected three distinct compiled backends')
 
+    baseline = builds['base']['files']
+    for variant in ('8', '32'):
+        files = builds[variant]['files']
+        for name in sorted((baseline.keys() | files.keys()) - {'backend.js'}):
+            if files.get(name) != baseline.get(name):
+                raise ValueError(f'Unexpected compiled difference in {variant} versus base: {name}')
+
     return builds
 
 

@@ -29,6 +29,9 @@ async function verifyBuilds(directories) {
   for (const [index, variant] of ['base', '8', '32'].entries()) {
     assert.equal(builds[index], path.join(output, `dist-${variant}`), 'expected base, 8 and 32 from one run');
     assert.deepEqual(inventories[index], manifest.builds[variant].files, `compiled files differ for ${variant}`);
+
+    const expected = { ...inventories[0], 'backend.js': inventories[index]['backend.js'] };
+    assert.deepEqual(inventories[index], expected, `unexpected supporting files for ${variant}`);
   }
 
   return builds;

@@ -49,6 +49,18 @@ class ListingRuntimeTests(unittest.TestCase):
                     self.assertEqual(result.stdout, '')
                     file.write_bytes(original)
 
+            # A self-consistent manifest can still describe a confounded comparison.
+            support = builds[2] / 'support.js'
+            support.write_text('different')
+            manifest['32']['files']['support.js'] = listing.digest(support)
+            (root / 'environment.json').write_text(json.dumps({'builds': manifest}))
+
+            result = subprocess.run(['node', script, root / 'absent/home', *builds],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('unexpected supporting files for 32', result.stderr)
+            self.assertEqual(result.stdout, '')
+
     def test_behavior_requires_three_distinct_backends_before_creating_fixture(self):
         script = listing.REPO / 'scripts/bench/listing-behavior.cjs'
         with tempfile.TemporaryDirectory() as directory:
@@ -106,7 +118,7 @@ class ListingBuildTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b'const LISTING_READ_LIMIT = 8;\n')
         self.assertEqual(self.live.read_bytes(), b'maintained build')
 
-    def exercise_build(self, failure=None, *, stale_output=False, missing_output=False):
+    def exercise_build(self, failure=None, *, stale_output=False, missing_output=False, change_support=False):
         def compile_variant(command, *, cwd, **options):
             self.check_checkout()
             self.assertIn(self.out, cwd.parents)
@@ -116,6 +128,9 @@ class ListingBuildTests(unittest.TestCase):
                 return
 
             (cwd / 'dist/backend.js').write_bytes(b'stale' if stale_output else content)
+            support = cwd / 'dist/nested/support.js'
+            support.parent.mkdir()
+            support.write_bytes(b'changed' if change_support and content == self.source.read_bytes() else b'shared')
 
             if failure and content == self.source.read_bytes():
                 raise failure
@@ -164,6 +179,13 @@ class ListingBuildTests(unittest.TestCase):
     def test_repeated_compiler_output_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'three distinct compiled backends'):
             self.exercise_build(stale_output=True)
+
+        self.check_checkout()
+        self.assertFalse(list(self.out.glob('listing-build-*')))
+
+    def test_different_supporting_javascript_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, r'compiled difference in 8 versus base: nested[\\/]support\.js'):
+            self.exercise_build(change_support=True)
 
         self.check_checkout()
         self.assertFalse(list(self.out.glob('listing-build-*')))
