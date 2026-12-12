@@ -187,11 +187,33 @@ Use the exact version from the pre-upload receipt or the workflow input for thes
 inbox_release_version=<version from the release receipt>
 npm view "html-inbox@${inbox_release_version}" version dist.integrity --registry=https://registry.npmjs.org/
 npm view html-inbox dist-tags --json --registry=https://registry.npmjs.org/
-npm exec --yes --registry=https://registry.npmjs.org/ --package="html-inbox@${inbox_release_version}" -- html-inbox --version
 ```
 
-Compare `dist.integrity` with the tested archive's SHA-512 integrity. Confirm that the selected tag (`latest`, or `node20` for 0.7.x maintenance after 1.0) points to the intended stable version. Record a matching `v<version>` Git tag at the reviewed release commit and attach the tested archive to release notes when creating a GitHub release.
+Compare `dist.integrity` with the tested archive's SHA-512 integrity. Confirm that the selected tag (`latest`, or `node20` for 0.7.x maintenance after 1.0) points to the intended stable version. Stop on any mismatch.
 
-If npm reports an error after uploading, query the exact version before retrying. If the branch has advanced, the tip check blocks the old run. Resolve the original upload status first. Any new publication requires a reviewed current tip with passing checks. A version that already exists cannot be overwritten or republished. Preserve the tested artifact and command output while determining whether the upload completed.
+Use an empty consumer and a fresh cache so a matching package in your checkout cannot satisfy the public install. Supply the tested archive's integrity from the local pre-upload receipt, including the `sha512-` prefix. For a hosted release, convert the logged 128-character SHA-512 hex digest with `node -e 'console.log("sha512-" + Buffer.from(process.argv[1], "hex").toString("base64"))' "$digest"`. In Bash, download the exact public version, verify its bytes, and run only the freshly installed executable.
+
+```sh
+inbox_release_integrity=<tested sha512 integrity>
+(
+  set -eu
+  consumer=$(mktemp -d)
+  trap 'rm -rf -- "$consumer"' EXIT
+  cd "$consumer"
+  export npm_config_cache="$consumer/cache" npm_config_userconfig=/dev/null
+  printf '%s\n' '{"private":true}' > package.json
+  npm pack --ignore-scripts --registry=https://registry.npmjs.org/ "html-inbox@${inbox_release_version}"
+  archive="./html-inbox-${inbox_release_version}.tgz"
+  integrity=$(node -e 'process.stdout.write("sha512-" + require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "$archive")
+  test "$integrity" = "$inbox_release_integrity"
+  npm install --offline --ignore-scripts --no-audit --no-fund "$archive"
+  installed_version=$(./node_modules/.bin/html-inbox --version)
+  test "$installed_version" = "$inbox_release_version"
+)
+```
+
+Record a matching `v<version>` Git tag at the reviewed release commit and attach the tested archive to release notes when creating a GitHub release.
+
+If npm reports an error after uploading, query the exact version before retrying. The hosted job attempts read-only confirmation even after an upload error and retains the failed upload result. If the branch has advanced, the tip check blocks the old run. Resolve the original upload status first. Any new publication requires a reviewed current tip with passing checks. A version that already exists cannot be overwritten or republished. Preserve the tested artifact and command output while determining whether the upload completed.
 
 npm may accept the upload before the version becomes publicly available. A missing version or tag, an older tag, a transport interruption, HTTP 408/429 or a server error can justify waiting for propagation. A redirect, denied request, malformed response, tag already ahead of the release, or mismatched package stops verification. Each verification attempt allows up to 30 seconds for the manifest and tag responses, including their bodies. The publish workflow allows five minutes in total for all attempts and retry waits. It compares the public package name, version and SHA-512 integrity with the verified archive and checks the selected dist-tag's exact version string. If verification times out after a successful upload, check the registry again; do not rerun publication just to repeat verification.

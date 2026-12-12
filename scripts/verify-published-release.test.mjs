@@ -39,11 +39,16 @@ test("confirmation waits for the public version and selected tag, then accepts a
   const paths = [];
   const maintenance = { ...manifest, version: "0.7.1" };
   const maintenancePath = "/html-inbox/0.7.1";
+  const unrelatedTags = {
+    "x-ray": "1.1.0-rc.1+ci",
+    boundary: "1.0.0-" + "x".repeat(250),
+    large: "0.5.9007199254740991",
+  };
   const replies = [
     [404, {}], [408, {}], [429, {}], [503, {}],
     [200, maintenance], [200, {}],
     [200, maintenance], [200, { node20: "0.7.0" }],
-    [200, maintenance], [200, { node20: maintenance.version, latest: "1.0.0", "x-ray": "1.1.0-rc.1+ci" }],
+    [200, maintenance], [200, { node20: maintenance.version, latest: "1.0.0", ...unrelatedTags }],
   ];
 
   const { signals } = await serveRegistry(t, (request, response) => {
@@ -60,12 +65,26 @@ test("confirmation waits for the public version and selected tag, then accepts a
   ]);
 });
 
+test("an already errored body cannot replace a transient or permanent HTTP status", async t => {
+  const erroredResponse = status => new Response(new ReadableStream({
+    start(controller) { controller.error(new Error("connection reset after headers")); },
+  }), { status });
+
+  const responses = [erroredResponse(503), Response.json(manifest), Response.json({ latest: release.version }), erroredResponse(403)];
+  t.mock.method(globalThis, "fetch", async () => responses.shift());
+
+  const confirm = () => verifyPublishedRelease({ ...release, budgetMs: 3_000, retryMs: 5 });
+  await confirm();
+  await assert.rejects(confirm, /HTTP 403/);
+  assert.equal(responses.length, 0);
+});
+
 test("confirmation retries an interrupted body under the original deadline", async t => {
   const paths = [];
   const { signals } = await serveRegistry(t, (request, response) => {
     paths.push(request.url);
-    if (paths.length === 1) {
-      response.writeHead(200, { "content-length": 100 });
+    if (paths.length <= 2) {
+      response.writeHead(paths.length === 1 ? 503 : 200, { "content-length": 100 });
       response.write("{", () => response.destroy());
       return;
     }
@@ -74,7 +93,7 @@ test("confirmation retries an interrupted body under the original deadline", asy
   });
 
   await verifyPublishedRelease({ ...release, budgetMs: 5_000, retryMs: 5 });
-  assert.deepEqual(paths, [manifestPath, manifestPath, tagsPath]);
+  assert.deepEqual(paths, [manifestPath, manifestPath, manifestPath, tagsPath]);
   assert.equal(signals.size, 1);
 });
 
@@ -102,6 +121,9 @@ test("confirmation rejects a mismatched archive and malformed tag values without
     [JSON.stringify({ "bad/name": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ error: "registry unavailable" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", next: "1.0.0-01" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.5.9007199254740992" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", next: "1.9007199254740992.0-rc.1" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", next: "1.0.0-" + "x".repeat(251) }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3\n" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3-rc.1" }), /invalid stable version/],
     [JSON.stringify({ latest: ["0.6.3"] }), /malformed tag map/],

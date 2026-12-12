@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { isStableVersion, isVersionOlder, readNpmDistTags, readNpmRegistryJson, RegistryUnavailableError } from "./release-policy.mjs";
+import { isStableVersion, isVersionOlder, readNpmDistTags, readNpmRegistryJson, RegistryUnavailableError } from "./npm-registry.mjs";
 
 export async function verifyPublishedRelease({
   version, tag, expectedIntegrity, budgetMs = 300_000, retryMs = 15_000, attemptMs = 30_000,

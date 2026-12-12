@@ -57,6 +57,8 @@ test("reject invalid versions, refs, engines and premature tags before publicati
     [{ latestVersion: "1.0.0-rc.1" }, /Read a stable npm latest/],
     [{ latestVersion: ["0.6.3"] }, /Read a stable npm latest/],
     [{ latestVersion: "0.6.3\n" }, /Read a stable npm latest/],
+    [{ latestVersion: "0.5.9007199254740992" }, /Read a stable npm latest/],
+    [{ version: "0.7.9007199254740992", requestedVersion: "0.7.9007199254740992" }, /stable semantic version/],
     [{ latestVersion: undefined }, /Read a stable npm latest/],
     [{ latestVersion: "0.6.3\n1.0.0" }, /Read a stable npm latest/],
     [{ version: "0.5.1", requestedVersion: "0.5.1", latestVersion: "0.6.3" }, /only 0.6.x or 0.7.x/],
@@ -118,7 +120,12 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
       return;
     }
 
-    const bodies = { ahead: JSON.stringify({ latest: "0.6.4" }), malformed: "<html>not dist-tags</html>", "wrong-shape": "null" };
+    const bodies = {
+      ahead: JSON.stringify({ latest: "0.6.4" }),
+      maintenance: JSON.stringify({ latest: "1.0.0", node20: "0.7.1" }),
+      malformed: "<html>not dist-tags</html>",
+      "wrong-shape": "null",
+    };
     const body = bodies[registryMode] ?? JSON.stringify({ latest: version });
     response.writeHead(200, { "content-type": "application/json" }).end(body);
   });
@@ -165,6 +172,13 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
 
   registryMode = "ahead";
   assert.match((await run()).stderr, /must not move npm latest backward/);
+  assertNoOutput();
+
+  registryMode = "maintenance";
+  const maintenance = await run({
+    ref: "refs/heads/release/0.7", tag: "node20", cwd: compatibilityCheckout, expectedVersion: "0.7.0",
+  });
+  assert.match(maintenance.stderr, /waits for branch protection/);
   assertNoOutput();
 
   registryMode = "available";
@@ -220,7 +234,9 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
     'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"',
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
+    'echo "attempted=true" >> "$GITHUB_OUTPUT"',
     'npm publish "./$archive" --ignore-scripts --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
+    "if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}",
     "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
     "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
@@ -254,7 +270,9 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     mktemp() { echo "$fixture"; }
     git() {
       if [ "$1" = rev-parse ]; then
-        if [ "$scenario" = moved ] && [ "$2" = FETCH_HEAD ] && [ -n "\${confirmation-}" ]; then
+        if [ "$scenario" = stale ] && [ "$2" = FETCH_HEAD ]; then
+          echo stale
+        elif [ "$scenario" = moved ] && [ "$2" = FETCH_HEAD ] && [ -n "\${confirmation-}" ]; then
           echo advanced
         else
           echo reviewed
@@ -272,7 +290,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
       test "$npm_config_userconfig" = /dev/null
       test -z "\${NODE_AUTH_TOKEN-}\${NPM_TOKEN-}\${NPM_CONFIG_USERCONFIG-}"
     }
-    corepack() { check_build_environment; }
+    corepack() { check_build_environment; echo build; }
     node() {
       case "$1" in
         -p)
@@ -284,6 +302,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
           test "$EXPECTED_VERSION" = 0.6.3
           test "$RELEASE_TAG" = latest
           test "$GITHUB_REF" = refs/heads/main
+          if [ "$scenario" = unqualified ]; then return 19; fi
           if [ "$scenario" = denied ] && [ -n "\${confirmation-}" ]; then return 19; fi ;;
         scripts/package-smoke.mjs)
           check_build_environment
@@ -324,10 +343,18 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   assert.match(stdout, /smoke 24\nsmoke 20\n/);
   assert.match(stdout, /upload .*html-inbox-0\.6\.3\.tgz\nverify 0\.6\.3 latest/);
 
+  for (const scenario of ["stale", "unqualified"]) {
+    await assert.rejects(() => run(scenario), error => {
+      assert.equal(error.code, scenario === "unqualified" ? 19 : 1);
+      assert.equal(error.stdout, "");
+      return true;
+    }, scenario);
+  }
+
   for (const scenario of ["moved", "changed", "denied", "declined", "wrong-runtime"]) {
     await assert.rejects(() => run(scenario), error => {
       assert.equal(error.code, scenario === "denied" ? 19 : 1);
-      assert.match(error.stdout, scenario === "wrong-runtime" ? /^smoke 24\n$/ : /smoke 20\nType publish/);
+      assert.match(error.stdout, scenario === "wrong-runtime" ? /^build\nsmoke 24\n$/ : /smoke 20\nType publish/);
       assert.doesNotMatch(error.stdout, /upload |verify 0\.6\.3/);
       return true;
     }, scenario);
@@ -353,6 +380,7 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const env = {
     HOME: directory, RUNNER_TEMP: directory, PATH: "/usr/bin:/bin",
+    GITHUB_OUTPUT: path.join(directory, "output"),
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GITHUB_REF: "refs/heads/main",
     RELEASE_VERSION: "0.6.3", RELEASE_TAG: "latest",
   };
@@ -372,12 +400,18 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   env.EXPECTED_SHA512 = (await execFileAsync("sha512sum", [archive], options)).stdout.split(" ")[0];
 
   // Only the local Git origin and checksum tools are real. Never invoke npm.
-  const run = (digest = env.EXPECTED_SHA512) => execFileAsync("/bin/bash", ["-e", "-c", `
-    npm() { echo "recorded $*"; }
+  const run = (digest = env.EXPECTED_SHA512, uploadStatus = 0) => execFileAsync("/bin/bash", ["-e", "-c", `
+    npm() { echo "recorded $*"; return ${uploadStatus}; }
     ${publish}
   `], { ...options, env: { ...env, EXPECTED_SHA512: digest }, cwd: path.join(directory, "checkout") });
   const { stdout } = await run();
   assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\//);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "attempted=true\n");
+  rmSync(env.GITHUB_OUTPUT);
+
+  await assert.rejects(() => run(env.EXPECTED_SHA512, 17), error => error.code === 17);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "attempted=true\n");
+  rmSync(env.GITHUB_OUTPUT);
 
   for (const digest of ["", "not-a-digest"]) {
     await assert.rejects(() => run(digest), error => error.code === 1 && !error.stdout.includes("recorded publish"));
@@ -389,4 +423,5 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   writeFileSync(archive, "smoke-tested bytes");
   await advance();
   await assert.rejects(run, error => error.code === 1 && !error.stdout.includes("recorded publish"));
+  assert.throws(() => readFileSync(env.GITHUB_OUTPUT), { code: "ENOENT" });
 });

@@ -130,6 +130,7 @@ jobs:
         run: node scripts/release-policy.mjs
 
       - name: Publish verified artifact with npm trusted publishing
+        id: upload
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -142,10 +143,14 @@ jobs:
           git fetch --no-tags --depth=1 origin "$GITHUB_REF"
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+          echo "Archive $archive SHA-512 $EXPECTED_SHA512"
           echo "If upload or verification fails, inspect html-inbox@${RELEASE_VERSION} and ${RELEASE_TAG} on npm before retrying publication."
+          echo "attempted=true" >> "$GITHUB_OUTPUT"
           npm publish "./$archive" --ignore-scripts --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
 
       - name: Verify published version and tag
+        # A connection error can follow a successful upload. Preserve the failed step.
+        if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}

@@ -18,7 +18,9 @@ Keep `HTML_INBOX_HOME`, `HTML_INBOX_NAME`, `HTML_INBOX_CATALOG_HOME`, `HTML_INBO
 
 Run the resolver block by itself before issuing the first library command. Inspect the selected prefix in that shell. In Bash or zsh, use `printf '%s\n' "${inbox_cli[@]}"` and check for `npx`. In PowerShell, check whether `$inboxPrefix.Count` is nonzero.
 
-For every fallback selection, including a missing executable or an installed 0.7.x development build, confirm the selected library is unenrolled before proceeding. Use known setup history or an explicit unenrolled result from the trusted, compatible 0.6.x CLI that manages that same library. Use its `sync status` only if available and authorized. A rejected development build or the fallback cannot establish compatibility. If enrolled or uncertain, stop and report the need for a compatible CLI. The resolver checks versions only.
+For every fallback selection, including a missing executable or an installed 0.7.x development build, confirm the selected library is unenrolled before proceeding. A new library that does not yet exist is unenrolled. A missing executable, inaccessible path or failed status check does not establish that a library is new. For a hub, check every mounted library and stop if any source is enrolled or uncertain.
+
+For an existing library, use known setup history or an explicit unenrolled result from the trusted, compatible 0.6.x CLI that manages that same library. Use its `sync status` only if available and authorized. A rejected development build or the fallback cannot establish compatibility. If enrolled or uncertain, stop and report the need for a compatible CLI. The resolver checks versions only.
 
 ## Bash or zsh
 
