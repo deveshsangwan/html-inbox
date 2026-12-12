@@ -1,12 +1,12 @@
 # Integrating managed reads with viewer ownership
 
-The immediate parent is #120 at `cb616177b690e15da44e1ad04708cd89cfb6d429`, including #114 at `4fdaedd`. Scoped reads leave quarantine, restore, fork, maintenance locking, reader UUID checks and viewer shutdown with their existing owners. Rendering and asset bytes follow the integrated parent.
+The immediate parent is #120 at `e2aa5033c3f1ca8c5274017989888cd033bde030`, including #114 at `ddf7b79`. Scoped reads leave quarantine, restore, fork, maintenance locking, reader UUID checks and viewer shutdown with their existing owners. Rendering and asset bytes follow the integrated parent.
 
 ## Integration order
 
 **Merge prerequisite: #116 must land before #122** so its shared listing pool regressions accompany the common worker and hardening code. The scoped adapter enters managed storage before legacy enumeration. Both legacy paths use the same module-level permits. There is no sibling merge on this branch.
 
-For private composition with #119 and #124, retain a single benchmark parser. Keep #122's delayed defaults, add `*SIGNATURE_WORKLOADS` to the choices, and keep the additional counts 1 and 129 on sync alongside managed-read’s own 1 and 100. Keep both `fixture_size` for baseline checks and `extra_env` for separate managed probes. Preserve the parent runner's operation-count validation, fingerprints, signature implementation and both viewer first-request labels.
+For private composition with #119 and #124, retain a single benchmark parser. Keep #122's delayed defaults, add `*SIGNATURE_WORKLOADS` to the choices, and keep the additional counts 1 and 129 on sync alongside managed-read’s own 1 and 100. Keep the shared `report_version=REPORT_VERSION` field and both `fixture_size` for baseline checks and `extra_env` for separate managed probes. Preserve the parent runner's operation-count validation, fingerprints, signature implementation and both viewer first-request labels.
 
 When combining with #117, keep its startup entry point and move the two explicit export reader callbacks from `index.ts` to the corresponding local and remote command paths in `cli-commands.ts`.
 

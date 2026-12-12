@@ -1,5 +1,7 @@
 # Evidence for managed reads in issue #96
 
+The [explicit reader comparison](incremental-119/explicit-reader.md) adds #122's CLI delta through `6c61e81` to #119 at `864a56c`. Paired median complete export time at 100 records fell by 42.96% on Node 20 and 32.69% on Node 24. At one record it rose by 4.37% and 1.82%. Both builds still read every ledger byte per body. This comparison predates the subsequent #120 deletion-worker integration.
+
 The [pidfd comparison](incremental-119/pidfd.md) includes the safety fixes through `42921bf` over #119 at `3315817`. At 100 records all seven complete CLI export pairs improved on each runtime. Median paired elapsed time fell by 41.18% and 28.36% on Node 20 and 24 respectively. The report includes raw pairs, I/O counters, memory and bundle costs.
 
 The earlier [incremental comparison](incremental-119/README.md) measures #119 alone and with the #122 CLI changes through `9b3eef6` on one Linux host. All seven 100-document pairs finished sooner on each runtime. Median paired complete CLI export elapsed time changed by −39.08% on Node 20.20.2 and −34.60% on Node 24.19.0. The one-record results were mixed. Node 24 batch end RSS increased by 3 MiB. The bundle grew by 9,694 bytes.
