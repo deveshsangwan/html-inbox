@@ -370,11 +370,13 @@ for (const sourceKind of ['backend', 'read-only source']) {
 
 test('a pooled ledger cannot be changed through a neighbouring buffer between reads', async (t) => {
   const f = await fixture(t, 'backend');
-  const read = ledgerReader.readManagedLedgerBytes;
+  const filename = path.join(f.home, 'sync', 'ledger.json');
+  const original = await readFile(filename);
+  const concat = Buffer.concat;
   let neighbour;
-  t.mock.method(ledgerReader, 'readManagedLedgerBytes', async (...args) => {
-    const bytes = await read(...args);
-    if (neighbour) return bytes;
+  t.mock.method(Buffer, 'concat', (...args) => {
+    const bytes = concat(...args);
+    if (neighbour || !bytes.equals(original)) return bytes;
 
     // Force two disjoint slices of one backing store independent of Node's pool cursor.
     const slab = Buffer.alloc(bytes.length + 8);
@@ -385,7 +387,7 @@ test('a pooled ledger cannot be changed through a neighbouring buffer between re
 
   await f.source.withReadView(async (view) => {
     await view.listDocuments();
-    const filename = path.join(f.home, 'sync', 'ledger.json');
+    assert(neighbour, 'the first ledger read used the controlled pool');
     const ledger = JSON.parse(await readFile(filename, 'utf8'));
     ledger.records[canonicalKey(ledger.inboxId, 'original')].localId = 'renamedx';
     const changed = Buffer.from(JSON.stringify(ledger) + '\n');

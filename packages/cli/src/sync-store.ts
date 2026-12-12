@@ -160,19 +160,14 @@ export class ManagedSyncStore {
     let checked: { bytes: Buffer; ledger: SyncLedger; recordsByLocalId: Map<string, ManagedRecord> } | undefined;
 
     const snapshot = () => this.readSnapshot(async () => {
-      const current = await readManagedLedgerBytes(this.ledgerPath());
-      if (checked?.bytes.equals(current)) {
+      const bytes = await readManagedLedgerBytes(this.ledgerPath());
+      if (checked?.bytes.equals(bytes)) {
         return checked;
       }
 
       // Failed validation must not leave the previous cut available as a fallback.
       checked = undefined;
 
-      // Small concatenations can share an allocation pool with returned bodies.
-      // Keep the equality witness private even if a caller accesses a body's entire backing store.
-      const bytes = current.buffer.byteLength === current.byteLength
-        ? current
-        : Buffer.from(current.buffer.slice(current.byteOffset, current.byteOffset + current.byteLength));
       const ledger = this.parseVerifiedLedger(bytes);
       checked = { bytes, ledger, recordsByLocalId: new Map(Object.values(ledger.records).map((record) => [record.localId, record])) };
       return checked;
@@ -1840,8 +1835,8 @@ export class ManagedSyncStore {
     const file = await openPrivateFile(filePath, SYNC_LIMITS.htmlBytes);
     this.counters.htmlOpens += 1;
     try {
-      return await readBoundedFile(file, SYNC_LIMITS.htmlBytes, "HTML body exceeds byte limit", (bytesRead) => {
-        this.counters.htmlBytes += bytesRead;
+      return await readBoundedFile(file, SYNC_LIMITS.htmlBytes, "HTML body exceeds byte limit", {
+        onBytesRead: (bytesRead) => { this.counters.htmlBytes += bytesRead; },
       });
     } finally {
       await file.close();
