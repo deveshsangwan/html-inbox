@@ -97,10 +97,10 @@ export async function readNpmDistTags(signal = AbortSignal.timeout(30_000)) {
     throw new Error("npm dist-tag lookup returned a value that is not a tag object");
   }
 
-  // Reject version-like keys, including npm wildcard ranges, even on unrelated tags.
-  const rangePattern = /^~?v*(?:[0-9]+|[xX*])(?:\.(?:[0-9]+|[xX*])(?:\.(?:[0-9]+|[xX*])(?:-[0-9A-Za-z.-]+)?)?)?$/;
+  // npm can strip a star anywhere in a range. We never use literal stars in tag names.
+  const rangePattern = /^~?v*(?:[0-9]+|[xX])(?:\.(?:[0-9]+|[xX])(?:\.(?:[0-9]+|[xX])(?:-[0-9A-Za-z.-]+)?)?)?$/;
   for (const [name, value] of Object.entries(tags)) {
-    if (!name || encodeURIComponent(name) !== name || rangePattern.test(name) || !isRegistryVersion(value)) {
+    if (!name || name.includes("*") || encodeURIComponent(name) !== name || rangePattern.test(name) || !isRegistryVersion(value)) {
       throw new Error("npm dist-tag lookup returned a malformed tag map");
     }
   }

@@ -109,6 +109,8 @@ jobs:
     steps:
       - name: Check out the dispatched commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -146,7 +148,7 @@ jobs:
           echo "Archive $archive SHA-512 $EXPECTED_SHA512"
           echo "If upload or verification fails, inspect html-inbox@${RELEASE_VERSION} and ${RELEASE_TAG} on npm before retrying publication."
           echo "attempted=true" >> "$GITHUB_OUTPUT"
-          npm publish "./$archive" --ignore-scripts --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
+          npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
 
       - name: Verify published version and tag
         # A connection error can follow a successful upload. Preserve the failed step.

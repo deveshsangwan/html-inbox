@@ -44,6 +44,7 @@ test("modern latest routes compatibility maintenance exclusively to node20", () 
     [{ node20Version: "1.0.0" }, /node20 tag must point/],
     [{ tag: "latest" }, /must not move npm latest backward/],
     [{ ref: "refs/heads/main" }, /After 1.0/],
+    [{ ref: "refs/heads/main", version: "0.6.4", requestedVersion: "0.6.4" }, /After 1.0/],
     [{ version: "0.6.2", requestedVersion: "0.6.2" }, /0.6.x releases only from main/],
   ]) {
     assert.throws(() => verifyReleasePolicy({ ...release, ...change }), message);
@@ -71,6 +72,7 @@ test("reject invalid versions, refs, engines and premature tags before publicati
     [{ engines: {} }, /must be exactly/],
     [{ tag: "node20" }, /require npm tag latest/],
     [{ tag: "next" }, /require npm tag latest/],
+    [{ tag: "choose" }, /require npm tag latest/],
     [{ version: "1.0.0", requestedVersion: "1.0.0", engines: { node: ">=24.19.0" } }, /Modern release activation is pending/],
   ]) {
     assert.throws(() => verifyReleasePolicy({ ...compatibilityRelease, ...change }), message);
@@ -232,6 +234,7 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
   assert.doesNotMatch(build, /id-token: write/);
   assert.match(publish, /needs: build/);
   assert.match(publish, /id-token: write/);
+  assert.match(publish, /uses: actions\/checkout@[^\n]+\n +with:\r?\n +persist-credentials: false/);
   assert.doesNotMatch(publish, /pnpm|npm install|package-smoke/);
 
   const checks = [
@@ -257,7 +260,7 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"',
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
     'echo "attempted=true" >> "$GITHUB_OUTPUT"',
-    'npm publish "./$archive" --ignore-scripts --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
+    'npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
     "if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}",
     "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
     "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
@@ -343,7 +346,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
         test "$*" = "pack --pack-destination $fixture"
         return
       fi
-      [[ " $* " == *" --ignore-scripts "* ]]
+      [[ " $* " == *" --ignore-scripts --fetch-retries=0 "* ]]
       if [ "$3" = --dry-run ]; then
         check_build_environment
         return
@@ -453,7 +456,8 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   const env = {
     HOME: directory, RUNNER_TEMP: directory, PATH: "/usr/bin:/bin",
     GITHUB_OUTPUT: path.join(directory, "output"),
-    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GITHUB_REF: "refs/heads/main",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0",
+    GITHUB_REF: "refs/heads/main",
     RELEASE_VERSION: "0.6.3", RELEASE_TAG: "latest",
   };
   const options = { cwd: directory, env, timeout: 10_000 };
@@ -465,6 +469,8 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   env.GITHUB_SHA = (await git("-C", "origin", "rev-parse", "HEAD")).stdout.trim();
   await git("init", "-q", "checkout");
   await git("-C", "checkout", "remote", "add", "origin", path.join(directory, "origin"));
+  const config = await git("-C", "checkout", "config", "--list", "--name-only");
+  assert.doesNotMatch(config.stdout, /extraheader|credential/i);
 
   mkdirSync(path.join(directory, "download"));
   const archive = path.join(directory, "download", "html-inbox-0.6.3.tgz");
@@ -477,7 +483,8 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
     ${publish}
   `], { ...options, env: { ...env, EXPECTED_SHA512: digest }, cwd: path.join(directory, "checkout") });
   const { stdout } = await run();
-  assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\//);
+  assert.equal((await git("-C", "checkout", "rev-parse", "FETCH_HEAD")).stdout.trim(), env.GITHUB_SHA);
+  assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --fetch-retries=0 --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\//);
   assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "attempted=true\n");
   rmSync(env.GITHUB_OUTPUT);
 

@@ -115,6 +115,7 @@ test("confirmation rejects a mismatched archive and malformed tag values without
   for (const [body, error] of [
     [JSON.stringify({ latest: "0.6.3", "1.2.3": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "*": "0.6.3" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", "1.2.3*": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "v1.x": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "1.2.x-beta.1": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "~1.2.3-beta.1": "0.6.3" }), /malformed tag map/],

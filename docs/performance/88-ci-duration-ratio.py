@@ -10,11 +10,14 @@ import sys
 
 
 def parse(path):
-    text = re.sub(r"\x1b\[[0-9;]*m", "", open(path, errors="replace").read())
+    with open(path, errors="replace") as log:
+        text = re.sub(r"\x1b\[[0-9;]*m", "", log.read())
+
     lines = text.splitlines()
     durations = {}
     for index, line in enumerate(lines):
-        match = re.match(r"^(?:not )?ok \d+ - (.*)$", line[29:])
+        result = re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ", "", line)
+        match = re.match(r"^(?:not )?ok \d+ - (.*)$", result)
         if not match:
             continue
         for following in lines[index + 1:index + 6]:
@@ -27,4 +30,7 @@ def parse(path):
 
 red, green = parse(sys.argv[1]), parse(sys.argv[2])
 pairs = [red[name] / green[name] for name in red if name in green and green[name] > 50]
+if not pairs:
+    sys.exit("No matching TAP durations. Use raw Actions job logs or unprefixed TAP.")
+
 print(f"pairs={len(pairs)} median_ratio={statistics.median(pairs):.3f}")
