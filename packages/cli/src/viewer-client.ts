@@ -172,15 +172,17 @@ export function initializeViewer(): void {
       return;
     }
 
-    const searchForm = input.form;
+    document.addEventListener("focusin", closeOutsideMenus);
+    initializeLibrary(input, input.form);
+  };
+
+  function initializeLibrary(input: HTMLInputElement, searchForm: HTMLFormElement) {
     const libraryBar = document.querySelector(".library__bar");
     const appearance = libraryBar?.querySelector<HTMLDetailsElement>("[data-viewer-menu]");
 
     if (appearance) {
       appearance.hidden = false;
     }
-
-    document.addEventListener("focusin", closeOutsideMenus);
 
     if (libraryBar && typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
@@ -205,6 +207,11 @@ export function initializeViewer(): void {
       });
     }
 
+    initializeKeyboardNavigation(input);
+    initializeSearch(input, searchForm, publishCommand);
+  }
+
+  function initializeKeyboardNavigation(input: HTMLInputElement) {
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
         return;
@@ -255,7 +262,13 @@ export function initializeViewer(): void {
       event.preventDefault();
       next.focus();
     });
+  }
 
+  function initializeSearch(
+    input: HTMLInputElement,
+    searchForm: HTMLFormElement,
+    publishCommand: HTMLTextAreaElement | null,
+  ) {
     const isStatic = searchForm.hasAttribute("data-client-search");
     const submitAndRefocus = (control: HTMLElement) => {
       // A fragment restores keyboard focus to the initiating control after the GET.
@@ -343,10 +356,17 @@ export function initializeViewer(): void {
         if (clear) clear.hidden = !query;
       };
 
-      const initialQuery =
-        new URL(window.location.href).searchParams.get("q") || "";
-      input.value = initialQuery;
-      applySearch(initialQuery);
+      const restoreSearch = () => {
+        input.value = new URL(window.location.href).searchParams.get("q") ?? "";
+        applySearch(input.value);
+      };
+
+      restoreSearch();
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+          restoreSearch();
+        }
+      });
 
       const commit = (value: string) => {
         const url = new URL(window.location.href);
@@ -373,7 +393,7 @@ export function initializeViewer(): void {
       clear?.addEventListener("click", clearSearch);
       emptyClear?.addEventListener("click", clearSearch);
     }
-  };
+  }
 
   media.addEventListener("change", () => {
     if (mode === "system") applyMode(mode);

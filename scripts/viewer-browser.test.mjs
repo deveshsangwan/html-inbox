@@ -1,13 +1,22 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { chromium, firefox, webkit } from "playwright";
 import {
-  createBrowserFixture,
+  createBrowserFixture as createFixture,
   installCdnFixtures,
   isolationHtml,
   publishBrowserDocument,
   publishLibraryFixtures,
 } from "./browser-fixtures.mjs";
+
+const browserName = process.env.HTML_INBOX_VIEWER_BROWSER ?? "chromium";
+const browserType = { chromium, firefox, webkit }[browserName];
+assert(browserType?.launch, `Unknown viewer browser: ${browserName}`);
+
+function createBrowserFixture(t, mode, publish, options) {
+  return createFixture(t, mode, publish, { ...options, browserType });
+}
 
 async function publishReports(backend) {
   return [
@@ -29,6 +38,13 @@ for (const mode of ["local", "static"]) {
     const response = await page.goto(inboxUrl);
     assert.equal(response.status(), 200);
     await assertTheme(page, "dark");
+
+    for (const document of documents) {
+      const link = page.getByRole("link", { name: document.title, exact: true });
+      const row = page.locator(".doc").filter({ has: link });
+      assert.equal(await row.locator("time").count(), 1);
+      assert.equal(await row.locator("time[data-local-date]").getAttribute("datetime"), document.createdAt);
+    }
 
     await chooseAppearance(page, "Light");
     await page.reload();
@@ -95,7 +111,7 @@ for (const mode of ["local", "static"]) {
       await frame.getByRole("heading", { name: "Theme-aware document" }).waitFor();
       await assertDocumentTheme(frame, "dark");
       assert.equal(await page.locator("time[data-local-date]").count(), 1, "the reader shell must expose one publish timestamp");
-      assert.equal(await page.locator("time[data-local-date]").getAttribute("datetime"), documents[0].createdAt);
+      assert.equal(await page.locator(".document-details time[data-local-date]").getAttribute("datetime"), documents[0].createdAt);
       assert.equal(await page.locator("body").getAttribute("data-frame-hidden"), null);
       assert.equal(await page.getByText("document-appearance.html", { exact: true }).isVisible(), false);
       assert.equal(await page.getByRole("button", { name: "Hide frame", exact: true }).isVisible(), true);
@@ -235,6 +251,32 @@ async function assertNoOuterOverflow(page) {
   assert(dimensions.scrollWidth <= dimensions.width, `Horizontal overflow: ${JSON.stringify(dimensions)}`);
   assert(dimensions.scrollHeight <= dimensions.height, `Outer page scrolls: ${JSON.stringify(dimensions)}`);
 }
+
+test("static inbox restores the URL search after returning from a document", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishReports);
+  await page.goto(inboxUrl);
+  const search = page.getByRole("searchbox");
+  const result = page.getByRole("link", { name: "Deployment notes", exact: true });
+  await search.fill("operations.html");
+  await result.click();
+  await page.locator("[data-document-frame]").waitFor();
+  await page.goBack();
+
+  assert.equal(await search.inputValue(), "operations.html");
+  assert.equal(await result.isVisible(), true);
+  assert.equal(await page.locator("[data-document-count]").textContent(), "1 of 2 documents");
+
+  // Exercise persisted restoration even when Back loaded a fresh document.
+  await page.evaluate(() => {
+    document.querySelector("[data-client-search]").reset();
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  assert.equal(await search.inputValue(), "operations.html");
+  assert.equal(await page.locator("[data-search-text]:visible").count(), 1);
+  assert.equal(await result.isVisible(), true);
+  assert.equal(await page.locator("[data-search-clear]").isVisible(), true);
+  assert.equal(new URL(page.url()).searchParams.get("q"), "operations.html");
+});
 
 test("generated static inbox searches title, type, and file without server queries", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl, requests } = await createBrowserFixture(t, "static", publishReports);
