@@ -28,7 +28,10 @@ for (const hasSuccessor of [false, true]) {
     assert.equal(viewer.close(), closing);
 
     try {
-      await entered;
+      await Promise.race([
+        entered,
+        closing.then(() => assert.fail("owned close settled before record removal started")),
+      ]);
       assert.equal(viewer.server.listening, false);
       await rebind(record.config.port);
       await rebind(Number(new URL(record.controlUrl).port));

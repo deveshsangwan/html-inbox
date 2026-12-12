@@ -6,7 +6,6 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import statistics
-import subprocess
 
 PARENT = '610c931b7b22920cce59cf03e49c0de15ebaf2a2'
 CAPABILITY = 'AAAAAAAAAAAAAAAAAAAAAA'
@@ -65,22 +64,28 @@ def resolve_expected_baseline_commit(workload, requested):
     return selected.lower()
 
 
-def build_info(repo, expected_commit=None):
+def build_info(repo, commit, dirty, expected_commit=None):
     repo = Path(repo).resolve()
-    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-    dirty = subprocess.check_output(['git', 'status', '--porcelain'], cwd=repo, text=True)
     if dirty:
         raise ValueError(f'Measured checkout is dirty: {repo}')
 
     if expected_commit is not None and commit != expected_commit:
         raise ValueError(f'managed-read baseline must be exactly {expected_commit}; actual HEAD is {commit}')
 
+    def hashes(directory):
+        return {str(p.relative_to(repo)): sha(p.read_bytes()) for p in sorted(directory.rglob('*'))
+                if p.suffix in ('.js', '.cjs', '.mjs') and p.is_file()}
+
     bundle = repo / 'packages/cli/bundle/index.js'
-    modules = {str(p.relative_to(repo)): sha(p.read_bytes()) for p in sorted((repo / 'packages/cli/dist').rglob('*.js'))}
-    if not modules:
+    modules = hashes(repo / 'packages/cli/dist')
+    if 'packages/cli/dist/index.js' not in modules:
         raise ValueError(f'Build the measured checkout first: {repo}')
-    return dict(repo=str(repo), commit=commit, bundle_sha256=sha(bundle.read_bytes()), bundle_bytes=bundle.stat().st_size,
-                dist_js=modules, dist_sha256=sha(json.dumps(modules, sort_keys=True, separators=(',', ':')).encode()))
+
+    bundle_bytes = bundle.stat().st_size
+    bundle_js = hashes(bundle.parent)
+    return dict(repo=str(repo), commit=commit, bundle_sha256=bundle_js['packages/cli/bundle/index.js'],
+                bundle_bytes=bundle_bytes, bundle_js=bundle_js, dist_js=modules,
+                dist_sha256=sha(json.dumps(modules, sort_keys=True, separators=(',', ':')).encode()))
 
 
 def inventory(directory):
@@ -168,7 +173,7 @@ def compare_exports(first_dir, second_dir, first, second, deterministic):
                 first_generated_at=first['result']['manifest']['generatedAt'], second_generated_at=second['result']['manifest']['generatedAt'])
 
 
-def run_count(args, repo, root, count, node, run, rows, builds):
+def run_count(args, repo, root, count, node, run, builds):
     companion = node + [str(repo / 'scripts/bench/managed-read.cjs')]
     fixture = root / f'managed-read-{count}'
     size = 10240
@@ -179,9 +184,9 @@ def run_count(args, repo, root, count, node, run, rows, builds):
         with (args.out / name).open('a') as output:
             output.write(json.dumps(value) + '\n')
 
-    def execute(label, command, extra_env=None, destination=None, evidence=None):
+    def execute(label, command, extra_env=None, destination=None, evidence=None, expected_operations=None):
         try:
-            output = run(label, command, extra_env=extra_env)
+            row = run(label, command, extra_env=extra_env, expected_operations=expected_operations)
         finally:
             if destination is not None:
                 assert destination.parent == root
@@ -196,12 +201,23 @@ def run_count(args, repo, root, count, node, run, rows, builds):
                         else:
                             shutil.copytree(generated, target, symlinks=True)
 
-        row = rows[-1]
         assert not row['stderr'], f'Unexpected diagnostic: {row["stderr"]}'
-        return output, row
+        return row['stdout'], row
 
-    def control(fixture_root, label):
+    def batch(label, role, fixture_root, spec, overrides=None):
+        command = companion + ['batch', dist[role], str(fixture_root), role, label]
+        output, row = execute(label, command, overrides, expected_operations={label: 1})
+        result = json.loads(output)
+        assert result['documents'] == spec['documents'] and result['usesView'] is (role == 'candidate')
+        return result, row
+
+    def control(fixture_root, label, records, kind):
+        output, _ = execute(f'setup/managed-read/{records if kind == "owned" else kind}',
+                            companion + ['seed', dist['baseline'], str(fixture_root), str(records), str(size), kind])
         spec = json.loads((fixture_root / 'fixture.json').read_text())
+        assert json.loads(output) == dict(seeded=True, ownedVisible=records if kind == 'owned' else 1,
+                                          visible=records, legacyMetadataCreatedAt=GENERATED_AT,
+                                          ledgerSha256=spec['ledgerSha256'])
         exports = {}
         for role in ['baseline', 'candidate']:
             destination = root / f'{label}-{role}-api'
@@ -209,19 +225,15 @@ def run_count(args, repo, root, count, node, run, rows, builds):
                                 companion + ['api-export', dist[role], str(fixture_root), role, str(destination)],
                                 destination=destination, evidence=Path(label) / role / 'api-export')
             exports[role] = (destination, inspect_export(destination, spec, output, deterministic=True))
-            batch, _ = execute(f'behavior/{label}/{role}/batch', companion + ['batch', dist[role], str(fixture_root), role])
-            assert json.loads(batch)['documents'] == spec['documents']
+            batch(f'behavior/{label}/{role}/batch', role, fixture_root, spec)
         comparison = compare_exports(exports['baseline'][0], exports['candidate'][0], exports['baseline'][1], exports['candidate'][1], True)
         emit('behavior.jsonl', dict(label=label, comparison=comparison, documents=spec['documents']))
         assert sha((Path(spec['home']) / 'sync/ledger.json').read_bytes()) == spec['ledgerSha256']
         return spec
 
-    execute(f'setup/managed-read/{count}', companion + ['seed', dist['baseline'], str(fixture), str(count), str(size), 'owned'])
-    spec = control(fixture, f'owned-{count}')
-    if count == args.managed_first_count:
-        mixed = root / 'managed-read-mixed'
-        execute('setup/managed-read/mixed', companion + ['seed', dist['baseline'], str(mixed), '2', str(size), 'mixed'])
-        control(mixed, 'mixed-origins-terminal-suppressed')
+    spec = control(fixture, f'owned-{count}', count, 'owned')
+    if count == args.counts[0]:
+        control(root / 'managed-read-mixed', 'mixed-origins-terminal-suppressed', 2, 'mixed')
 
     pairs = []
     for sample in range(args.samples):
@@ -234,10 +246,8 @@ def run_count(args, repo, root, count, node, run, rows, builds):
                                   bundles[role] + ['export', '--json', '--home', spec['home'], '--capability', CAPABILITY, '--out', str(destination)],
                                   destination=destination, evidence=Path(f'owned-{count}') / f'pair-{sample}' / role / 'cli-export')
             exports[role] = (destination, inspect_export(destination, spec, output), row)
-            batch, batch_row = execute(f'managed-read/batch/{role}/{count}', companion + ['batch', dist[role], str(fixture), role])
-            batches[role] = (json.loads(batch), batch_row)
+            batches[role] = batch(f'managed-read/batch/{role}/{count}', role, fixture, spec)
         comparison = compare_exports(exports['baseline'][0], exports['candidate'][0], exports['baseline'][1], exports['candidate'][1], False)
-        assert batches['baseline'][0]['documents'] == batches['candidate'][0]['documents'] == spec['documents']
         pair = dict(count=count, sample=sample, order=order, equivalence=comparison, metrics={})
         for metric, baseline, candidate in [
             ('cli_export_process_ms', exports['baseline'][2]['wall_ms'], exports['candidate'][2]['wall_ms']),
@@ -261,18 +271,16 @@ def run_count(args, repo, root, count, node, run, rows, builds):
     for role in ['baseline', 'candidate']:
         for operation in ['cli-export', 'batch']:
             profile = args.out / f'io-{count}-{role}-{operation}.json'
-            overrides = {'NODE_OPTIONS': '--require=' + str(repo / 'scripts/bench/managed-read-io.cjs'),
+            overrides = {'NODE_OPTIONS': '--require=' + json.dumps(str(repo / 'scripts/bench/managed-read-io.cjs'), ensure_ascii=False),
                          'HTML_INBOX_BENCH_HOME': spec['home'], 'HTML_INBOX_BENCH_IO': str(profile)}
             if operation == 'cli-export':
                 destination = root / f'io-export-{count}-{role}'
                 command = bundles[role] + ['export', '--json', '--home', spec['home'], '--capability', CAPABILITY, '--out', str(destination)]
-            else:
-                command = companion + ['batch', dist[role], str(fixture), role]
-            output, _ = execute(f'count-probe/{operation}/{role}/{count}', command, overrides,
-                                destination=destination if operation == 'cli-export' else None,
-                                evidence=Path(f'owned-{count}') / role / 'count-probe')
-            if operation == 'cli-export':
+                output, _ = execute(f'count-probe/{operation}/{role}/{count}', command, overrides,
+                                    destination=destination, evidence=Path(f'owned-{count}') / role / 'count-probe')
                 inspect_export(destination, spec, output)
+            else:
+                batch(f'count-probe/{operation}/{role}/{count}', role, fixture, spec, overrides)
             probe = json.loads(profile.read_text())
             probe['proc_io'] = checked_proc_io(probe['proc_io']['raw_before'], probe['proc_io']['raw_after'])
             probe['io'] = probe['proc_io']['delta']

@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import fs, { mkdtemp, readFile, stat } from "node:fs/promises";
+import fs, { readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { chromium } from "playwright";
 import { LocalDocumentBackend } from "../packages/cli/dist/backend.js";
 import { exportStaticSnapshot } from "../packages/cli/dist/static-export.js";
-import { closeFixtureResources, startFixtureViewer } from "./browser-fixtures.mjs";
+import { prepareBrowserFixture } from "./browser-fixtures.mjs";
 
 const records = createRequire(import.meta.url)("../packages/cli/dist/viewer-records.js");
 
@@ -152,38 +151,119 @@ test("isolation fixture joins owned viewer cleanup before removing its home", { 
   }
 });
 
-async function createIsolationFixture(t, browserType = chromium) {
-  const home = await mkdtemp(path.join(tmpdir(), "html-inbox-document-isolation-"));
-  const resources = { servers: [] };
-  // Hooks run in registration order, so one hook owns the whole teardown sequence.
-  t.after(() => closeFixtureResources(home, resources));
+for (const scenario of ["abort before teardown", "teardown during launch", "launch rejection during teardown"]) {
+  test(`isolation fixture drains a late browser launch on ${scenario}`, async (t) => {
+    const controller = new AbortController();
+    const launchEntered = gate();
+    const releaseLaunch = gate();
+    const launchError = new Error("isolation browser launch failed");
+    let home;
+    let teardown;
+    let closeCount = 0;
 
-  const backend = new LocalDocumentBackend(home);
-  const published = await backend.publish({
-    title: "Document isolation probe",
-    type: "report",
-    sourceFileName: "isolation.html",
-    originalBytes: Buffer.from(renderIsolationProbe()),
+    const save = records.saveViewerConfiguration;
+    t.mock.method(records, "saveViewerConfiguration", (selectedHome, ...args) => {
+      home = selectedHome;
+      return save(selectedHome, ...args);
+    });
+    const servers = [];
+    const createServer = http.createServer;
+    t.mock.method(http, "createServer", (...args) => {
+      const server = createServer(...args);
+      servers.push(server);
+      return server;
+    });
+
+    const startup = createIsolationFixture({ signal: controller.signal, after(hook) { teardown = hook; } }, {
+      async launch() {
+        launchEntered.release();
+        await releaseLaunch.promise;
+        if (scenario === "launch rejection during teardown") {
+          throw launchError;
+        }
+
+        return {
+          async close() {
+            assert((await stat(home)).isDirectory());
+            assert(servers.every((server) => server.listening));
+            closeCount++;
+          },
+        };
+      },
+    });
+    const failure = startup.then(() => undefined, (error) => error);
+
+    try {
+      await Promise.race([launchEntered.promise, startup.then(() => assert.fail("browser launch gate bypassed"))]);
+      assert.equal(servers.length, 3);
+      assert(servers.every((server) => server.listening));
+
+      let closing;
+      if (scenario === "abort before teardown") {
+        controller.abort();
+      } else {
+        const pending = teardown();
+        closing = pending.then(() => undefined, (error) => error);
+        assert.equal(teardown(), pending);
+        await setImmediate();
+        assert(servers.every((server) => server.listening));
+        assert((await stat(home)).isDirectory());
+      }
+
+      releaseLaunch.release();
+      const startupError = await failure;
+      if (scenario === "launch rejection during teardown") {
+        assert.equal(startupError, launchError);
+        const cleanupError = await closing;
+        assert(cleanupError instanceof AggregateError);
+        assert(cleanupError.errors.includes(launchError));
+        assert(cleanupError.message.includes(home));
+        assert((await stat(home)).isDirectory());
+      } else {
+        if (controller.signal.aborted) {
+          assert.equal(startupError, controller.signal.reason);
+        } else {
+          assert.match(startupError.message, /teardown has started/);
+        }
+
+        await teardown();
+        assert.equal(closeCount, 1);
+        await assert.rejects(stat(home), { code: "ENOENT" });
+      }
+
+      assert(servers.every((server) => !server.listening));
+    } finally {
+      releaseLaunch.release();
+      await failure;
+      await teardown?.().catch(() => {});
+      if (home) await fs.rm(home, { recursive: true, force: true });
+    }
   });
-  const viewer = await startFixtureViewer(resources, backend, home);
-  const localOrigin = serverOrigin(viewer);
+}
 
-  const snapshot = await exportStaticSnapshot(backend, {
-    outputDir: path.join(home, "snapshot"),
-    capability: "AAAAAAAAAAAAAAAAAAAAAA",
+function createIsolationFixture(t, browserType = chromium) {
+  return prepareBrowserFixture(t, "html-inbox-document-isolation-", async (home, owner) => {
+    const backend = new LocalDocumentBackend(home);
+    const published = await backend.publish({
+      title: "Document isolation probe",
+      type: "report",
+      sourceFileName: "isolation.html",
+      originalBytes: Buffer.from(renderIsolationProbe()),
+    });
+    const viewer = await owner.startViewer(backend, home);
+    const localOrigin = serverOrigin(viewer);
+
+    owner.checkOpen();
+    const snapshot = await exportStaticSnapshot(backend, {
+      outputDir: path.join(home, "snapshot"),
+      capability: "AAAAAAAAAAAAAAAAAAAAAA",
+    });
+    const server = await owner.listen(await createSnapshotServer(snapshot, published.id));
+    const staticOrigin = serverOrigin(server);
+    const browser = await owner.launch(browserType);
+
+    return { home, browser, published, snapshot, localOrigin, staticOrigin };
   });
-  const staticServer = await serveSnapshot(snapshot, published.id);
-  resources.servers.push(staticServer);
-  const staticOrigin = serverOrigin(staticServer);
-
-  const browser = await browserType.launch(
-    process.env.HTML_INBOX_BROWSER_EXECUTABLE
-      ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE }
-      : {},
-  );
-  resources.browser = browser;
-
-  return { home, browser, published, snapshot, localOrigin, staticOrigin };
 }
 
 function gate() {
@@ -379,7 +459,7 @@ async function assertViewerUnchanged(page) {
   });
 }
 
-async function serveSnapshot(snapshot, documentId) {
+async function createSnapshotServer(snapshot, documentId) {
   const security = JSON.parse(await readFile(
     path.join(snapshot.outputDir, snapshot.inboxPath.slice(1), "security-headers.json"),
     "utf8",
@@ -422,11 +502,6 @@ async function serveSnapshot(snapshot, documentId) {
 
     response.writeHead(200, route.headers);
     response.end(request.method === "HEAD" ? undefined : route.body);
-  });
-
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
   });
 
   return server;

@@ -1,22 +1,53 @@
 #!/usr/bin/env python3
 """Linux resource runner. No third party Python packages; build and bundle first."""
 import argparse
+from collections import Counter
+import filecmp
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import resource
+import select
 import shutil
 import signal
 import statistics
-import sys
 import subprocess
+import sys
 import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[2]
+BUNDLE = REPO / 'packages/cli/bundle/index.js'
+DIST = REPO / 'packages/cli/dist'
+HARNESS = [Path(__file__).resolve(), REPO / 'scripts/bench/workload.cjs', REPO / 'scripts/bench/sync.cjs']
+SUPPORTED_COUNTS = [0, 100, 1000, 5000, 10000]
+SUPPORTED_SIZES = [10240, 1048576, 9437184]
+MAX_FIXTURE_BYTES = 1 << 30
+DEFERRED_SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+TERMINATE_GRACE_SECONDS = 2
+KILL_SETTLE_SECONDS = 2
+PROBE_TIMEOUT_SECONDS = 60
+HASH_CHUNK_BYTES = 1 << 20
 
 
-def main():
+class BehaviorCheckError(RuntimeError):
+    """A workload produced output that does not match its fixture."""
+
+
+class RunInterrupted(Exception):
+    """A deferred SIGINT, SIGTERM or SIGHUP cancelled the run."""
+
+
+def expect(condition, message):
+    # Explicit raises keep behavior checks active under `python -O`, which strips assert statements.
+    if not condition:
+        raise BehaviorCheckError(message)
+
+
+def parse_arguments():
+    allowed_counts = SUPPORTED_COUNTS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync', 'managed-read'])
     parser.add_argument('--counts')
@@ -25,215 +56,670 @@ def main():
     parser.add_argument('--node', default=shutil.which('node'))
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--candidate', help='CommonJS module exporting validateHtml for exact-result parser comparison')
-    parser.add_argument('--baseline-repo', type=Path, help='Clean app-managed baseline checkout with built release bundle, for managed-read only')
-    parser.add_argument('--expected-baseline-commit', help='Full 40-hex baseline SHA for managed-read; legacy default is 610c931b7b22920cce59cf03e49c0de15ebaf2a2')
     parser.add_argument('--timeout', type=int, default=600)
+    parser.add_argument('--allow-stale-build', action='store_true',
+                        help='measure even when build inputs are newer than the build; recorded in environment.json')
+    parser.add_argument('--baseline-repo', type=Path, help='Clean baseline checkout for managed-read')
+    parser.add_argument('--expected-baseline-commit', help='Full baseline SHA for managed-read (legacy default 610c931)')
     args = parser.parse_args()
-    if args.workload == 'managed-read' or args.expected_baseline_commit is not None:
+
+    paired = args.workload == 'managed-read'
+    if args.counts is None:
+        args.counts = '1,100' if paired else '0,100'
+    if args.sizes is None:
+        args.sizes = '10240' if paired else '10240,1048576,9437184'
+    if args.samples is None:
+        args.samples = 7 if paired else 3
+
+    try:
+        args.counts = [int(n) for n in args.counts.split(',')]
+        args.sizes = [int(n) for n in args.sizes.split(',')]
+    except ValueError:
+        parser.error('counts and sizes must be comma-separated integers')
+
+    if not args.node:
+        parser.error('node was not found; supply --node with an executable path')
+
+    if paired or args.expected_baseline_commit is not None:
         from managed_read import resolve_expected_baseline_commit
         try:
             args.expected_baseline_commit = resolve_expected_baseline_commit(args.workload, args.expected_baseline_commit)
         except ValueError as error:
             parser.error(str(error))
 
-    args.counts = args.counts if args.counts is not None else ('1,100' if args.workload == 'managed-read' else '0,100')
-    args.sizes = args.sizes if args.sizes is not None else ('10240' if args.workload == 'managed-read' else '10240,1048576,9437184')
-    args.samples = args.samples if args.samples is not None else (7 if args.workload == 'managed-read' else 3)
-    try:
-        counts = [int(n) for n in args.counts.split(',')]
-        sizes = [int(n) for n in args.sizes.split(',')]
-    except ValueError:
-        parser.error('counts and sizes must be comma-separated integers')
+    if paired:
+        allowed_counts = [1, 100]
+        if not __debug__:
+            parser.error('managed-read requires Python assertions enabled')
+        if not args.baseline_repo or args.sizes != [10240]:
+            parser.error('managed-read requires --baseline-repo and --sizes 10240')
+        args.baseline_repo = args.baseline_repo.resolve()
+    elif args.baseline_repo:
+        parser.error('--baseline-repo is only supported by managed-read')
 
-    if not args.node:
-        parser.error('node was not found; supply --node with an executable path')
     if args.candidate and args.workload not in ['baseline', 'parser']:
         parser.error('--candidate requires the parser or baseline workload')
-    if len(set(counts)) != len(counts) or len(set(sizes)) != len(sizes):
+    if len(set(args.counts)) != len(args.counts) or len(set(args.sizes)) != len(args.sizes):
         parser.error('counts and sizes must not contain duplicates')
-    allowed_counts = [1, 100] if args.workload == 'managed-read' else [0, 100, 1000, 5000, 10000]
-    if not counts or any(n not in allowed_counts for n in counts):
-        parser.error(f'counts must be drawn from {allowed_counts}')
-    if args.workload == 'managed-read' and (not args.baseline_repo or sizes != [10240]):
-        parser.error('managed-read requires --baseline-repo and --sizes 10240; larger bodies need separate qualification')
-    if args.baseline_repo and args.workload != 'managed-read':
-        parser.error('--baseline-repo is only supported by managed-read')
-    if any(n not in [10240, 1048576, 9437184] for n in sizes) or not 1 <= args.samples <= 100 or not 1 <= args.timeout <= 3600:
-        parser.error('invalid sizes, samples or timeout')
-    if not Path('/proc/self/io').exists() or not hasattr(os, 'wait4'):
-        parser.error('resource collection requires Linux /proc and wait4')
+    if any(n not in allowed_counts for n in args.counts):
+        parser.error(f'counts for {args.workload} must be drawn from {allowed_counts}')
+    if any(n not in SUPPORTED_SIZES for n in args.sizes):
+        parser.error('sizes must be drawn from 10240,1048576,9437184')
+    if args.workload != 'parser' and max(args.counts) * args.sizes[0] > MAX_FIXTURE_BYTES:
+        parser.error('record count times the first size must not exceed 1 GiB of fixture bodies')
+    if not 1 <= args.samples <= 100:
+        parser.error('samples must be between 1 and 100')
+    if not 1 <= args.timeout <= 3600:
+        parser.error('timeout must be between 1 and 3600 seconds')
+    if not Path('/proc/self/io').exists() or not hasattr(os, 'pidfd_open'):
+        parser.error('resource collection requires Linux 5.3+ /proc and Python 3.9+ pidfd_open')
+    if not BUNDLE.is_file() or not (DIST / 'index.js').is_file():
+        parser.error('build and bundle first: pnpm build && pnpm --filter html-inbox bundle')
+
+    stale_inputs = stale_build_inputs()
+    if paired:
+        cli = args.baseline_repo / 'packages/cli'
+        if not (cli / 'bundle/index.js').is_file() or not (cli / 'dist/index.js').is_file():
+            parser.error('build and bundle the baseline checkout first')
+        stale_inputs.extend(f'baseline: {path}' for path in stale_build_inputs(args.baseline_repo))
+    if stale_inputs and not args.allow_stale_build:
+        parser.error(f'the build is older than its inputs; rebuild or pass --allow-stale-build: {stale_inputs[:5]}')
+
+    args.stale_inputs = stale_inputs
     args.node = str(Path(args.node).resolve())
     args.out = args.out.resolve()
-    args.out.mkdir(parents=True, exist_ok=False)
-    rows = []
-    active = None
+    return args
 
-    def interrupt(signum, frame):
-        raise InterruptedError(f'signal {signum}')
 
-    signal.signal(signal.SIGTERM, interrupt)
-    signal.signal(signal.SIGINT, interrupt)
-    root = None
-    try:
-        with tempfile.TemporaryDirectory(prefix='html-inbox-bench-') as directory:
-            root = Path(directory)
-            env = {'PATH': os.environ.get('PATH', ''), 'HOME': directory, 'TMPDIR': directory,
-                   'XDG_CONFIG_HOME': directory, 'XDG_STATE_HOME': directory, 'XDG_DATA_HOME': directory,
-                   'HTML_INBOX_HOME': directory, 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
+def javascript_files(directory):
+    return sorted(path for path in directory.rglob('*')
+                  if path.suffix in ('.js', '.cjs', '.mjs') and path.is_file())
 
-            def run(label, command, check=None, extra_env=None):
-                nonlocal active
-                with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-                    start = time.perf_counter()
-                    active = subprocess.Popen(command, env={**env, **(extra_env or {})}, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
-                    child = active
-                    try:
-                        while True:
-                            pid, status, usage = os.wait4(child.pid, os.WNOHANG)
-                            if pid:
-                                child.returncode = os.waitstatus_to_exitcode(status)
-                                break
-                            if time.perf_counter() - start > args.timeout:
-                                raise TimeoutError(label)
-                            time.sleep(.005)
-                        elapsed = (time.perf_counter() - start) * 1000
-                        stdout.seek(0)
-                        stderr.seek(0)
-                        output, errors = stdout.read().decode(), stderr.read().decode()
-                        row = dict(label=label, command=command, pid=child.pid, process_group=child.pid, exit_code=child.returncode, wall_ms=elapsed,
-                                   cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000, peak_rss_kib=usage.ru_maxrss,
-                                   input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock,
-                                   stdout=output, stderr=errors)
-                        if extra_env:
-                            row['explicit_probe_environment'] = extra_env
-                        rows.append(row)
-                        with (args.out / 'samples.jsonl').open('a') as stream:
-                            stream.write(json.dumps(row) + '\n')
-                        if child.returncode:
-                            raise RuntimeError(f'{label}: {errors[-2000:]}')
-                        if check:
-                            check(output)
-                        return output
-                    except BaseException as error:
-                        stdout.seek(0)
-                        stderr.seek(0)
-                        with (args.out / 'failures.jsonl').open('a') as stream:
-                            stream.write(json.dumps(dict(label=label, command=command, pid=child.pid, process_group=child.pid, error=repr(error),
-                                                         stdout=stdout.read().decode(errors='replace'),
-                                                         stderr=stderr.read().decode(errors='replace'))) + '\n')
-                        raise
-                    finally:
-                        # Kill the owned group even if its leader exited, so failed workloads cannot orphan helpers.
-                        try:
-                            os.killpg(child.pid, signal.SIGTERM)
-                        except ProcessLookupError:
-                            pass
-                        try:
-                            child.wait(timeout=2)
-                        except subprocess.TimeoutExpired:
-                            pass
-                        try:
-                            os.killpg(child.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        child.wait()
-                        # Only a successful wait clears the direct child from the cleanup receipt.
-                        assert child.returncode is not None
-                        active = None
 
-            node = [args.node]
-            helper = node + [str(REPO / 'scripts/bench/workload.cjs')]
-            cli = node + [str(REPO / 'packages/cli/bundle/index.js')]
-            dist_hash = hashlib.sha256()
-            for artifact in sorted((REPO / 'packages/cli/dist').rglob('*.js')):
-                dist_hash.update(str(artifact.relative_to(REPO)).encode() + b'\0')
-                dist_hash.update(artifact.read_bytes())
+def stale_build_inputs(repo=None):
+    """Check the src -> dist -> bundle build order. Only fingerprints identify the actual bytes."""
+    repo = REPO if repo is None else repo
+    cli = repo / 'packages/cli'
+    dist = cli / 'dist'
+    compiled = {path: path.stat().st_mtime_ns for path in javascript_files(dist)}
+    oldest_output = min(compiled.values())
+    newest_output = max(compiled.values())
+    shared = [repo / 'package.json', cli / 'package.json', cli / 'tsconfig.json',
+              repo / 'tsconfig.base.json', repo / 'pnpm-lock.yaml']
+    stale = []
 
-            fingerprints = dict(bundle_sha256=hashlib.sha256((REPO / 'packages/cli/bundle/index.js').read_bytes()).hexdigest(),
-                                dist_js_sha256=dist_hash.hexdigest(),
-                                candidate_sha256=hashlib.sha256(Path(args.candidate).read_bytes()).hexdigest() if args.candidate else None)
-            metadata = dict(commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
-                            dirty=subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO, text=True),
-                            node=subprocess.check_output(node + ['--version'], text=True).strip(),
-                            versions=json.loads(subprocess.check_output(node + ['-p', 'JSON.stringify(process.versions)'], text=True)),
-                            parser=json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version'],
-                            filesystem=subprocess.check_output(['stat', '-f', '-c', '%T', directory], text=True).strip(),
-                            machine=list(os.uname()), samples=args.samples, counts=counts, sizes=sizes,
-                            cache='fresh isolated fixtures; filesystem cache uncontrolled/warm; no OS cache eviction',
-                            bundle_bytes=(REPO / 'packages/cli/bundle/index.js').stat().st_size,
-                            limits={'timeout_seconds': args.timeout, 'concurrency': 1}, fixture_root=directory,
-                            fingerprints=fingerprints, invocation=sys.argv)
-            builds = None
-            if args.workload == 'managed-read':
-                from managed_read import build_info
-                builds = {'baseline': build_info(args.baseline_repo, args.expected_baseline_commit), 'candidate': build_info(REPO)}
-                metadata['compared_builds'] = builds
-                metadata['expected_baseline_commit'] = args.expected_baseline_commit
-                metadata['managed_read_policy'] = 'complete release CLI export primary; complete batch supporting; AB/BA pairs; separate instrumented I/O; fixed-option API output control'
-                args.managed_first_count = counts[0]
-            (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2))
-            success = False
+    # The CLI tsconfig mirrors src under dist. Refreshing one output says nothing about its siblings.
+    extensions = {'.ts': '.js', '.cts': '.cjs', '.mts': '.mjs'}
+    for source in (cli / 'src').rglob('*'):
+        if not source.is_file():
+            continue
+
+        if source.suffix not in extensions or source.name.endswith(('.d.ts', '.d.cts', '.d.mts')):
+            shared.append(source)
+            continue
+
+        output = dist / source.relative_to(cli / 'src').with_suffix(extensions[source.suffix])
+        emitted = compiled.pop(output, None)
+
+        if emitted is None:
+            stale.append(f'{source.relative_to(repo)} missing output {output.relative_to(repo)}')
+        elif source.stat().st_mtime_ns > emitted:
+            stale.append(str(source.relative_to(repo)))
+
+    for orphan in compiled:
+        stale.append(f'{orphan.relative_to(repo)} has no source')
+
+    for path in shared:
+        if not path.is_file() or path.stat().st_mtime_ns > oldest_output:
+            stale.append(str(path.relative_to(repo)))
+
+    # ncc can write lazy chunks independently of the entrypoint.
+    for artifact in javascript_files(cli / 'bundle'):
+        if artifact.stat().st_mtime_ns < newest_output:
+            stale.append(f'{artifact.relative_to(repo)} predates packages/cli/dist')
+
+    return sorted(stale)
+
+
+def update_hash(digest, path):
+    # Large allocations in the runner can contaminate later child RSS measurements.
+    with path.open('rb') as stream:
+        while chunk := stream.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest
+
+
+def sha256_file(path):
+    return update_hash(hashlib.sha256(), path).hexdigest()
+
+
+def build_fingerprints(args):
+    bundle_files = {str(path.relative_to(REPO)): dict(bytes=path.stat().st_size, sha256=sha256_file(path))
+                    for path in javascript_files(BUNDLE.parent)}
+    # Hash an unambiguous manifest so paths, lengths and content all contribute to the bundle identity.
+    manifest = json.dumps(bundle_files, sort_keys=True, separators=(',', ':')).encode()
+    entry = bundle_files[str(BUNDLE.relative_to(REPO))]
+
+    dist_hash = hashlib.sha256()
+    for artifact in javascript_files(DIST):
+        dist_hash.update(str(artifact.relative_to(REPO)).encode() + b'\0')
+        update_hash(dist_hash, artifact)
+
+    return dict(bundle_sha256=entry['sha256'], bundle_js_files=bundle_files,
+                bundle_js_sha256=hashlib.sha256(manifest).hexdigest(), dist_js_sha256=dist_hash.hexdigest(),
+                node_sha256=sha256_file(Path(args.node)),
+                harness_sha256={str(p.relative_to(REPO)): sha256_file(p) for p in HARNESS},
+                lockfile_sha256=sha256_file(REPO / 'pnpm-lock.yaml'),
+                candidate_sha256=sha256_file(Path(args.candidate)) if args.candidate else None)
+
+
+def host_description():
+    cpuinfo = Path('/proc/cpuinfo').read_text()
+    model = next((line.split(':', 1)[1].strip() for line in cpuinfo.splitlines() if line.startswith('model name')), None)
+    memory = next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemTotal:'))
+
+    return dict(machine=list(os.uname()), cpu_model=model, cpu_count=os.cpu_count(), mem_total_kib=int(memory),
+                python=sys.version)
+
+
+def load_average():
+    return [float(value) for value in Path('/proc/loadavg').read_text().split()[:3]]
+
+
+def runner_peak_rss_kib():
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def collect_metadata(args, runner, fixture_root):
+    # Probes run under the same process-group supervision and environment as workloads, but record no samples.
+    def probe(label, *command):
+        return runner.capture(f'probe/{label}', list(command), min(PROBE_TIMEOUT_SECONDS, args.timeout))
+
+    fingerprints = build_fingerprints(args)
+    bundle_files = fingerprints['bundle_js_files']
+
+    metadata = dict(commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(),
+                dirty=probe('dirty', 'git', '--no-optional-locks', 'status', '--porcelain'),
+                node=probe('node-version', args.node, '--version').strip(),
+                versions=json.loads(probe('node-versions', args.node, '-p', 'JSON.stringify(process.versions)')),
+                parser=json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version'],
+                filesystem=probe('filesystem', 'stat', '-f', '-c', '%T', str(fixture_root)).strip(),
+                host=host_description(), load_average_before=load_average(),
+                samples=args.samples, counts=args.counts, sizes=args.sizes,
+                cache='fresh isolated fixtures; filesystem cache uncontrolled/warm; no OS cache eviction',
+                bundle_bytes=bundle_files[str(BUNDLE.relative_to(REPO))]['bytes'],
+                bundle_js_bytes=sum(file['bytes'] for file in bundle_files.values()),
+                stale_build_inputs=args.stale_inputs,
+                allow_stale_build=args.allow_stale_build,
+                limits={'timeout_seconds': args.timeout, 'concurrency': 1}, fixture_root=str(fixture_root),
+                fingerprints=fingerprints, runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
+                invocation=sys.argv)
+
+    if args.workload == 'managed-read':
+        from managed_read import build_info
+
+        baseline = args.baseline_repo
+        metadata['expected_baseline_commit'] = args.expected_baseline_commit
+        metadata['compared_builds'] = {
+            'baseline': build_info(baseline, probe('baseline-commit', 'git', '-C', str(baseline), 'rev-parse', 'HEAD').strip(),
+                                   probe('baseline-dirty', 'git', '--no-optional-locks', '-C', str(baseline), 'status', '--porcelain'),
+                                   args.expected_baseline_commit),
+            'candidate': build_info(REPO, metadata['commit'], metadata['dirty']),
+        }
+        for name in ('managed_read.py', 'managed-read.cjs', 'managed-read-io.cjs'):
+            path = REPO / 'scripts/bench' / name
+            fingerprints['harness_sha256'][str(path.relative_to(REPO))] = sha256_file(path)
+
+    return metadata
+
+
+def live_group_members(group):
+    """List non-zombie processes whose process group is `group`."""
+    members = []
+    with os.scandir('/proc') as entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
             try:
-                if args.workload in ['baseline', 'cli']:
-                    for _ in range(args.samples):
-                        run('cli/version', cli + ['--version'])
-                for count in counts:
-                    if args.workload == 'managed-read':
-                        from managed_read import run_count
-                        run_count(args, REPO, root, count, node, run, rows, builds)
-                        continue
-                    home = root / f'library-{count}'
-                    if args.workload in ['baseline', 'cli', 'viewer']:
-                        run(f'setup/{count}', helper + ['seed', str(home), str(count), str(sizes[0]), '1'])
-                    if args.workload in ['baseline', 'cli']:
-                        def check_list(output):
-                            documents = json.loads(output)
-                            assert len(documents) == count, (count, documents)
-                            assert sorted(d['id'] for d in documents) == [f'bench-{i:05}' for i in range(count)]
-                        for _ in range(args.samples):
-                            run(f'cli/list/{count}', cli + ['list', '--json', '--home', str(home)], check_list)
-                            destination = root / 'export'
-                            run(f'cli/export/{count}', cli + ['export', '--json', '--home', str(home), '--out', str(destination)])
-                            exported = list(destination.glob('**/documents/*/content/index.html'))
-                            assert len(exported) == count
-                            for content in exported:
-                                original = home / 'documents' / content.parent.parent.name / 'index.html'
-                                assert content.read_bytes() == original.read_bytes()
-                            row = dict(label=f'disk/export/{count}', logical_bytes=sum(p.stat().st_size for p in destination.rglob('*') if p.is_file()),
-                                       allocated_bytes=sum(p.stat().st_blocks * 512 for p in destination.rglob('*')))
-                            rows.append(row)
-                            with (args.out / 'samples.jsonl').open('a') as stream:
-                                stream.write(json.dumps(row) + '\n')
-                            shutil.rmtree(destination)
-                    for mode in ['viewer', 'worker', 'managed', 'sync']:
-                        if args.workload in ['baseline', mode]:
-                            run(f'{mode}/{count}', helper + [mode, str(home if mode == 'viewer' else root / f'{mode}-{count}'), str(count), str(sizes[0]), str(args.samples)])
-                if args.workload in ['baseline', 'parser']:
-                    for size in sizes:
-                        for shape in ['text', 'dense']:
-                            command = helper + ['parser', str(root), '0', str(size), str(args.samples), shape]
-                            if args.candidate:
-                                command.append(str(Path(args.candidate).resolve()))
-                            run(f'parser/{shape}/{size}', command)
-                success = True
-            finally:
-                groups = {}
-                for row in rows:
-                    if 'wall_ms' in row:
-                        groups.setdefault(row['label'], []).append(row['wall_ms'])
-                    for line in row.get('stdout', '').splitlines():
-                        try:
-                            nested = json.loads(line)
-                            if isinstance(nested, dict) and 'wall_ms' in nested:
-                                label = row['label'] if args.workload == 'managed-read' else nested['label']
-                                groups.setdefault('operation/' + label, []).append(nested['wall_ms'])
-                        except (ValueError, KeyError):
-                            pass
-                summary = {label: dict(n=len(values), min_ms=min(values), median_ms=statistics.median(values), max_ms=max(values)) for label, values in groups.items()}
-                (args.out / 'summary.json').write_text(json.dumps(dict(success=success, groups=summary), indent=2))
-    finally:
-        (args.out / 'cleanup.json').write_text(json.dumps(dict(fixture_root_removed=root is None or not root.exists(), children_reaped=active is None)))
+                fields = Path(entry.path, 'stat').read_bytes().rsplit(b')', 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if int(fields[2]) == group and fields[0] not in (b'Z', b'X'):
+                members.append(int(entry.name))
 
+    return members
+
+
+def wait_for_group_exit(group, seconds):
+    deadline = time.monotonic() + seconds
+    while (members := live_group_members(group)) and time.monotonic() < deadline:
+        time.sleep(.01)
+
+    return members
+
+
+def signal_group(group, signum):
+    try:
+        os.killpg(group, signum)
+    except ProcessLookupError:
+        pass
+
+
+class Interrupts:
+    """Turn SIGINT/SIGTERM/SIGHUP into a flag plus a wakeup descriptor.
+
+    Raising from the handler could abandon a half-finished cleanup, so signals
+    are acted on only at explicit checkpoints and while waiting for a child.
+    """
+
+    def __init__(self):
+        self.signum = None
+        self.reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
+        for signum in DEFERRED_SIGNALS:
+            signal.signal(signum, self.handle)
+
+    def handle(self, signum, frame):
+        self.signum = signum
+
+    def drain(self):
+        while True:
+            try:
+                os.read(self.reader, 512)
+            except BlockingIOError:
+                return
+
+    def check(self):
+        if self.signum is not None:
+            raise RunInterrupted(f'signal {self.signum}')
+
+
+class ProcessRunner:
+    """Run each command in its own process group and collect wait4 resources."""
+
+    def __init__(self, out, env, timeout, interrupts):
+        self.out = out
+        self.env = env
+        self.timeout = timeout
+        self.interrupts = interrupts
+        self.rows = []
+        self.active = None
+        self.unverified_groups = {}
+
+    def append(self, row, operations=()):
+        with (self.out / 'samples.jsonl').open('a') as stream:
+            stream.write(json.dumps(row) + '\n')
+
+        # Raw output stays in samples.jsonl; memory keeps only what the summary needs, so the
+        # runner's high-water mark (inherited by later children) does not grow with output size.
+        if 'wall_ms' in row:
+            self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
+
+    def run(self, label, command, check=None, *, expected_operations=None, extra_env=None):
+        """Run a measured command; its row records how its behavior was checked.
+
+        Helpers assert inside Node. Verify their sample counts independently
+        before including operation timings in the summary.
+        """
+        def measured(result, completed):
+            behavior = 'none' if completed else result['failure']
+            operations = ()
+            try:
+                if completed and expected_operations is not None:
+                    operations = check_operations(result['output'], expected_operations)
+                    behavior = 'passed: helper output'
+                if completed and check:
+                    check(result['output'])
+                    behavior = 'passed'
+            except BaseException:
+                behavior = 'failed'
+                raise
+            finally:
+                row = dict(label=label, command=command, pid=result['pid'], process_group=result['pid'],
+                           exit_code=result['exit_code'], wall_ms=result['wall_ms'],
+                           cpu_ms=result['cpu_ms'], peak_rss_kib=result['peak_rss_kib'],
+                           runner_peak_rss_kib_at_spawn=result['runner_peak_rss_kib_at_spawn'],
+                           input_blocks=result['input_blocks'], output_blocks=result['output_blocks'],
+                           behavior=behavior, stdout=result['output'], stderr=result['errors'])
+                if extra_env:
+                    row['explicit_probe_environment'] = extra_env
+                self.append(row, operations)
+            # Paired workloads compare this command with its partner after each process exits.
+            return row
+
+        return self.supervise(label, command, self.timeout, measured, extra_env=extra_env)
+
+    def capture(self, label, command, timeout):
+        """Run an unmeasured helper command, such as a metadata probe, and return its output."""
+        return self.supervise(label, command, timeout, lambda result, completed: result['output'])
+
+    def supervise(self, label, command, timeout, finish, *, extra_env=None):
+        self.interrupts.check()
+
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            try:
+                result = self.execute(label, command, timeout, stdout, stderr, extra_env)
+                if result['exit_code']:
+                    result['failure'] = 'not checked: command failed'
+                    finish(result, False)
+                    raise RuntimeError(f"{label}: exit {result['exit_code']}: {result['errors'][-2000:]}")
+                if result['strays']:
+                    result['failure'] = 'not checked: stray descendants'
+                    finish(result, False)
+                    raise RuntimeError(f"{label}: descendants {result['strays']} outlived the workload process")
+                return finish(result, True)
+            except BaseException as error:
+                self.record_failure(label, command, error, stdout, stderr)
+                raise
+
+    def execute(self, label, command, timeout, stdout, stderr, extra_env):
+        env = self.env if not extra_env else {**self.env, **extra_env}
+        runner_peak_at_spawn = runner_peak_rss_kib()
+        start = time.perf_counter()
+        child = subprocess.Popen(command, env=env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
+        self.active = child
+        self.unverified_groups[child.pid] = None
+        try:
+            self.wait_for_exit(child.pid, label, start + timeout)
+            wall_ms = (time.perf_counter() - start) * 1000
+        finally:
+            try:
+                strays, survivors = self.stop_group(child.pid)
+            finally:
+                exit_code, usage = self.reap(child)
+        if survivors:
+            raise RuntimeError(f'{label}: process group {child.pid} survived SIGKILL: {survivors}')
+
+        stdout.seek(0)
+        stderr.seek(0)
+        return dict(pid=child.pid, exit_code=exit_code, wall_ms=wall_ms, cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
+                    peak_rss_kib=usage.ru_maxrss, runner_peak_rss_kib_at_spawn=runner_peak_at_spawn,
+                    input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock,
+                    output=stdout.read().decode(errors='replace'), errors=stderr.read().decode(errors='replace'),
+                    strays=strays)
+
+    def record_failure(self, label, command, error, stdout, stderr):
+        stdout.seek(0)
+        stderr.seek(0)
+        # A cleanup failure raised during a timeout or interrupt keeps the original cause visible.
+        with (self.out / 'failures.jsonl').open('a') as stream:
+            stream.write(json.dumps(dict(label=label, command=command, error=repr(error),
+                                         context=repr(error.__context__) if error.__context__ else None,
+                                         stdout=stdout.read().decode(errors='replace'),
+                                         stderr=stderr.read().decode(errors='replace'))) + '\n')
+
+    def wait_for_exit(self, pid, label, deadline):
+        """Wait without reaping, so the zombie leader keeps its group ID reserved for cleanup."""
+        process = os.pidfd_open(pid)
+        poller = select.poll()
+        poller.register(process, select.POLLIN)
+        poller.register(self.interrupts.reader, select.POLLIN)
+        try:
+            while True:
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    raise TimeoutError(label)
+
+                ready = {fd for fd, _ in poller.poll(remaining * 1000)}
+                # A pending signal is reported against the command that was running when it arrived.
+                if self.interrupts.reader in ready:
+                    self.interrupts.drain()
+                    self.interrupts.check()
+                if process in ready:
+                    return
+        finally:
+            os.close(process)
+
+    def stop_group(self, group):
+        """Terminate the owned group, returning descendants that outlived the leader and any survivors.
+
+        Linux will not reuse the leader's PID as a group ID until the leader is
+        reaped, so signalling here cannot reach an unrelated process group.
+        """
+        # Even if /proc becomes unreadable, signal the pinned group and leave its
+        # receipt unverified. A scan error cannot establish that the group is empty.
+        try:
+            strays = [pid for pid in live_group_members(group) if pid != group]
+            signal_group(group, signal.SIGTERM)
+            wait_for_group_exit(group, TERMINATE_GRACE_SECONDS)
+        finally:
+            signal_group(group, signal.SIGKILL)
+
+        survivors = wait_for_group_exit(group, KILL_SETTLE_SECONDS)
+
+        if survivors:
+            self.unverified_groups[group] = survivors
+        else:
+            del self.unverified_groups[group]
+        return strays, survivors
+
+    def reap(self, child):
+        # A leader stuck after SIGKILL stays unreaped and keeps the receipt false rather than blocking forever.
+        deadline = time.monotonic() + KILL_SETTLE_SECONDS
+        while True:
+            pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+            if pid:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'workload process {child.pid} could not be reaped after SIGKILL')
+            time.sleep(.01)
+
+        child.returncode = os.waitstatus_to_exitcode(status)
+        self.active = None
+
+        return child.returncode, usage
+
+
+def run_workloads(args, runner, root, builds=None):
+    node = [args.node]
+    helper = node + [str(REPO / 'scripts/bench/workload.cjs')]
+    cli = node + [str(BUNDLE)]
+
+    # A trivial process gives a reference RSS for launching a child with minimal work.
+    runner.run('control/spawn-floor', ['/bin/true'])
+
+    if args.workload in ['baseline', 'cli']:
+        for _ in range(args.samples):
+            runner.run('cli/version', cli + ['--version'])
+
+    for count in args.counts:
+        if args.workload == 'managed-read':
+            from managed_read import run_count
+            run_count(args, REPO, root, count, node, runner.run, builds)
+            continue
+
+        home = root / f'library-{count}'
+        expected_ids = [f'bench-{i:05}' for i in range(count)]
+        if args.workload in ['baseline', 'cli', 'viewer']:
+            runner.run(f'setup/{count}', helper + ['seed', str(home), str(count), str(args.sizes[0]), '1'], expected_operations={})
+
+        if args.workload in ['baseline', 'cli']:
+            def check_list(output):
+                listed = sorted(document['id'] for document in json.loads(output))
+                expect(listed == expected_ids, f'list returned {listed[:5]}..., expected {count} fixture IDs')
+
+            for _ in range(args.samples):
+                runner.run(f'cli/list/{count}', cli + ['list', '--json', '--home', str(home)], check_list)
+                measure_export(runner, cli, home, root / 'export', count, expected_ids)
+
+        for mode in ['viewer', 'worker', 'managed', 'sync']:
+            if args.workload in ['baseline', mode]:
+                store = home if mode == 'viewer' else root / f'{mode}-{count}'
+                runner.run(f'{mode}/{count}', helper + [mode, str(store), str(count), str(args.sizes[0]), str(args.samples)],
+                           expected_operations=operation_counts(mode, count, args.samples))
+
+    if args.workload in ['baseline', 'parser']:
+        for size in args.sizes:
+            for shape in ['text', 'dense']:
+                command = helper + ['parser', str(root), '0', str(size), str(args.samples), shape]
+                if args.candidate:
+                    command.append(str(Path(args.candidate).resolve()))
+                label = f'parser/{shape}/{size}'
+                runner.run(label, command, expected_operations={label: args.samples})
+
+    runner.run('control/spawn-floor', ['/bin/true'])
+    runner.interrupts.check()
+
+
+def check_manifest(result, destination, expected_ids):
+    inbox = next(destination.glob('i/*/index.html')).parent
+    prefix = inbox.relative_to(destination).as_posix()
+    expect(result['outputDir'] == str(destination) and result['inboxPath'] == '/' + prefix
+           and result['capability'] == inbox.name, 'export capability or destination mismatch')
+    manifest = result['manifest']
+    expect(manifest['documentCount'] == len(expected_ids), 'wrong manifest document count')
+    expect(json.loads((inbox / 'snapshot-manifest.json').read_text()) == manifest, 'stored manifest mismatch')
+
+    expected = {'index.html', '__html-inbox/ownership.json', f'{prefix}/index.html',
+                f'{prefix}/assets/viewer.css', f'{prefix}/assets/viewer.js', f'{prefix}/security-headers.json'}
+    for document in expected_ids:
+        for suffix in ('index.html', 'content/index.html', 'copy.json'):
+            expected.add(f'{prefix}/documents/{document}/{suffix}')
+    paths = [entry['path'] for entry in manifest['files']]
+    expect(paths == sorted(expected), 'incomplete or unexpected export manifest')
+    actual = {p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}
+    expect(actual == expected | {f'{prefix}/snapshot-manifest.json'}, 'export file set differs from manifest')
+
+    snapshot = hashlib.sha256()
+    for entry in manifest['files']:
+        path = destination / entry['path']
+        expect(path.stat().st_size == entry['size'] > 0 and sha256_file(path) == entry['sha256'],
+               f'export size or hash mismatch for {path}')
+        snapshot.update(f"{entry['path']}\0{entry['sha256']}\0{entry['size']}\0".encode())
+    expect(snapshot.hexdigest() == manifest['snapshotHash'], 'invalid snapshot hash')
+
+
+def measure_export(runner, cli, home, destination, count, expected_ids):
+    def check_export(output):
+        # Even an empty library exports the private root, ownership marker and one inbox index.
+        expect((destination / 'index.html').is_file(), 'export has no root index.html')
+        expect((destination / '__html-inbox/ownership.json').is_file(), 'export has no ownership marker')
+        expect(len(list(destination.glob('i/*/index.html'))) == 1, 'export does not have exactly one inbox index')
+
+        check_manifest(json.loads(output), destination, expected_ids)
+        exported = list(destination.glob('**/documents/*/content/index.html'))
+        exported_ids = sorted(content.parent.parent.name for content in exported)
+        expect(exported_ids == expected_ids, f'export wrote {len(exported_ids)} documents, expected {count}')
+        # Each sample reuses these paths. Never reuse a prior sample's comparison at the same mtime.
+        filecmp.clear_cache()
+        for content in exported:
+            original = home / 'documents' / content.parent.parent.name / 'index.html'
+            # filecmp compares in small chunks, keeping large bodies out of the runner's memory peak.
+            expect(filecmp.cmp(content, original, shallow=False), f'{content} differs from its source document')
+
+    runner.run(f'cli/export/{count}', cli + ['export', '--json', '--home', str(home), '--out', str(destination)], check_export)
+
+    files = [p for p in destination.rglob('*') if p.is_file()]
+    runner.append(dict(label=f'disk/export/{count}', logical_bytes=sum(p.stat().st_size for p in files),
+                       allocated_bytes=sum(p.stat().st_blocks * 512 for p in files)))
+    shutil.rmtree(destination)
+
+
+def operation_counts(mode, count, samples):
+    if mode == 'viewer':
+        expected = {f'viewer/idle/{count}': 1, f'viewer/index/{count}': samples}
+        if count:
+            expected[f'viewer/content/{count}'] = samples
+        return expected
+
+    if mode == 'worker':
+        return {f'worker/window/{count}': samples}
+
+    prefix = 'peer/source-' if mode == 'sync' else 'managed/'
+    expected = {f'{prefix}{name}/{count}': samples for name in ('enroll', 'publish', 'status')}
+    if mode == 'sync':
+        expected.update({f'peer/initial/{count}': samples, f'peer/noop/{count}': samples})
+        if count:
+            expected[f'peer/repair/{count}'] = samples
+    return expected
+
+
+def check_operations(output, expected):
+    operations = []
+    counts = Counter()
+    for line in output.splitlines():
+        row = json.loads(line)
+        expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
+        label = row['label']
+        for field in ('wall_ms', 'cpu_ms', 'rss_bytes'):
+            value = row.get(field)
+            expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                   f'invalid {field} for {label}')
+        operations.append((label, row['wall_ms']))
+
+        if label.startswith('worker/'):
+            expect(label.startswith(('worker/idle/', 'worker/maintenance/')), 'unexpected worker label')
+            state = label.split('/')[1]
+            expect(row.get('state') == state and row.get('passes') == int(state == 'maintenance')
+                   and type(row.get('completed_run_at')) is int and row['completed_run_at'] > 0,
+                   f'inconsistent worker sample: {label}')
+            label = f"worker/window/{label.split('/', 2)[2]}"
+        counts[label] += 1
+
+    expect(dict(counts) == expected, f'operation counts {dict(counts)} differ from expected {expected}')
+    return operations
+
+
+def summarize(rows):
+    groups = {}
+    for row in rows:
+        if 'wall_ms' in row:
+            groups.setdefault(row['label'], []).append(row['wall_ms'])
+        for label, wall_ms in row.get('operations', []):
+            groups.setdefault('operation/' + label, []).append(wall_ms)
+
+    return {label: dict(n=len(values), min_ms=min(values), median_ms=statistics.median(values), max_ms=max(values))
+            for label, values in groups.items()}
+
+
+def cleanup_receipt(root, runner):
+    return dict(fixture_root_removed=not root.exists(),
+                children_reaped=runner.active is None,
+                process_groups_empty=not runner.unverified_groups,
+                fixture_root=str(root),
+                unverified_groups=[dict(group=group, survivors=members) for group, members in runner.unverified_groups.items()])
+
+
+def main():
+    args = parse_arguments()
+    args.out.mkdir(parents=True, exist_ok=False)
+    interrupts = Interrupts()
+    root = Path(tempfile.mkdtemp(prefix='html-inbox-bench-'))
+    env = {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
+           'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
+           'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
+    runner = ProcessRunner(args.out, env, args.timeout, interrupts)
+    failure = None
+    try:
+        metadata = collect_metadata(args, runner, root)
+        (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2))
+        run_workloads(args, runner, root, metadata.get('compared_builds'))
+    except BaseException as error:
+        failure = error
+
+    # Cleanup decides success too: a run that leaves fixtures or processes behind is not accepted.
+    # TMPDIR is inside the root, so this also removes TLS credentials.
+    shutil.rmtree(root, ignore_errors=True)
+    cleanup = cleanup_receipt(root, runner)
+    is_clean = cleanup['fixture_root_removed'] and cleanup['children_reaped'] and cleanup['process_groups_empty']
+
+    # One cancellation decision, taken after cleanup, drives both the summary and the exit status.
+    # Signals arriving after this point no longer change the outcome.
+    signum = interrupts.signum
+    success = failure is None and is_clean and signum is None
+    (args.out / 'cleanup.json').write_text(json.dumps(cleanup, indent=2))
+    (args.out / 'summary.json').write_text(json.dumps(dict(
+        success=success, interrupted_by=signum, failure=None if failure is None else repr(failure),
+        load_average_after=load_average(), runner_peak_rss_kib_after=runner_peak_rss_kib(),
+        groups=summarize(runner.rows)), indent=2))
+
+    if signum is not None:
+        print(f'interrupted by signal {signum}; see {args.out}', file=sys.stderr)
+        sys.exit(128 + signum)
+    if failure is not None:
+        raise failure
+    if not success:
+        sys.exit(f'cleanup incomplete; see {args.out / "cleanup.json"}')
 
 
 if __name__ == '__main__':

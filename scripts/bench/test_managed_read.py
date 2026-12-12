@@ -1,11 +1,14 @@
 """Check that export comparison admits only the explicitly recorded CLI nonces."""
 import hashlib
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import run
 from managed_read import (
     CAPABILITY,
     GENERATED_AT,
@@ -50,38 +53,94 @@ class ParentIdentityTests(unittest.TestCase):
             for filename, data in [(bundle, b'synthetic bundle'), (module, b'synthetic compiled module')]:
                 filename.parent.mkdir(parents=True)
                 filename.write_bytes(data)
-            with patch('managed_read.subprocess.check_output', side_effect=[self.parent+'\n', '']):
-                result = build_info(repo, self.parent)
+            lazy = bundle.parent / 'lazy.cjs'
+            lazy.write_bytes(b'more code')
+            result = build_info(repo, self.parent, '', self.parent)
 
             self.assertEqual(result['commit'], self.parent)
             self.assertEqual(result['bundle_sha256'], hashlib.sha256(bundle.read_bytes()).hexdigest())
+            self.assertEqual(result['bundle_js']['packages/cli/bundle/lazy.cjs'], hashlib.sha256(lazy.read_bytes()).hexdigest())
             self.assertEqual(result['dist_js'], {'packages/cli/dist/index.js': hashlib.sha256(module.read_bytes()).hexdigest()})
 
     def test_mismatched_baseline_is_refused_including_implicit_legacy(self):
         for actual, requested in [(self.legacy, self.parent), (self.parent, None)]:
             expected = resolve_expected_baseline_commit('managed-read', requested)
-            with self.subTest(actual=actual, expected=expected):
-                with patch('managed_read.subprocess.check_output', side_effect=[actual+'\n', '']):
-                    with self.assertRaisesRegex(ValueError, 'baseline must be exactly'):
-                        build_info(Path('unused-baseline'), expected)
+            with self.subTest(actual=actual, expected=expected), self.assertRaisesRegex(ValueError, 'baseline must be exactly'):
+                build_info(Path('unused-baseline'), actual, '', expected)
 
     def test_dirty_baseline_is_refused(self):
-        with patch('managed_read.subprocess.check_output', side_effect=[self.parent+'\n', ' M source.ts\n']):
-            with self.assertRaisesRegex(ValueError, 'checkout is dirty'):
-                build_info(Path('unused-baseline'), self.parent)
+        with self.assertRaisesRegex(ValueError, 'checkout is dirty'):
+            build_info(Path('unused-baseline'), self.parent, ' M source.ts', self.parent)
 
     def test_missing_build_files_still_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
-            with patch('managed_read.subprocess.check_output', side_effect=[self.parent+'\n', '']):
-                with self.assertRaisesRegex(ValueError, 'Build the measured checkout first'):
-                    build_info(repo, self.parent)
+            with self.assertRaisesRegex(ValueError, 'Build the measured checkout first'):
+                build_info(repo, self.parent, '', self.parent)
+
             module = repo / 'packages/cli/dist/index.js'
             module.parent.mkdir(parents=True)
             module.write_text('synthetic compiled module')
-            with patch('managed_read.subprocess.check_output', side_effect=[self.parent+'\n', '']):
-                with self.assertRaises(FileNotFoundError):
-                    build_info(repo, self.parent)
+            with self.assertRaises(FileNotFoundError):
+                build_info(repo, self.parent, '', self.parent)
+
+
+class ManagedArgumentsTests(unittest.TestCase):
+    def arguments(self, *options):
+        argv = ['run.py', *options, '--node', sys.executable, '--out', 'unused-output']
+        self.errors = io.StringIO()
+        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', self.errors):
+            return run.parse_arguments()
+
+    def test_defaults_and_staleness_are_checked_for_each_arm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for area in ('dist', 'bundle'):
+                file = repo / 'packages/cli' / area / 'index.js'
+                file.parent.mkdir(parents=True)
+                file.touch()
+
+            args = ['managed-read', '--baseline-repo', str(repo)]
+            with patch('run.stale_build_inputs', side_effect=[[], ['changed.ts']]), self.assertRaises(SystemExit):
+                self.arguments(*args)
+
+            self.assertIn('baseline: changed.ts', self.errors.getvalue())
+            with patch('run.stale_build_inputs', side_effect=[[], ['changed.ts']]):
+                parsed = self.arguments(*args, '--allow-stale-build')
+
+            self.assertEqual(parsed.stale_inputs, ['baseline: changed.ts'])
+            self.assertEqual((parsed.counts, parsed.sizes, parsed.samples), ([1, 100], [10240], 7))
+            self.assertEqual(parsed.expected_baseline_commit, ParentIdentityTests.legacy)
+
+    def test_mode_boundaries(self):
+        for args, message in [
+            (('managed-read',), 'requires --baseline-repo'),
+            (('managed-read', '--baseline-repo', '.', '--counts', '129'), 'counts for managed-read'),
+            (('managed-read', '--baseline-repo', '.', '--sizes', '1048576'), '--sizes 10240'),
+            (('cli', '--baseline-repo', '.'), 'only supported by managed-read'),
+            (('sync', '--counts', '1'), 'counts for sync'),
+        ]:
+            with self.subTest(args=args):
+                with self.assertRaises(SystemExit):
+                    self.arguments(*args)
+
+                self.assertIn(message, self.errors.getvalue())
+
+
+class BatchOperationTests(unittest.TestCase):
+    def test_batch_labels_remain_independent_by_role_count_and_phase(self):
+        expected = 'managed-read/batch/candidate/100'
+        row = dict(label=expected, wall_ms=1, cpu_ms=1, rss_bytes=8192)
+        self.assertEqual(run.check_operations(json.dumps(row), {expected: 1}), [(expected, 1)])
+
+        for label in ('managed-read/batch/baseline/100', 'managed-read/batch/candidate/1',
+                      'count-probe/batch/candidate/100', 'behavior/owned-100/candidate/batch'):
+            with self.subTest(label=label), self.assertRaises(run.BehaviorCheckError):
+                run.check_operations(json.dumps(dict(row, label=label)), {expected: 1})
+
+        for count in (0, 2):
+            with self.subTest(count=count), self.assertRaises(run.BehaviorCheckError):
+                run.check_operations('\n'.join([json.dumps(row)] * count), {expected: 1})
 
 
 class ProcIoTests(unittest.TestCase):

@@ -115,10 +115,10 @@ async function completeBatch(source) {
 }
 
 async function main() {
-  const [mode, distValue, rootValue, value, sizeValue, mixedValue] = process.argv.slice(2);
+  const [mode, distValue, rootValue, roleOrCount, option, kind] = process.argv.slice(2);
   const dist = path.resolve(distValue);
   const root = path.resolve(rootValue);
-  if (mode === 'seed') return seed(dist, root, Number(value), Number(sizeValue), mixedValue === 'mixed');
+  if (mode === 'seed') return seed(dist, root, Number(roleOrCount), Number(option), kind === 'mixed');
 
   const spec = JSON.parse(await fs.readFile(path.join(root, 'fixture.json'), 'utf8'));
   assert.equal(spec.schemaVersion, 1);
@@ -126,23 +126,25 @@ async function main() {
   const { LocalDocumentBackend } = require(path.join(dist, 'backend.js'));
   const source = new LocalDocumentBackend(spec.home);
   const usesView = typeof source.withReadView === 'function';
-  assert.equal(usesView, value === 'candidate', 'Candidate must use its real callback API; parent uses ordinary reads');
+  assert.equal(usesView, roleOrCount === 'candidate', 'Candidate must use its real callback API; parent uses ordinary reads');
 
   if (mode === 'api-export') {
     const { exportStaticSnapshot } = require(path.join(dist, 'static-export.js'));
-    const result = await exportStaticSnapshot(source, { outputDir: sizeValue, capability: CAPABILITY,
+    const result = await exportStaticSnapshot(source, { outputDir: option, capability: CAPABILITY,
       ownerId: OWNER, generatedAt: CREATED_AT, appearance: 'system' });
     console.log(JSON.stringify(result));
     return;
   }
   assert.equal(mode, 'batch');
+  const label = option;
+  assert(label, 'missing batch operation label');
   const cpu = process.cpuUsage();
   const start = performance.now();
   const documents = await completeBatch(source);
   const wall = performance.now() - start;
   const used = process.cpuUsage(cpu);
   assert.deepEqual(documents, spec.documents);
-  console.log(JSON.stringify({ label: 'managed-read/complete-batch', wall_ms: wall,
+  console.log(JSON.stringify({ label, wall_ms: wall,
     cpu_ms: (used.user + used.system) / 1000, rss_bytes: process.memoryUsage().rss,
     usesView, documents, scope: 'complete serial list + all body reads + metadata equality + whole-body digests + view drain; module/input setup excluded' }));
 }
