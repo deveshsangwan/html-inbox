@@ -224,6 +224,26 @@ class SupervisionTests(unittest.TestCase):
 
         raise InterruptedError('restored handler')
 
+    def test_rejects_ignored_sigchld_before_spawning_or_arming_timer(self):
+        previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGCHLD, previous)
+        alarm = self.patch(signal, 'alarm')
+
+        with self.assertRaisesRegex(RuntimeError, 'SIGCHLD'):
+            startup.measure(['node'])
+
+        self.assertEqual(signal.getsignal(signal.SIGCHLD), signal.SIG_IGN)
+        for operation in (self.spawn, alarm, self.wait, self.kill, self.reap):
+            operation.assert_not_called()
+
+    def test_missing_waitable_leader_prevents_group_signal_and_reap(self):
+        self.wait.side_effect = ChildProcessError('no child')
+        with self.assertRaisesRegex(ChildProcessError, 'no child'):
+            startup.measure(['node'])
+
+        self.kill.assert_not_called()
+        self.reap.assert_not_called()
+
     def test_timeout_kills_before_reaping(self):
         self.wait.side_effect = lambda *args: signal.raise_signal(signal.SIGALRM)
         with self.assertRaises(TimeoutError):

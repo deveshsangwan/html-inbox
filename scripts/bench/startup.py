@@ -28,6 +28,10 @@ def fingerprint(directory):
 
 
 def measure(command, **options):
+    # Ignoring SIGCHLD can auto-reap the leader before group cleanup, allowing PID reuse.
+    if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+        raise RuntimeError('startup measurement requires the default SIGCHLD disposition')
+
     interrupts = []
     is_waiting = False
 
@@ -54,6 +58,7 @@ def measure(command, **options):
     try:
         start = time.perf_counter()
         child = subprocess.Popen(command, start_new_session=True, **options)
+        owns_leader = True
 
         try:
             is_waiting = True
@@ -65,18 +70,21 @@ def measure(command, **options):
             os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
             is_waiting = False
             elapsed = (time.perf_counter() - start) * 1000
+        except ChildProcessError:
+            owns_leader = False
+            raise
         finally:
             is_waiting = False
             signal.alarm(0)
 
-            # The unreaped leader keeps the process group ID from being reused.
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            if owns_leader:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
-            _, status, usage = os.wait4(child.pid, 0)
-            child.returncode = os.waitstatus_to_exitcode(status)
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
