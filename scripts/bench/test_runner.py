@@ -313,6 +313,13 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(failure['label'], 'cli/version')
                 self.assertIn('package version', failure['error'])
 
+    def test_empty_list_must_be_an_array(self):
+        for name, payload in [('object', '{}'), ('string', '""')]:
+            with self.subTest(name=name):
+                output = self.root / name
+                self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, list_output=payload), output)
+                self.assertIn('JSON array', self.failures(output)[0]['error'])
+
     def test_failed_behavior_check_is_recorded(self):
         output = self.root / 'results'
         self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, list_output='[{"id": "unexpected"}]'), output)
