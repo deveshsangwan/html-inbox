@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 
 from run import (BUNDLE, DIST_HASH_FORMAT, HARNESS, REPO, REPORT_VERSION, BehaviorCheckError,
                  build_fingerprints, check_export_report, check_listing,
@@ -179,6 +180,8 @@ def verify(directory, commit, major, event, *, workspace=False):
         node = str(Path(node).resolve())
         actual = build_fingerprints(argparse.Namespace(node=node, candidate=None))
         expect(environment['fingerprints'] == actual, 'report fingerprints differ from workspace')
+        runtime = subprocess.check_output([node, '--version'], env={}, text=True, timeout=10).strip()
+        expect(environment['node'] == runtime, 'node version differs from workspace')
         parser_version = json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version']
         expect(environment['parser'] == parser_version, 'parser version differs from workspace')
 
@@ -239,5 +242,5 @@ if __name__ == '__main__':
     parser.add_argument('--workspace', action='store_true', help='compare with this build and node on PATH')
     try:
         verify(**vars(parser.parse_args()))
-    except (BehaviorCheckError, KeyError, TypeError, ValueError, OSError) as error:
+    except (BehaviorCheckError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         parser.error(f'invalid report: {error}')
