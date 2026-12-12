@@ -1,4 +1,5 @@
 """Check #91 build isolation without compiling or measuring a workload."""
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,6 +10,33 @@ import listing
 
 
 class ListingRuntimeTests(unittest.TestCase):
+    def test_behavior_checks_variant_and_dependency_hashes_against_one_manifest(self):
+        script = listing.REPO / 'scripts/bench/listing-behavior.cjs'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            builds = []
+            manifest = {}
+            for variant in ['base', '8', '32']:
+                build = root / f'dist-{variant}'
+                build.mkdir()
+                builds.append(build)
+                (build / 'backend.js').write_text(variant)
+                (build / 'support.js').write_text('shared')
+                manifest[variant] = {'files': {file.name: listing.digest(file) for file in build.iterdir()}}
+
+            (root / 'environment.json').write_text(json.dumps({'builds': manifest}))
+            for name in ['backend.js', 'support.js']:
+                with self.subTest(name=name):
+                    file = builds[1] / name
+                    original = file.read_bytes()
+                    file.write_text('stale')
+                    result = subprocess.run(['node', script, root / 'absent/home', *builds],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('compiled files differ for 8', result.stderr)
+                    self.assertEqual(result.stdout, '')
+                    file.write_bytes(original)
+
     def test_behavior_requires_three_distinct_backends_before_creating_fixture(self):
         script = listing.REPO / 'scripts/bench/listing-behavior.cjs'
         with tempfile.TemporaryDirectory() as directory:
@@ -42,7 +70,10 @@ class ListingBuildTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
-        self.out = self.repo / 'results'
+        (self.repo / 'node_modules').mkdir()
+        external = tempfile.TemporaryDirectory()
+        self.addCleanup(external.cleanup)
+        self.out = Path(external.name) / 'results'
         self.out.mkdir()
 
         cli = self.repo / 'packages/cli'
@@ -63,12 +94,15 @@ class ListingBuildTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b'const LISTING_READ_LIMIT = 8;\n')
         self.assertEqual(self.live.read_bytes(), b'maintained build')
 
-    def exercise_build(self, failure=None, *, stale_output=False):
+    def exercise_build(self, failure=None, *, stale_output=False, missing_output=False):
         def compile_variant(command, *, cwd, **options):
             self.check_checkout()
             self.assertIn(self.out, cwd.parents)
             content = (cwd / 'src/backend.ts').read_bytes()
             (cwd / 'dist').mkdir()
+            if missing_output:
+                return
+
             (cwd / 'dist/backend.js').write_bytes(b'stale' if stale_output else content)
 
             if failure and content == self.source.read_bytes():
@@ -82,6 +116,8 @@ class ListingBuildTests(unittest.TestCase):
         builds = self.exercise_build()
         self.check_checkout()
         self.assertFalse(list(self.out.glob('listing-build-*')))
+        self.assertTrue((self.out / 'node_modules').samefile(self.repo / 'node_modules'))
+        self.assertEqual(json.loads((self.out / 'package.json').read_text())['type'], 'commonjs')
 
         expected = {'base': b'parent', '8': self.source.read_bytes(), '32': b'const LISTING_READ_LIMIT = 32;\n'}
         for variant, content in expected.items():
@@ -116,6 +152,13 @@ class ListingBuildTests(unittest.TestCase):
     def test_repeated_compiler_output_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'three distinct compiled backends'):
             self.exercise_build(stale_output=True)
+
+        self.check_checkout()
+        self.assertFalse(list(self.out.glob('listing-build-*')))
+
+    def test_missing_compiler_output_names_the_variant(self):
+        with self.assertRaisesRegex(ValueError, 'did not produce backend.js for base'):
+            self.exercise_build(missing_output=True)
 
         self.check_checkout()
         self.assertFalse(list(self.out.glob('listing-build-*')))

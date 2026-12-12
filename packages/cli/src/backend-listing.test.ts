@@ -14,7 +14,7 @@ function gate() {
 }
 
 // Leave time before the outer test timeout to release gates and join the workers.
-async function waitForGate<T>(pending: Promise<T>, signal: AbortSignal) {
+async function waitForGate<T>(pending: Promise<T>, signal: AbortSignal, label: string) {
   signal.throwIfAborted();
 
   let onAbort = () => {};
@@ -22,7 +22,7 @@ async function waitForGate<T>(pending: Promise<T>, signal: AbortSignal) {
   const interrupted = new Promise<never>((_, reject) => {
     onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => reject(new Error("Listing test gate did not open")), 5_000);
+    timer = setTimeout(() => reject(new Error(`Listing test gate did not open: ${label}`)), 5_000);
   });
 
   try {
@@ -136,7 +136,7 @@ test("ordinary listings share a read limit across instances and keep enumeration
   const backends = Array.from({ length: listingCount }, () => new LocalDocumentBackend(home));
   const listings = backends.map((backend) => backend.listDocuments());
   try {
-    const results = await waitForGate(Promise.all(listings), t.signal);
+    const results = await waitForGate(Promise.all(listings), t.signal, "tied listings completed");
 
     for (const result of results) {
       assert.deepEqual(result, expected);
@@ -253,11 +253,11 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   const pending: Promise<unknown>[] = [failing];
 
   try {
-    await waitForGate(eightHeld, t.signal);
+    await waitForGate(eightHeld, t.signal, "eight reads held on failing home");
 
     const healthy = new LocalDocumentBackend(healthyHome).listDocuments().finally(() => { isHealthySettled = true; });
     pending.push(healthy);
-    await waitForGate(healthyEnumerated, t.signal);
+    await waitForGate(healthyEnumerated, t.signal, "healthy listing enumerated");
     await setImmediate();
     assert.equal(healthyAdmissions, 0, "the second listing waits while the first holds all eight permits");
     assert.equal(isHealthySettled, false);
@@ -336,7 +336,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     // Sixteen workers ask in one turn. A leaked permit admits fewer than eight, a double release more.
     const concurrent = [0, 1].map(() => new LocalDocumentBackend(healthyHome).listDocuments());
     try {
-      await waitForGate(bothEnumerated.promise, recovery.signal);
+      await waitForGate(bothEnumerated.promise, recovery.signal, "both recovery listings enumerated");
       await setImmediate();
       assert.equal(admittedRecords, 8);
 
@@ -421,13 +421,13 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
     const listing = new LocalDocumentBackend(home).listDocuments();
 
     pending.push(listing);
-    await waitForGate(enumerated, t.signal);
+    await waitForGate(enumerated, t.signal, `waiting listing enumerated at ${home}`);
     await setImmediate();
     return { listing };
   };
 
   try {
-    await waitForGate(eightHeld, t.signal);
+    await waitForGate(eightHeld, t.signal, "eight reads held before FIFO handoff");
 
     const first = await startWaitingListing(firstHome);
     const second = await startWaitingListing(secondHome);
@@ -435,7 +435,7 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
     // One permit circulates: every waiter of the earlier listing is served before any waiter of the later one.
     assert.deepEqual(admissions, []);
     heldReads[0]();
-    await waitForGate(firstAdmission, t.signal);
+    await waitForGate(firstAdmission, t.signal, "first FIFO admission");
     assert.deepEqual(admissions, ["first"]);
 
     releaseAdmission();
@@ -532,7 +532,7 @@ for (const code of ["EACCES", "ENOENT"]) {
       .finally(() => { hasSettled = true; });
 
     try {
-      await waitForGate(failureStarted, t.signal);
+      await waitForGate(failureStarted, t.signal, `metadata chmod failure (${code})`);
       await setImmediate();
       assert.equal(hasSettled, false);
       assert.deepEqual(warnings, []);

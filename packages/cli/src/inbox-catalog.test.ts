@@ -658,6 +658,7 @@ for (const field of ["dev", "ino"] as const) {
     const openedId = checkedId + 1n;
     assert.equal(Number(checkedId), Number(openedId));
 
+    let pathId = checkedId;
     const inspect = fs.lstat;
     const open = fs.open;
     let inspections = 0;
@@ -668,7 +669,7 @@ for (const field of ["dev", "ino"] as const) {
       if (args[0] === target) {
         inspections += 1;
         assert.ok(inspections <= 10, "catalog exceeded its ten attempts");
-        info[field] = typeof info[field] === "bigint" ? checkedId : Number(checkedId);
+        info[field] = typeof info[field] === "bigint" ? pathId : Number(pathId);
       }
 
       return info;
@@ -694,6 +695,15 @@ for (const field of ["dev", "ino"] as const) {
     await assert.rejects(readInboxCatalog(catalogHome), /changed repeatedly during read/);
     assert.equal(inspections, 10);
     assert.equal(descriptorStats, 10);
+
+    // A matching identity above MAX_SAFE_INTEGER must still succeed on the first attempt.
+    pathId = openedId;
+    inspections = 0;
+    descriptorStats = 0;
+
+    assert.equal((await readInboxCatalog(catalogHome)).defaultName, "work");
+    assert.equal(inspections, 1);
+    assert.equal(descriptorStats, 1);
   });
 }
 

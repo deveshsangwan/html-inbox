@@ -94,3 +94,17 @@ Claude Opus 5.5 High scored [248b8f0](https://github.com/deveshsangwan/html-inbo
 The ordinary API keeps its FIFO handoff. Removing cancelled waiters would require a second acquisition outcome and queue ownership for each request. This change accepts the documented delay while queued workers exit. The bound covers active metadata work. Request admission, client disconnects and total response memory are outside that contract. [Issue #91](https://github.com/deveshsangwan/html-inbox/issues/91) stays open for the maintainer's acceptance decision and the 1.x forward-port.
 
 The maintainer assigned the catalog precision repair to this PR after the Windows failure. The broader file-identity inventory is tracked separately under [#87](https://github.com/deveshsangwan/html-inbox/issues/87). Other identity comparisons need their own compatibility checks, especially where identities cross process or persistence boundaries. Integrate #116 before [#122](https://github.com/deveshsangwan/html-inbox/pull/122) so the shared ordinary listing block ships with its regressions.
+
+### December implementation review, round 2
+
+Claude Opus 5.5 High scored [15d6e47](https://github.com/deveshsangwan/html-inbox/commit/15d6e47edd47d0f3f3abdecb24ff16acb1fa0f1a) 9.0/10 and GPT-6.3 Astra High scored it 9.3/10. Both passed functionality, quality and the historical evidence.
+
+The [reproduction notes](README.md#reproduce) distinguish the earlier unused test module from the reviewed source and the actual production hashes. They identify the interleaved listing regression as the proof of tie stability. The runner now accepts an explicit baseline, and the diagnostic companion rejects incomplete or duplicate builds. A subtest verifies that exactly eight permits remain available immediately after the failure. The production loop stays local to preserve the common implementation agreed with #122.
+
+### December implementation review, round 3
+
+Claude Opus 5.5 High and GPT-6.3 Astra High each scored [74a843d](https://github.com/deveshsangwan/html-inbox/commit/74a843d6425ab50fd95ad926fd9a3d318946ce82) 9.2/10. Both passed functionality and code quality for the assigned component and passed the historical performance evidence. [Verify](https://github.com/deveshsangwan/html-inbox/actions/runs/48966093051) and both [resource jobs](https://github.com/deveshsangwan/html-inbox/actions/runs/48966093082) succeeded.
+
+The follow-up keeps installed dependency resolution available to external output directories, checks each compiled JavaScript inventory against the run manifest, identifies missing compiler output by variant and refuses dirty build inputs. Gate timeouts identify the stalled step. The catalog tests also accept matching device and inode values above the safe integer range on the first attempt.
+
+The third criterion of [#91](https://github.com/deveshsangwan/html-inbox/issues/91) remains open. This component bounds active metadata work. Request admission, response writes, metadata byte budgets and disconnect cancellation need a separate design decision. The measured workloads cannot establish a total memory ceiling.

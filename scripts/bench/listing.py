@@ -47,13 +47,18 @@ def backend_variants(candidate, base):
 def build_variants(out, base=HISTORICAL_BASE):
     builds = {}
 
+    # Both the scratch compiler and the retained builds resolve from here, even
+    # when --out is outside the checkout or below an unrelated Node project.
+    (out / 'node_modules').symlink_to(REPO / 'node_modules', target_is_directory=True)
+    with (out / 'package.json').open('x') as package:
+        json.dump({'private': True, 'type': 'commonjs'}, package)
+
     with tempfile.TemporaryDirectory(prefix='listing-build-', dir=out) as directory:
         workspace = Path(directory)
         cli = workspace / 'packages/cli'
         shutil.copytree(REPO / 'packages/cli/src', cli / 'src')
         for path in ['tsconfig.base.json', 'packages/cli/tsconfig.json', 'packages/cli/package.json']:
             shutil.copyfile(REPO / path, workspace / path)
-        (workspace / 'node_modules').symlink_to(REPO / 'node_modules', target_is_directory=True)
 
         source = cli / 'src/backend.ts'
         for variant, content in backend_variants(source.read_bytes(), base).items():
@@ -64,6 +69,9 @@ def build_variants(out, base=HISTORICAL_BASE):
 
             # Moving the completed output leaves a clean dist for the next compile.
             target = out / f'dist-{variant}'
+            if not (cli / 'dist/backend.js').is_file():
+                raise ValueError(f'Compiler did not produce backend.js for {variant}')
+
             (cli / 'dist').rename(target)
             builds[variant] = {'source_sha256': hashlib.sha256(content).hexdigest(),
                                'files': {str(file.relative_to(target)): digest(file) for file in sorted(target.rglob('*.js'))}}
@@ -110,10 +118,12 @@ def main():
     print('Baseline backend.ts from', base, flush=True)
 
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
-    status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all', '--',
-                                      'packages/cli/src', 'packages/cli/package.json', 'packages/cli/tsconfig.json',
-                                      'tsconfig.base.json', 'pnpm-lock.yaml', 'scripts/bench/listing.py',
-                                      'scripts/bench/listing.cjs', 'scripts/bench/workload.cjs'], cwd=REPO, text=True)
+    inputs = ['packages/cli/src', 'packages/cli/package.json', 'packages/cli/tsconfig.json',
+              'tsconfig.base.json', 'pnpm-lock.yaml', 'scripts/bench/listing.cjs', 'scripts/bench/workload.cjs']
+    status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all', '--', *inputs],
+                                     cwd=REPO, text=True)
+    if status:
+        parser.error(f'Clean build and workload inputs are required:\n{status}')
 
     out.mkdir(parents=True, exist_ok=False)
     builds = build_variants(out, base)
@@ -123,7 +133,7 @@ def main():
     try:
         seeder = prepare_seeder(fixture_root, out)
         environment = {'base': base, 'candidate_commit': revision, 'input_status': status, 'runtimes': versions,
-                       'candidate_diff': subprocess.check_output(['git', 'diff', '--', 'packages/cli/src/backend.ts'], cwd=REPO, text=True),
+                       'runner_sha256': digest(Path(__file__)),
                        'build_node': subprocess.check_output(['node', '--version'], text=True).strip(),
                        'kernel': subprocess.check_output(['uname', '-a'], text=True).strip(),
                        'filesystem': subprocess.check_output(['df', '-T', str(fixture_root)], text=True),
