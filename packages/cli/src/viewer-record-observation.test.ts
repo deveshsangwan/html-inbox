@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { link, lstat, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
-import { test } from "node:test";
-import { createWorkerFixture, isPidGone, waitUntil } from "./sync-worker-fault-fixtures";
+import { test, type TestContext } from "node:test";
+import { createWorkerFixture, isPidGone, waitUntil, type FixtureInbox, type WorkerFixture } from "./sync-worker-fault-fixtures";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { isRecord } from "./validation";
 import {
@@ -132,13 +132,38 @@ test("fixture activation excludes custom CLI entries and unregistered inbox bind
   t.diagnostic("expected unregistered-inbox CLI exit1; custom entry and missing owned binding receive no preload");
 });
 
+const listeningPrefix = "html-inbox viewer listening on http://127.0.0.1:";
+
+function foregroundEvidence(viewer: ReturnType<WorkerFixture["launch"]>) {
+  return JSON.stringify({
+    listening: viewer.hasStderr(listeningPrefix),
+    privateFileGuard: viewer.hasStderr("regular private file"),
+    shutdownFailed: viewer.hasStderr("shutdown failed:"),
+  });
+}
+
+async function startForegroundViewer(t: TestContext, f: WorkerFixture, inbox: FixtureInbox) {
+  const viewer = f.launch(["viewer", "--foreground", "--inbox", inbox.name]);
+  f.resources.push(() => viewer.stop());
+
+  try {
+    // The control listener can be healthy before the foreground CLI finishes its own viewer.json read.
+    const status = await waitUntil("foreground viewer status and listening message", () => f.rememberViewer(inbox),
+      (value) => value.state === "running" && viewer.hasStderr(listeningPrefix));
+    assert.equal(status.pid, viewer.child.pid);
+
+    return { viewer, status };
+  } catch (error) {
+    t.diagnostic(foregroundEvidence(viewer));
+
+    throw error;
+  }
+}
+
 test("instrumented ordinary viewer stop keeps native success silent and releases its actual child and both listeners", { skip: posix, timeout: 30_000 }, async (t) => {
   const f = await createWorkerFixture(t, { observeViewerStop: true });
   const inbox = await f.inbox("source", false);
-  const viewer = f.launch(["viewer", "--foreground", "--inbox", inbox.name]);
-  f.resources.push(() => viewer.stop());
-  const status = await waitUntil("actual foreground viewer readiness", () => f.rememberViewer(inbox), (value) => value.state === "running");
-  assert.equal(status.pid, viewer.child.pid);
+  const { viewer, status } = await startForegroundViewer(t, f, inbox);
   const record = object(JSON.parse(await readFile(path.join(inbox.home, "viewer.json"), "utf8")));
   assert.equal(typeof record.controlUrl, "string");
   if (typeof record.controlUrl !== "string") throw new Error("Missing owned control endpoint");
@@ -150,7 +175,7 @@ test("instrumented ordinary viewer stop keeps native success silent and releases
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stderr.includes(VIEWER_READ_OBSERVATION_PREFIX), false);
   assert.equal(object(JSON.parse(result.stdout)).state, "stopped");
-  assert.equal((await viewer.completion).code, 0);
+  assert.equal((await viewer.completion).code, 0, foregroundEvidence(viewer));
   assert.equal(viewer.child.exitCode, 0);
   const viewerPid = viewer.child.pid;
   assert(viewerPid);
@@ -163,10 +188,7 @@ test("instrumented ordinary viewer stop keeps native success silent and releases
 test("instrumented hardlink guard retains native failure and one real nlink2 sample without leaking control data", { skip: posix, timeout: 30_000 }, async (t) => {
   const f = await createWorkerFixture(t, { observeViewerStop: true });
   const inbox = await f.inbox("source", false);
-  const viewer = f.launch(["viewer", "--foreground", "--inbox", inbox.name]);
-  f.resources.push(() => viewer.stop());
-  const status = await waitUntil("actual viewer readiness before hardlink", () => f.rememberViewer(inbox), (value) => value.state === "running");
-  assert.equal(status.pid, viewer.child.pid);
+  const { viewer, status } = await startForegroundViewer(t, f, inbox);
   const file = path.join(inbox.home, "viewer.json");
   const before = await lstat(file);
   const bytes = await readFile(file);
@@ -217,7 +239,7 @@ test("instrumented hardlink guard retains native failure and one real nlink2 sam
 
   const stopped = await f.run(["viewer", "stop", "--inbox", inbox.name, "--json"], 0);
   assert.equal(stopped.stderr.includes(VIEWER_READ_OBSERVATION_PREFIX), false);
-  assert.equal((await viewer.completion).code, 0);
+  assert.equal((await viewer.completion).code, 0, foregroundEvidence(viewer));
   assert.equal(viewer.child.exitCode, 0);
   const viewerPid = viewer.child.pid;
   assert(viewerPid);
