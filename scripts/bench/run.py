@@ -493,6 +493,13 @@ class ProcessRunner:
         return child.returncode, usage
 
 
+def check_list_ids(output, expected_ids):
+    documents = json.loads(output)
+    expect(isinstance(documents, list), 'list did not return a JSON array')
+    listed = sorted(document['id'] for document in documents)
+    expect(listed == expected_ids, f'list returned {listed[:5]}..., expected {len(expected_ids)} fixture IDs')
+
+
 def run_workloads(args, runner, root):
     node = [args.node]
     helper = node + [str(REPO / 'scripts/bench/workload.cjs')]
@@ -528,8 +535,7 @@ def run_workloads(args, runner, root):
 
         if args.workload in ['baseline', 'cli']:
             def check_list(output):
-                listed = sorted(document['id'] for document in json.loads(output))
-                expect(listed == expected_ids, f'list returned {listed[:5]}..., expected {count} fixture IDs')
+                check_list_ids(output, expected_ids)
 
             for _ in range(args.samples):
                 runner.run(f'cli/list/{count}', cli + ['list', '--json', '--home', str(home)], check_list)

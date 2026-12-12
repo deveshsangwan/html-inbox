@@ -4,6 +4,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from run import BehaviorCheckError
 from verify_report import verify
@@ -49,12 +50,35 @@ class ReportTests(unittest.TestCase):
                 with self.assertRaises(BehaviorCheckError):
                     verify(self.directory, COMMIT, 20, 'pull_request')
 
+    def test_empty_list_must_be_an_array(self):
+        rows = self.load_report('cli20')
+        listing = next(row for row in rows if row['label'] == 'cli/list/0')
+        for payload in ('{}', '""'):
+            with self.subTest(payload=payload):
+                listing['stdout'] = payload
+                self.write_samples(rows)
+                with self.assertRaisesRegex(BehaviorCheckError, 'JSON array'):
+                    verify(self.directory, COMMIT, 20, 'pull_request')
+
+    def test_workspace_rejects_substituted_harness_digest(self):
+        self.load_report('cli20')
+        path = self.directory / 'environment.json'
+        environment = json.loads(path.read_text())
+        with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']):
+            verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
+            changed = json.loads(path.read_text())
+            changed['fingerprints']['harness_sha256']['scripts/bench/run.py'] = '0' * 64
+            path.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(BehaviorCheckError, 'differ from workspace'):
+                verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
+
     def test_provenance_is_required_even_when_samples_match(self):
         self.load_report('cli20')
         path = self.directory / 'environment.json'
         environment = json.loads(path.read_text())
         for key, value in [('filesystem', ''), ('parser', None), ('bundle_js_bytes', 0),
-                           ('bundle_js_files', {}), ('bundle_js_sha256', '0' * 64), ('harness_sha256', {})]:
+                           ('bundle_js_files', {}), ('bundle_js_sha256', '0' * 64), ('harness_sha256', {}),
+                           ('candidate_sha256', '0' * 64)]:
             with self.subTest(key=key):
                 container = environment if key in environment else environment['fingerprints']
                 original = container[key]

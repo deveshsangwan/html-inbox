@@ -1,7 +1,9 @@
 """Exercise artifact visibility, integrity and authentication boundaries without network access."""
 import hashlib
+from http.client import IncompleteRead, InvalidURL
 from pathlib import Path
 import tempfile
+import traceback
 import unittest
 from unittest.mock import Mock, patch
 
@@ -32,6 +34,7 @@ class ArtifactTests(unittest.TestCase):
         download_report.download('owner/repo', '17', self.digest, 'synthetic', self.destination)
 
     def test_retry_only_api_404_and_download_without_authorization(self):
+        self.digest = 'sha256:' + self.digest
         self.fetch([404, 302])
         self.api.request.assert_called_with('GET', '/repos/owner/repo/actions/artifacts/17/zip',
                                             headers={'Authorization': 'Bearer synthetic', 'User-Agent': 'html-inbox-bench'})
@@ -50,10 +53,27 @@ class ArtifactTests(unittest.TestCase):
                 self.assertFalse(self.destination.exists())
 
     def test_missing_id_or_digest_never_reaches_api(self):
-        for artifact_id, digest in [('', self.digest), ('17', '')]:
+        for artifact_id, digest in [('', self.digest), ('17', ''), ('17/x', self.digest)]:
             with self.assertRaises(ValueError):
                 download_report.download('owner/repo', artifact_id, digest, 'synthetic', self.destination)
         self.api.request.assert_not_called()
+
+    def test_redirect_requires_https(self):
+        self.api.getresponse.return_value = Mock(status=302, getheader=Mock(return_value='http://storage.example'))
+        with self.assertRaisesRegex(ValueError, 'invalid artifact redirect'):
+            download_report.download('owner/repo', '17', self.digest, 'synthetic', self.destination)
+        self.open.assert_not_called()
+
+    def test_storage_exceptions_never_print_the_signed_url(self):
+        for failure in (InvalidURL('/archive?sig=private'), IncompleteRead(b'partial')):
+            with self.subTest(failure=type(failure)):
+                self.open.side_effect = failure if isinstance(failure, InvalidURL) else None
+                self.open.return_value.__enter__.return_value.read.side_effect = failure
+                with self.assertRaisesRegex(RuntimeError, 'storage download failed') as error:
+                    self.fetch([302])
+                trace = traceback.format_exception(type(error.exception), error.exception, None)
+                self.assertNotIn('sig=private', ''.join(trace))
+                self.assertFalse(self.destination.exists())
 
     def test_digest_mismatch_leaves_no_archive_to_extract(self):
         self.digest = '0' * 64
