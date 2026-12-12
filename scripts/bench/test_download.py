@@ -1,11 +1,13 @@
 """Exercise artifact visibility, integrity and authentication boundaries without network access."""
 import hashlib
 from http.client import IncompleteRead, InvalidURL
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import traceback
 import unittest
 from unittest.mock import Mock, patch
+from urllib.request import HTTPSHandler, build_opener
 
 import download_report
 
@@ -17,7 +19,8 @@ class ArtifactTests(unittest.TestCase):
         self.destination = Path(temporary.name) / 'report.zip'
         self.digest = hashlib.sha256(b'archive').hexdigest()
         self.api = self.patch('HTTPSConnection').return_value
-        self.open = self.patch('urlopen')
+        self.opener = self.patch('build_opener')
+        self.open = self.opener.return_value.open
         self.open.return_value.__enter__.return_value.read.return_value = b'archive'
         self.delay = self.patch('time').sleep
 
@@ -63,6 +66,21 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid artifact redirect'):
             download_report.download('owner/repo', '17', self.digest, 'synthetic', self.destination)
         self.open.assert_not_called()
+
+    def test_storage_cannot_redirect_a_signed_url(self):
+        self.opener.side_effect = build_opener
+        redirect = BytesIO()
+        redirect.code = 302
+        redirect.msg = 'Found'
+        redirect.info = lambda: {'location': 'http://storage.example/other?sig=private'}
+        with patch.object(HTTPSHandler, 'https_open', return_value=redirect) as request:
+            with patch('urllib.request.HTTPHandler.http_open') as insecure:
+                with self.assertRaisesRegex(RuntimeError, 'storage download failed'):
+                    self.fetch([302])
+                request.assert_called_once()
+                insecure.assert_not_called()
+        self.assertTrue(redirect.closed)
+        self.assertFalse(self.destination.exists())
 
     def test_storage_exceptions_never_print_the_signed_url(self):
         for failure in (InvalidURL('/archive?sig=private'), IncompleteRead(b'partial')):

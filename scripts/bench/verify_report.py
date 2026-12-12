@@ -2,11 +2,11 @@
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
 import shutil
 
-from run import HARNESS, REPO, build_fingerprints, check_list_ids, check_operations, expect, operation_counts, summarize
+from run import (BUNDLE, HARNESS, REPO, build_fingerprints, check_export_report, check_listing,
+                 check_metrics, check_operations, check_version, expect, operation_counts, summarize)
 
 
 def check_provenance(environment):
@@ -34,58 +34,24 @@ def check_provenance(environment):
                'missing or invalid build fingerprint')
 
 
-def check_metrics(row, fields, label):
-    expect(isinstance(row, dict), f'missing counters for {label}')
-    for field in fields:
-        value = row.get(field)
-        expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
-               f'invalid {field} for {label}')
-
-
-def check_operation_resources(row, size):
+def check_cli_output(row, node):
     label = row['label']
-    amount = int(label.rsplit('/', 1)[1])
-    check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
-    storage = ('commits', 'htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
-    if label.startswith(('peer/initial/', 'peer/noop/', 'peer/repair/')):
-        check_metrics(row.get('source'), storage, label)
-        check_metrics(row.get('receiver'), storage, label)
-        check_metrics(row.get('wire'), ('requests', 'rejected', 'requestBytes', 'responseBytes'), label)
-        check_metrics(row, ('transferred',), label)
-        phase = label.split('/')[1]
-        transfers = {'initial': amount, 'noop': 0, 'repair': 1}[phase]
-        expect(row['transferred'] == row['receiver']['bodyTransfers'] == transfers, f'wrong transfers for {label}')
-        expect(row['wire']['requests'] > 0 and row['wire']['rejected'] == 0, f'invalid requests for {label}')
-        # A future receiver may commit multiple bodies together.
-        expect(not transfers or row['receiver']['commits'] > 0, f'missing commit for {label}')
-    elif label.startswith(('managed/', 'peer/source-')):
-        if 'status/' in label:
-            check_metrics(row, ('records',), label)
-            expect(row['records'] == amount, f'wrong record count for {label}')
-        else:
-            check_metrics(row.get('source'), storage, label)
-            if 'publish/' in label:
-                check_metrics(row, ('bodyBytes',), label)
-                expect(row['bodyBytes'] == amount * size, f'wrong publication size for {label}')
-    elif label.startswith('parser/'):
-        expect(row.get('bytes') == amount, f'wrong parser input size for {label}')
-    elif label.startswith('viewer/') and not label.startswith('viewer/idle/'):
-        check_metrics(row, ('response_bytes',), label)
-        expect(row['response_bytes'] == size if 'content/' in label else row['response_bytes'] > 0,
-               f'wrong response size for {label}')
-
-
-def check_cli_output(label, output):
+    output = row.get('stdout')
     expect(isinstance(output, str) and output.strip(), f'empty output for {label}')
+    if node:
+        expect(row['command'][:2] == [node, str(BUNDLE)], 'wrong CLI executable or bundle')
+
     if label == 'cli/version':
+        if node:
+            check_version(output)
         return
 
     count = int(label.rsplit('/', 1)[1])
+    expected_ids = [f'bench-{i:05}' for i in range(count)]
     if label.startswith('cli/list/'):
-        check_list_ids(output, [f'bench-{i:05}' for i in range(count)])
+        check_listing(output, expected_ids)
     else:
-        result = json.loads(output)
-        expect(result['manifest']['documentCount'] == count, 'wrong export count')
+        check_export_report(json.loads(output), expected_ids)
 
 
 def verify(directory, commit, major, event, *, workspace=False):
@@ -100,10 +66,12 @@ def verify(directory, commit, major, event, *, workspace=False):
     samples = 2 if full else 1
     expect(environment['commit'] == commit and environment['node'].startswith(f'v{major}.'), 'wrong revision or runtime')
     check_provenance(environment)
+    node = None
     if workspace:
         # Do not take executable or candidate paths from the downloaded report.
         node = shutil.which('node')
         expect(node, 'missing workspace runtime')
+        node = str(Path(node).resolve())
         actual = build_fingerprints(argparse.Namespace(node=node, candidate=None))
         expect(environment['fingerprints'] == actual, 'report fingerprints differ from workspace')
 
@@ -149,14 +117,12 @@ def verify(directory, commit, major, event, *, workspace=False):
         operations = ()
         if label in helpers:
             expect(row.get('behavior') == 'passed: helper output', f'unchecked helper: {label}')
-            operations = check_operations(row['stdout'], helpers[label])
-            for sample in row['stdout'].splitlines():
-                check_operation_resources(json.loads(sample), environment['sizes'][0])
+            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0])
         else:
             behavior = 'none' if label == 'control/spawn-floor' else 'passed'
             expect(row.get('behavior') == behavior, f'wrong behavior status: {label}')
             if label.startswith('cli/'):
-                check_cli_output(label, row.get('stdout'))
+                check_cli_output(row, node)
         rows.append(dict(label=label, wall_ms=row['wall_ms'], operations=operations))
 
     expect(not any(expected.values()), f'missing samples: {expected}')
