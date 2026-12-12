@@ -130,7 +130,7 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
   let entries: DocumentEntry[];
   let quarantineDirectory: string;
   let releaseLock: (() => Promise<void>) | null = null;
-  let hasAttemptedRename = false;
+  let hasRequestedLock = false;
 
   try {
     await checkStorageIdentity(storage);
@@ -140,6 +140,7 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     const selectedDirectory = process.platform === "win32" ? await lstat(documentDirectory) : undefined;
 
     if (selectedDirectory) {
+      hasRequestedLock = true;
       releaseLock = await acquireDocumentLock(storage, id);
 
       if (!releaseLock) {
@@ -187,15 +188,17 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
       }
     }
 
-    releaseLock ??= await acquireDocumentLock(storage, id);
-
     if (!releaseLock) {
-      return null;
+      hasRequestedLock = true;
+      releaseLock = await acquireDocumentLock(storage, id);
+
+      if (!releaseLock) {
+        return null;
+      }
     }
 
     await checkDocumentSnapshot(documentDirectory, entries);
     await checkStorageIdentity(storage);
-    hasAttemptedRename = true;
     await rename(documentDirectory, quarantineDirectory);
   } catch (error) {
     try {
@@ -206,8 +209,9 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
 
     await checkStorageIdentity(storage);
 
-    // A sibling can commit after unlock. Only a missing source can reconcile a failed rename.
-    if (hasAttemptedRename && !hasErrorCode(error, "ENOENT")) {
+    // Acquisition already returns null for absence. A sibling committing after unlock
+    // cannot turn a lock failure or a denied rename into a missing document.
+    if (hasRequestedLock && (!releaseLock || !hasErrorCode(error, "ENOENT"))) {
       throw error;
     }
 
@@ -267,12 +271,10 @@ async function acquireDocumentLock(storage: StorageIdentity, id: string): Promis
       return null;
     }
 
-    try {
-      return await createDocumentLock(storage, lockPath);
-    } catch (error) {
-      if (!hasErrorCode(error, "EEXIST")) {
-        throw error;
-      }
+    const release = await createDocumentLock(storage, lockPath);
+
+    if (release) {
+      return release;
     }
 
     await checkDocumentLockOwner(lockPath, displayLockPath);
@@ -285,8 +287,20 @@ async function acquireDocumentLock(storage: StorageIdentity, id: string): Promis
   }
 }
 
-async function createDocumentLock(storage: StorageIdentity, lockPath: string): Promise<() => Promise<void>> {
-  const file = await open(lockPath, "wx", 0o600);
+async function createDocumentLock(storage: StorageIdentity, lockPath: string) {
+  // Only an exclusive open can establish contention. Payload and close errors belong to this attempt.
+  const file = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
+    if (hasErrorCode(error, "EEXIST")) {
+      return null;
+    }
+
+    throw error;
+  });
+
+  if (!file) {
+    return null;
+  }
+
   let identity: FileIdentity | undefined;
   let creation: { release: () => Promise<void> } | { error: unknown };
 
