@@ -254,7 +254,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     git() { if [ "$1" = rev-parse ]; then echo reviewed; fi; }
     check_build_environment() {
       test "$npm_config_userconfig" = /dev/null
-      test -z "${NODE_AUTH_TOKEN-}${NPM_TOKEN-}${NPM_CONFIG_USERCONFIG-}"
+      test -z "\${NODE_AUTH_TOKEN-}\${NPM_TOKEN-}\${NPM_CONFIG_USERCONFIG-}"
     }
     corepack() { check_build_environment; }
     node() {
