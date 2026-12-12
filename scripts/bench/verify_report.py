@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 import shutil
 
-from run import (BUNDLE, DIST_HASH_FORMAT, HARNESS, REPO, build_fingerprints, check_export_report, check_listing,
+from run import (BUNDLE, DIST_HASH_FORMAT, HARNESS, REPO, REPORT_VERSION, BehaviorCheckError,
+                 build_fingerprints, check_export_report, check_listing,
                  check_metrics, check_operations, check_version, expect, operation_counts, summarize)
 
 
@@ -37,15 +38,39 @@ def check_provenance(environment):
                'missing or invalid build fingerprint')
 
 
-def check_cli_output(row, node):
+def check_command(row, node, root, samples):
+    label = row['label']
+    cli = [node, str(BUNDLE)]
+    helper = [node, str(REPO / 'scripts/bench/workload.cjs')]
+    if label == 'control/spawn-floor':
+        expected = ['/bin/true']
+    elif label == 'cli/version':
+        expected = cli + ['--version']
+    elif label.startswith('parser/'):
+        _, shape, size = label.split('/')
+        expected = helper + ['parser', str(root), '0', size, str(samples), shape]
+    else:
+        mode, count = label.rsplit('/', 1)
+        library = str(root / f'library-{count}')
+        if mode.startswith('cli/'):
+            expected = cli + [mode.split('/')[1], '--json', '--home', library]
+            if mode == 'cli/export':
+                expected += ['--out', str(root / 'export')]
+        elif mode == 'setup':
+            expected = helper + ['seed', library, count, '10240', '1']
+        else:
+            store = library if mode == 'viewer' else str(root / f'{mode}-{count}')
+            expected = helper + [mode, store, count, '10240', str(samples)]
+
+    expect(row.get('command') == expected, f'wrong command for {label}')
+
+
+def check_cli_output(row, workspace):
     label = row['label']
     output = row.get('stdout')
     expect(isinstance(output, str) and output.strip(), f'empty output for {label}')
-    if node:
-        expect(row['command'][:2] == [node, str(BUNDLE)], 'wrong CLI executable or bundle')
-
     if label == 'cli/version':
-        if node:
+        if workspace:
             check_version(output)
         return
 
@@ -69,6 +94,8 @@ def verify(directory, commit, major, event, *, workspace=False):
     samples = 2 if full else 1
     expect(environment['commit'] == commit and environment['node'].startswith(f'v{major}.'), 'wrong revision or runtime')
     check_provenance(environment)
+    legacy = not workspace and 'report_version' not in environment
+    expect(legacy or environment.get('report_version') == REPORT_VERSION, 'unknown report version')
     node = None
     if workspace:
         # Do not take executable or candidate paths from the downloaded report.
@@ -77,6 +104,9 @@ def verify(directory, commit, major, event, *, workspace=False):
         node = str(Path(node).resolve())
         actual = build_fingerprints(argparse.Namespace(node=node, candidate=None))
         expect(environment['fingerprints'] == actual, 'report fingerprints differ from workspace')
+        root = Path(environment['fixture_root'])
+        expect(root.is_absolute() and root.name.startswith('html-inbox-bench-')
+               and str(root) == cleanup['fixture_root'], 'inconsistent fixture root')
 
     expect(not environment['dirty'], 'dirty source tree')
     expect(environment['counts'] == [0, 100] and environment['samples'] == samples, 'wrong fixture selection')
@@ -115,17 +145,19 @@ def verify(directory, commit, major, event, *, workspace=False):
             continue
 
         expect(row['exit_code'] == 0, f'failed sample: {label}')
+        if workspace:
+            check_command(row, node, root, samples)
         check_metrics(row, ('wall_ms', 'cpu_ms', 'peak_rss_kib', 'runner_peak_rss_kib_at_spawn',
                             'input_blocks', 'output_blocks'), label)
         operations = ()
         if label in helpers:
             expect(row.get('behavior') == 'passed: helper output', f'unchecked helper: {label}')
-            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0])
+            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0], legacy=legacy)
         else:
             behavior = 'none' if label == 'control/spawn-floor' else 'passed'
             expect(row.get('behavior') == behavior, f'wrong behavior status: {label}')
             if label.startswith('cli/'):
-                check_cli_output(row, node)
+                check_cli_output(row, workspace)
         rows.append(dict(label=label, wall_ms=row['wall_ms'], operations=operations))
 
     expect(not any(expected.values()), f'missing samples: {expected}')
@@ -139,4 +171,7 @@ if __name__ == '__main__':
     parser.add_argument('major')
     parser.add_argument('event')
     parser.add_argument('--workspace', action='store_true', help='compare with this build and node on PATH')
-    verify(**vars(parser.parse_args()))
+    try:
+        verify(**vars(parser.parse_args()))
+    except (BehaviorCheckError, KeyError, TypeError, ValueError, OSError) as error:
+        parser.error(f'invalid report: {error}')
