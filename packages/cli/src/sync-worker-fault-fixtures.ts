@@ -146,7 +146,7 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
   portScope = await createFixturePortScope();
   const allocatePort = portScope.allocatePort;
 
-  function launch(args: string[], options: { entry?: string; timeoutMs?: number } = {}) {
+  function launch(args: string[], options: { entry?: string; timeoutMs?: number; ipc?: boolean } = {}) {
     const selectedName = args[args.indexOf("--inbox") + 1];
     const viewerPort = selectedName ? selectedViewerPorts.get(selectedName) : undefined;
     const binding = args.filter((arg) => arg === "--inbox").length === 1
@@ -155,8 +155,10 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
       ? ["--require", path.join(__dirname, "viewer-record-observation-child.js")]
       : [];
     const child = spawn(process.execPath, [...preload, options.entry ?? path.join(__dirname, "index.js"), ...args], {
-      cwd: root, env: { ...env, HTML_INBOX_PORT: String(viewerPort ?? 1) }, stdio: ["ignore", "pipe", "pipe"],
+      cwd: root, env: { ...env, HTML_INBOX_PORT: String(viewerPort ?? 1) },
+      stdio: options.ipc ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
     });
+    assert.ok(child.stdout && child.stderr);
     launchedCli += 1;
     let stdout = "";
     let stderr = "";

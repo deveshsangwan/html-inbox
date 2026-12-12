@@ -233,7 +233,9 @@ for (const fault of ["truncated", "malformed"] as const) {
     assert.equal((await c.listDocuments()).length, 0);
     assert.equal(Object.keys(initial.checkpoints).length, 0);
     await a.publish(input, "upstream-ready");
-    assert.equal((await f.run(a, ab.outbound)).routes[0].status, "confirmed");
+    const upstream = await f.run(a, ab.outbound);
+    const { status, lastError, historyReady } = upstream.routes[0];
+    assert.equal(status, "confirmed", JSON.stringify({ fault, status, lastError, historyReady, requests: upstream.counters.requests }));
     if (fault === "truncated") {
       await until(() => c.listDocuments(), (documents) => documents.length === 1, "automatic independent pull after interruption");
     } else {
@@ -435,7 +437,9 @@ for (const termination of ["disconnect", "quiesce", "server-close"] as const) {
     assert.equal(closedPins, openedPins, "the bounded late pin closes its actual body handle");
     if (termination !== "server-close") {
       t.mock.restoreAll();
-      assert.equal((await f.runIsolated(receiver, routes.inbound)).routes[0].status, "confirmed", "fresh admission succeeds without restarting the server");
+      const fresh = await f.runIsolated(receiver, routes.inbound);
+      const { status, lastError, historyReady } = fresh.routes[0];
+      assert.equal(status, "confirmed", `fresh admission without restart: ${JSON.stringify({ termination, status, lastError, historyReady })}`);
       assert.equal((await receiver.listDocuments()).length, 1);
     }
   });

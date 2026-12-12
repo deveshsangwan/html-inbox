@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
 import { ManagedSyncStore } from "./sync-store";
 import * as workerClient from "./sync-worker-client";
 import * as viewerServer from "./viewer-server";
 import { main } from "./index";
 import { mock } from "node:test";
-import { access, rename, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseObject, parseString } from "./sync-model";
 
@@ -19,21 +19,26 @@ const cancellation: { submitted: string[]; requests: { ticketId: string; budgetM
 const attemptedTickets: string[] = [];
 let releaseViewer = () => {};
 const viewerGate = new Promise<void>((resolve) => { releaseViewer = resolve; });
-let viewerHeld = false;
+let markViewerHeld = () => {};
+const viewerHeld = new Promise<void>((resolve) => { markViewerHeld = resolve; });
 
 async function holdFinalization() {
   stats.holds += 1;
-  const marker = path.join(process.cwd(), "finalization-marker.json");
-  await writeFile(`${marker}.tmp`, JSON.stringify({ boundary, stats }), { mode: 0o600 });
-  await rename(`${marker}.tmp`, marker);
-  while (true) {
-    const released = await access(path.join(process.cwd(), "finalization-release")).then(() => true, () => false);
-    if (released && (!shouldSignal || stats.signals === 1)) break;
-    await delay(5);
-  }
-  if (shouldSignal) {
-    // Parent sends SIGINT to this retained child while this await is held.
-    assert.equal(stats.signals, 1);
+  const channel = process.channel;
+  assert.ok(process.send && channel);
+
+  // A signal listener alone does not keep Node alive. Keep the IPC handle
+  // referenced until the parent releases the hold with SIGINT or a message.
+  channel.ref();
+  try {
+    const released = once(process, shouldSignal ? "SIGINT" : "message");
+    process.send({ boundary, stats });
+
+    const [command] = await released;
+    if (!shouldSignal) assert.equal(command, "continue");
+    assert.equal(stats.signals, shouldSignal ? 1 : 0);
+  } finally {
+    channel.unref();
   }
 }
 
@@ -62,7 +67,7 @@ const ensureViewer = viewerServer.ensureViewer;
 mock.method(viewerServer, "ensureViewer", async (...parameters: Parameters<typeof ensureViewer>) => {
   const ready = await ensureViewer(...parameters);
   if (boundary === "viewer") {
-    viewerHeld = true;
+    markViewerHeld();
     await viewerGate;
   }
   return ready;
@@ -90,7 +95,7 @@ ManagedSyncStore.prototype.deliveryStatus = async function (...parameters: Param
       // Run only after inspectDelivery has returned and publication awaits viewer.
       setImmediate(() => {
         void (async () => {
-          while (!viewerHeld) await delay(5);
+          await viewerHeld;
           await holdFinalization();
           releaseViewer();
         })().catch((error: unknown) => { console.error(error); process.exitCode = 1; releaseViewer(); });

@@ -204,7 +204,9 @@ for (const startup of ["normal", "recoverable history gate", "recoverable histor
           assert.equal((await new ManagedSyncStore(b.home).listDocuments()).length, 0);
 
           if (startup === "recoverable history gate") {
+            const blockedAt = Date.now();
             await b.run(["sync", "worker", "enable", "--inbox", b.name]);
+            t.diagnostic(JSON.stringify({ blockedAfterMs: blockedAt - startedAt, receiverEnableMs: Date.now() - blockedAt }));
           }
 
           t.diagnostic("Observed actual history-blocked item and empty destination before receiver startup; source worker verified before publication");

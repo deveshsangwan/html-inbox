@@ -22,7 +22,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [20, 24]
-        shard: [1/2, 2/2]
+        # Two general shards plus serial groups for tests with live sync deadlines.
+        shard: [1/2, 2/2, delivery, durability]
         exclude:
           # Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
           - os: macos-latest
@@ -53,7 +54,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck with Rust compiler
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: pnpm typecheck
 
       - name: Build
@@ -65,34 +66,42 @@ jobs:
           node-version: ${{ matrix.node }}
 
       - name: Unit and integration tests
-        run: node scripts/run-unit-tests.mjs --test-shard=${{ matrix.shard }}
+        run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
 
       - name: Test harness checks
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs
 
       - name: Package smoke test
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: node scripts/package-smoke.mjs
 
       - name: Website integrity
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs
 
   skills:
-    name: Skills (${{ matrix.os }}, ${{ matrix.node }})
+    name: Skills (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.check }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             node: 20
+            check: both
           - os: ubuntu-latest
             node: 24
+            check: both
+          # PowerShell resolution and the fresh-cache npm lifecycle are independent.
           - os: windows-latest
             node: 24
+            check: resolution
+          - os: windows-latest
+            node: 24
+            check: registry
           - os: macos-latest
             node: 20
+            check: both
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -109,9 +118,11 @@ jobs:
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'TMPDIR=' + require('node:fs').realpathSync(require('node:os').tmpdir()) + '\n')"
 
       - name: Skill CLI resolution
+        if: matrix.check != 'registry'
         run: node --test scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs
 
       - name: Pinned npm skill fallback
+        if: matrix.check != 'resolution'
         run: node scripts/skill-cli-package-smoke.mjs
 
   browser-linux:

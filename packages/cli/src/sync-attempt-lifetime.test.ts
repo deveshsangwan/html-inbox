@@ -186,6 +186,7 @@ for (const owner of ["client", "pass", "pass-cancel", "final-snapshot-cancel"] a
     }
     f.cleanup.push(() => { requestGate.release(); release.release(); });
     const client = new SyncClient(f.source, f.a.inboxId, () => ({ token: f.token, ca: endpoint.ca }));
+    const startedAt = performance.now();
     const running = owner === "client"
       ? client.json(routeAuthorization(route), "identity", { nonce: opaqueToken() }, parseIdentityResponse, WIRE_LIMITS.identity, { requestMs: 1000 })
       : reconcileSyncRoutes({ store: f.source, peerId: f.a.inboxId, routeIds: [route.id], credentials: () => ({ token: f.token, ca: endpoint.ca }),
@@ -205,7 +206,10 @@ for (const owner of ["client", "pass", "pass-cancel", "final-snapshot-cancel"] a
     assert.equal(selected.settled, true);
     assert.equal(selected.acquired, false);
     if ("routes" in result) {
-      assert.equal(result.routes[0].status, owner === "pass" ? "confirmed" : "aborted");
+      const { status, lastError, historyReady, transferred } = result.routes[0];
+      assert.equal(status, owner === "pass" ? "confirmed" : "aborted", JSON.stringify({
+        owner, status, lastError, historyReady, transferred, requests: result.counters.requests, elapsedMs: performance.now() - startedAt,
+      }));
       assert.equal((await f.source.deliveryStatus(route.id, f.a.inboxId, "owned")).isCommitted, true);
       const documents = await f.receiver.listDocuments();
       assert.equal(documents.length, 1);

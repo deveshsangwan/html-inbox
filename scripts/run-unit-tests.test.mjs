@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 
-test("unit runner shards partition all discovered files and preserve failure status", async (t) => {
+async function runnerFixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "html-inbox-test-runner-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -32,6 +32,11 @@ test("unit runner shards partition all discovered files and preserve failure sta
     timeout: 15_000,
   });
   const names = (output) => [...output.matchAll(/^# Subtest: (.+)$/gm)].map((match) => match[1]);
+  return { compiled, run, names };
+}
+
+test("unit runner shards partition all discovered files and preserve failure status", async (t) => {
+  const { compiled, run, names } = await runnerFixture(t);
   const all = names((await run()).stdout);
   const first = names((await run("--test-shard=1/2")).stdout);
   const second = names((await run("--test-shard=2/2")).stdout);
@@ -51,4 +56,36 @@ test("unit runner shards partition all discovered files and preserve failure sta
 
     return true;
   });
+});
+
+test("CI assigns every suite once, including nested and newly added tests", async (t) => {
+  const { compiled, run, names } = await runnerFixture(t);
+  const delivery = ["sync-attempt-lifetime.test.js", "sync-finalization-lifecycle.test.js", "sync-worker-integration.test.js"];
+  const durability = ["sync-maintenance.test.js", "sync-storage-faults.test.js"];
+  const workers = ["sync-worker-faults.test.js", "sync-protocol.test.js"];
+  const general = ["alpha.test.js", "beta.test.js", "nested/gamma.test.js", "sync-new.test.js"];
+
+  await assert.rejects(run("--ci-shard=delivery"), /Empty CI shard/);
+  await assert.rejects(run("--ci-shard=unknown"), /Expected a single valid CI shard/);
+  await assert.rejects(run("--ci-shard=1/2", "--test-shard=2/2"), /Expected a single valid CI shard/);
+
+  for (const name of [...delivery, ...durability, ...workers, "sync-new.test.js"]) {
+    await writeFile(path.join(compiled, name), `require("node:test")(${JSON.stringify(name)}, () => {});\n`);
+  }
+
+  const selected = async (shard) => names((await run(`--ci-shard=${shard}`)).stdout).sort();
+  const partitions = { "1/2": general, "2/2": workers, delivery, durability };
+  const combined = [];
+
+  for (const [shard, expected] of Object.entries(partitions)) {
+    const actual = await selected(shard);
+    assert.deepEqual(actual, expected.sort());
+    combined.push(...actual);
+  }
+
+  assert.deepEqual(combined.sort(), names((await run()).stdout).sort());
+  assert.deepEqual(await selected("1/1"), combined);
+
+  await writeFile(path.join(compiled, delivery[0]), 'throw new Error("deliberate CI failure");\n');
+  await assert.rejects(selected("delivery"), { code: 1 });
 });

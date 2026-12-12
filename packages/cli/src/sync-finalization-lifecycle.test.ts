@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import fs, { readFile, readdir, writeFile } from "node:fs/promises";
 import https from "node:https";
@@ -29,22 +30,10 @@ for (const boundary of ["viewer", "status"] as const) {
       await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
       await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
       const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
-      const cli = f.launch([boundary, signal ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
-      const marker = path.join(f.root, "finalization-marker.json");
-      const release = path.join(f.root, "finalization-release");
-      const observation = await waitUntil("one confirmed finalization hold", async () => {
-        try { return parseObject(JSON.parse(await readFile(marker, "utf8")), "finalization marker"); } catch (error) {
-          if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-          throw error;
-        }
-      }, (value) => value !== null, 5000);
-      assert.ok(observation);
-      assert.equal(observation.boundary, boundary);
-      const held = parseObject(observation.stats, "held counters");
-      assert.equal(held.holds, 1);
+      const { cli, held } = await launchHeldPublication(f, boundary, signal ? "signal" : "continue", args);
       assert.equal(held.confirmations, 1);
       if (signal) assert.equal(cli.child.kill("SIGINT"), true);
-      await writeFile(release, "continue", { mode: 0o600 });
+      else cli.child.send("continue");
 
       const completed = await cli.completion;
       await f.rememberViewer(f.source);
@@ -98,10 +87,8 @@ for (const action of ["signal", "signal-cancel-fails"] as const) {
     await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
     await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
     const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
-    const cli = f.launch(["early", action, ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
-    await waitForFinalizationHold(f.root);
+    const { cli } = await launchHeldPublication(f, "early", action, args);
     assert.equal(cli.child.kill("SIGINT"), true);
-    await writeFile(path.join(f.root, "finalization-release"), "continue", { mode: 0o600 });
     const completed = await cli.completion;
     await f.rememberViewer(f.source);
     assert.equal(completed.code, 130, completed.stderr);
@@ -125,10 +112,9 @@ for (const signal of [false, true]) {
     await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
     await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
     const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
-    const cli = f.launch(["no-ticket", signal ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
-    await waitForFinalizationHold(f.root);
+    const { cli } = await launchHeldPublication(f, "no-ticket", signal ? "signal" : "continue", args);
     if (signal) assert.equal(cli.child.kill("SIGINT"), true);
-    await writeFile(path.join(f.root, "finalization-release"), "continue", { mode: 0o600 });
+    else cli.child.send("continue");
     const completed = await cli.completion;
     await f.rememberViewer(f.source);
     assert.equal(completed.code, signal ? 130 : 0, completed.stderr);
@@ -144,13 +130,25 @@ for (const signal of [false, true]) {
   });
 }
 
-async function waitForFinalizationHold(root: string) {
-  return waitUntil("actual finalization hold", async () => {
-    try { return parseObject(JSON.parse(await readFile(path.join(root, "finalization-marker.json"), "utf8")), "finalization hold"); } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-      throw error;
-    }
-  }, (value) => value !== null, 5000);
+async function launchHeldPublication(f: WorkerFixture, boundary: string, action: string, args: string[]) {
+  const cli = f.launch([boundary, action, ...args], {
+    entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000, ipc: true,
+  });
+
+  // The five-second delivery deadline starts inside the CLI. A competing timer
+  // started before Node loads the child can expire before that deadline.
+  const [message] = await Promise.race([
+    once(cli.child, "message"),
+    cli.completion.then(({ code, signal }) => {
+      throw new Error(`CLI exited before the ${boundary} hold (code=${code}, signal=${signal})`);
+    }),
+  ]);
+  const observation = parseObject(message, "finalization hold");
+  assert.equal(observation.boundary, boundary);
+  const held = parseObject(observation.stats, "held counters");
+  assert.equal(held.holds, 1);
+
+  return { cli, held };
 }
 
 async function prepareCompletionPublication(f: WorkerFixture, source: FixtureInbox, receiver: FixtureInbox,
@@ -294,10 +292,8 @@ for (const mode of ["calibration", "viewer", "status"] as const) {
 
     const args = await f.publicationArgs(source, ["--wait-ms", "5000", "--json"]);
     const boundary = mode === "viewer" ? "viewer" : "status";
-    const cli = f.launch([boundary, mode === "calibration" ? "continue" : "signal", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
-    const held = await waitForFinalizationHold(f.root);
-    assert.ok(held);
-    assert.equal(parseObject(held.stats, "held metrics").confirmations, 1);
+    const { cli, held } = await launchHeldPublication(f, boundary, mode === "calibration" ? "continue" : "signal", args);
+    assert.equal(held.confirmations, 1);
     await waitUntil("one actual HTTPS completion response held", async () => holds, (value) => value === 1, 1000);
     assert.equal(starts, 1);
     assert.equal(responseClosed, false);
@@ -323,10 +319,10 @@ for (const mode of ["calibration", "viewer", "status"] as const) {
     if (mode === "calibration") {
       const result = parseObject(await contactWorker(source.home, "cancel", control.tickets[0].ticketId, Math.min(deadlineAt, Date.now() + 150)), "explicit cancellation control");
       assert.equal(result.cancelled, true);
+      cli.child.send("continue");
     } else {
       assert.equal(cli.child.kill("SIGINT"), true);
     }
-    await writeFile(path.join(f.root, "finalization-release"), "continue", { mode: 0o600 });
     const completed = await cli.completion;
     const viewer = await f.rememberViewer(source);
     assert.equal(viewer.state, "running");
