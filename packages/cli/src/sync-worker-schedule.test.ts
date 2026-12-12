@@ -553,6 +553,61 @@ test("external retry state is observed on the next tick and durable backoff is r
   assert.equal(f.passes(), waiting + 1, "the 500ms retry is eligible on its first due tick");
 });
 
+test("periodic repair reaches an unrelated caught-up route while foreground tickets are still queued", { timeout: 15_000 }, async (t) => {
+  const f = await fixture(t);
+  const selected = await f.route();
+  const unrelated = await f.route();
+  for (const route of [selected, unrelated]) {
+    await f.store.recordRouteRun(routeAuthorization(route), null, false);
+  }
+
+  await f.advance(29_500);
+  const start = f.passes();
+  const entered = gate();
+  const held = f.hold();
+  const admission = lifecycle.assertManagedLifecycle;
+  let admissions = 0;
+  t.mock.method(lifecycle, "assertManagedLifecycle", async (home: string) => {
+    if (++admissions === 2) {
+      entered.release();
+      await held.promise;
+    }
+
+    return admission(home);
+  });
+
+  const credentials = runtimeConfig.resolveRuntimeCredentials;
+  let queuedDuringRepair: string[] | undefined;
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", (...args: Parameters<typeof credentials>) => {
+    if (args[1].some(route => route.id === unrelated.id)) {
+      queuedDuringRepair = f.worker.status().tickets.filter(ticket => ticket.state === "queued").map(ticket => ticket.ticketId);
+    }
+
+    return credentials(...args);
+  });
+
+  const ids = Array.from({ length: 4 }, () => randomUUID());
+  for (const ticketId of ids) {
+    f.worker.requestRun({ ticketId, routeIds: [selected.id], deadlineAt: Date.now() + 5000, requestMs: 100 });
+  }
+
+  await entered.promise;
+  assert.equal(f.worker.status().tickets[0].state, "complete");
+  assert.equal(queuedDuringRepair, undefined);
+  for (let tick = 0; tick < 2; tick++) {
+    f.clock.wall += 250;
+    f.clock.monotonic += 250;
+    void f.worker.tick();
+  }
+  held.release();
+  await f.worker.tick();
+
+  assert.deepEqual(queuedDuringRepair, ids.slice(2), "the periodic pass must precede the last two selected-route tickets");
+  assert.equal(f.passes() - start, ids.length + 1);
+  assert.equal(f.events.includes("gap"), false);
+  assert.ok(f.worker.status().tickets.every(ticket => ticket.state === "complete"));
+});
+
 test("route removal during queued admission prevents stale route work", async (t) => {
   const f = await fixture(t, true);
   const route = await f.route();
