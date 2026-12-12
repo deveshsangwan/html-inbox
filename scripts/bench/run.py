@@ -95,22 +95,52 @@ def parse_arguments():
     return args
 
 
+def javascript_files(directory):
+    return sorted(path for path in directory.rglob('*')
+                  if path.suffix in ('.js', '.cjs', '.mjs') and path.is_file())
+
+
 def stale_build_inputs():
-    """Return build inputs newer than the compiled output, and the bundle if it predates that output.
-
-    Modification times detect edits or checkouts after the last build, and a
-    bundle refreshed over old compiled output. The fingerprints remain the
-    authoritative identity of the measured bytes.
-    """
-    compiled_mtime = max(p.stat().st_mtime for p in DIST.rglob('*.js'))
+    """Check the src -> dist -> bundle build order. Only fingerprints identify the actual bytes."""
+    compiled = {path: path.stat().st_mtime_ns for path in javascript_files(DIST)}
+    oldest_output = min(compiled.values())
+    newest_output = max(compiled.values())
     cli = REPO / 'packages/cli'
-    inputs = [cli / 'package.json', cli / 'tsconfig.json', REPO / 'tsconfig.base.json', REPO / 'pnpm-lock.yaml',
-              *(cli / 'src').rglob('*')]
+    shared = [REPO / 'package.json', cli / 'package.json', cli / 'tsconfig.json',
+              REPO / 'tsconfig.base.json', REPO / 'pnpm-lock.yaml']
+    stale = []
 
-    stale = sorted(str(p.relative_to(REPO)) for p in inputs if p.is_file() and p.stat().st_mtime > compiled_mtime)
-    if BUNDLE.stat().st_mtime < compiled_mtime:
-        stale.append(f'{BUNDLE.relative_to(REPO)} predates packages/cli/dist')
-    return stale
+    # The CLI tsconfig mirrors src under dist. Refreshing one output says nothing about its siblings.
+    extensions = {'.ts': '.js', '.cts': '.cjs', '.mts': '.mjs'}
+    for source in (cli / 'src').rglob('*'):
+        if not source.is_file():
+            continue
+
+        if source.suffix not in extensions or source.name.endswith(('.d.ts', '.d.cts', '.d.mts')):
+            shared.append(source)
+            continue
+
+        output = DIST / source.relative_to(cli / 'src').with_suffix(extensions[source.suffix])
+        emitted = compiled.pop(output, None)
+
+        if emitted is None:
+            stale.append(f'{source.relative_to(REPO)} missing output {output.relative_to(REPO)}')
+        elif source.stat().st_mtime_ns > emitted:
+            stale.append(str(source.relative_to(REPO)))
+
+    for orphan in compiled:
+        stale.append(f'{orphan.relative_to(REPO)} has no source')
+
+    for path in shared:
+        if not path.is_file() or path.stat().st_mtime_ns > oldest_output:
+            stale.append(str(path.relative_to(REPO)))
+
+    # ncc can write lazy chunks independently of the entrypoint.
+    for artifact in javascript_files(BUNDLE.parent):
+        if artifact.stat().st_mtime_ns < newest_output:
+            stale.append(f'{artifact.relative_to(REPO)} predates packages/cli/dist')
+
+    return sorted(stale)
 
 
 def update_hash(digest, path):
@@ -126,12 +156,19 @@ def sha256_file(path):
 
 
 def build_fingerprints(args):
+    bundle_files = {str(path.relative_to(REPO)): dict(bytes=path.stat().st_size, sha256=sha256_file(path))
+                    for path in javascript_files(BUNDLE.parent)}
+    # Hash an unambiguous manifest so paths, lengths and content all contribute to the bundle identity.
+    manifest = json.dumps(bundle_files, sort_keys=True, separators=(',', ':')).encode()
+    entry = bundle_files[str(BUNDLE.relative_to(REPO))]
+
     dist_hash = hashlib.sha256()
-    for artifact in sorted(DIST.rglob('*.js')):
+    for artifact in javascript_files(DIST):
         dist_hash.update(str(artifact.relative_to(REPO)).encode() + b'\0')
         update_hash(dist_hash, artifact)
 
-    return dict(bundle_sha256=sha256_file(BUNDLE), dist_js_sha256=dist_hash.hexdigest(),
+    return dict(bundle_sha256=entry['sha256'], bundle_js_files=bundle_files,
+                bundle_js_sha256=hashlib.sha256(manifest).hexdigest(), dist_js_sha256=dist_hash.hexdigest(),
                 node_sha256=sha256_file(Path(args.node)),
                 harness_sha256={str(p.relative_to(REPO)): sha256_file(p) for p in HARNESS},
                 lockfile_sha256=sha256_file(REPO / 'pnpm-lock.yaml'),
@@ -160,6 +197,9 @@ def collect_metadata(args, runner, fixture_root):
     def probe(label, *command):
         return runner.capture(f'probe/{label}', list(command), min(PROBE_TIMEOUT_SECONDS, args.timeout))
 
+    fingerprints = build_fingerprints(args)
+    bundle_files = fingerprints['bundle_js_files']
+
     return dict(commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(), dirty=probe('dirty', 'git', 'status', '--porcelain'),
                 node=probe('node-version', args.node, '--version').strip(),
                 versions=json.loads(probe('node-versions', args.node, '-p', 'JSON.stringify(process.versions)')),
@@ -168,27 +208,28 @@ def collect_metadata(args, runner, fixture_root):
                 host=host_description(), load_average_before=load_average(),
                 samples=args.samples, counts=args.counts, sizes=args.sizes,
                 cache='fresh isolated fixtures; filesystem cache uncontrolled/warm; no OS cache eviction',
-                bundle_bytes=BUNDLE.stat().st_size, stale_build_inputs=args.stale_inputs,
+                bundle_bytes=bundle_files[str(BUNDLE.relative_to(REPO))]['bytes'],
+                bundle_js_bytes=sum(file['bytes'] for file in bundle_files.values()),
+                stale_build_inputs=args.stale_inputs,
                 allow_stale_build=args.allow_stale_build,
                 limits={'timeout_seconds': args.timeout, 'concurrency': 1}, fixture_root=str(fixture_root),
-                fingerprints=build_fingerprints(args), runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
+                fingerprints=fingerprints, runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
                 invocation=sys.argv)
 
 
 def live_group_members(group):
     """List non-zombie processes whose process group is `group`."""
     members = []
-    for entry in os.scandir('/proc'):
-        if not entry.name.isdigit():
-            continue
-        # Task names are raw bytes and may not be valid UTF-8; only the numeric fields after them are parsed.
-        try:
-            fields = Path(entry.path, 'stat').read_bytes().rsplit(b')', 1)[1].split()
-            state, process_group = fields[0], int(fields[2])
-        except (OSError, IndexError, ValueError):
-            continue
-        if process_group == group and state not in (b'Z', b'X'):
-            members.append(int(entry.name))
+    with os.scandir('/proc') as entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                fields = Path(entry.path, 'stat').read_bytes().rsplit(b')', 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if int(fields[2]) == group and fields[0] not in (b'Z', b'X'):
+                members.append(int(entry.name))
 
     return members
 
@@ -314,13 +355,15 @@ class ProcessRunner:
         start = time.perf_counter()
         child = subprocess.Popen(command, env=self.env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
         self.active = child
-        self.unverified_groups[child.pid] = []
+        self.unverified_groups[child.pid] = None
         try:
             self.wait_for_exit(child.pid, label, start + timeout)
             wall_ms = (time.perf_counter() - start) * 1000
         finally:
-            strays, survivors = self.stop_group(child.pid)
-            exit_code, usage = self.reap(child)
+            try:
+                strays, survivors = self.stop_group(child.pid)
+            finally:
+                exit_code, usage = self.reap(child)
         if survivors:
             raise RuntimeError(f'{label}: process group {child.pid} survived SIGKILL: {survivors}')
 
@@ -370,11 +413,15 @@ class ProcessRunner:
         Linux will not reuse the leader's PID as a group ID until the leader is
         reaped, so signalling here cannot reach an unrelated process group.
         """
-        strays = [pid for pid in live_group_members(group) if pid != group]
+        # Even if /proc becomes unreadable, signal the pinned group and leave its
+        # receipt unverified. A scan error cannot establish that the group is empty.
+        try:
+            strays = [pid for pid in live_group_members(group) if pid != group]
+            signal_group(group, signal.SIGTERM)
+            wait_for_group_exit(group, TERMINATE_GRACE_SECONDS)
+        finally:
+            signal_group(group, signal.SIGKILL)
 
-        signal_group(group, signal.SIGTERM)
-        wait_for_group_exit(group, TERMINATE_GRACE_SECONDS)
-        signal_group(group, signal.SIGKILL)
         survivors = wait_for_group_exit(group, KILL_SETTLE_SECONDS)
 
         if survivors:
@@ -385,10 +432,15 @@ class ProcessRunner:
 
     def reap(self, child):
         # A leader stuck after SIGKILL stays unreaped and keeps the receipt false rather than blocking forever.
-        if os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
-            raise RuntimeError(f'workload process {child.pid} survived SIGKILL')
+        deadline = time.monotonic() + KILL_SETTLE_SECONDS
+        while True:
+            pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+            if pid:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'workload process {child.pid} could not be reaped after SIGKILL')
+            time.sleep(.01)
 
-        _, status, usage = os.wait4(child.pid, 0)
         child.returncode = os.waitstatus_to_exitcode(status)
         self.active = None
 
