@@ -2,6 +2,13 @@
 
 ## December integration
 
+Integrate [#116](https://github.com/deveshsangwan/html-inbox/pull/116) before
+[#122](https://github.com/deveshsangwan/html-inbox/pull/122). Its tests cover
+FIFO permit handoff, failed listings, ordered results and sibling hardening.
+The scoped and ordinary methods share that implementation. #122 adds a mixed
+admission test. [#120](https://github.com/deveshsangwan/html-inbox/pull/120)
+remains the branch parent. Neither #116 nor #119 is a Git parent of this change.
+
 [The incremental comparison](../../scripts/bench/evidence/issue-96/incremental-119/README.md) measures #122 on top of #119's signature cache in a private combined tree. Complete 100-document exports improved in each of seven pairs per runtime. The CLI read the entire ledger 102 times in both arms. At one document the direction varied. All results belong to the source and build hashes in the reports.
 
 [Focused controls](../../scripts/bench/evidence/issue-96/focused-af5739b.md) cover shared legacy listing admission, cancellation and handle draining. The read view is partial work on #96. Every body fetch still checks the current ledger bytes.
