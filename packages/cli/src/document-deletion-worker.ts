@@ -196,7 +196,25 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     await checkStorageIdentity(storage);
     await rename(documentDirectory, quarantineDirectory);
   } catch (error) {
-    await releaseLock?.();
+    try {
+      await releaseLock?.();
+    } catch (releaseError) {
+      // IPC preserves a bounded cause chain, but discards AggregateError.errors.
+      // Keep the primary classification for the viewer and a separate message budget for release.
+      const primary = error instanceof Error ? error : new Error(String(error));
+      const failure = primary instanceof DocumentIdentityError
+        ? new DocumentIdentityError(primary.message, { cause: releaseError })
+        : primary instanceof SyntaxError
+          ? new SyntaxError(primary.message, { cause: releaseError })
+          : new Error(primary.message, { cause: releaseError });
+
+      if ("code" in primary && typeof primary.code === "string") {
+        Object.assign(failure, { code: primary.code });
+      }
+
+      throw failure;
+    }
+
     await checkStorageIdentity(storage);
 
     if (await isMissingDocument(documentDirectory)) {
