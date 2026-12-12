@@ -88,6 +88,7 @@ def check_command(row, node, repo, root, samples, fixture_size):
 
 
 def check_cli_output(row, workspace, root):
+    """Return the expected disk label and logical bytes after an export, otherwise None."""
     label = row['label']
     output = row.get('stdout')
     expect(isinstance(output, str) and output.strip(), f'empty output for {label}')
@@ -178,6 +179,8 @@ def verify(directory, commit, major, event, *, workspace=False):
         node = str(Path(node).resolve())
         actual = build_fingerprints(argparse.Namespace(node=node, candidate=None))
         expect(environment['fingerprints'] == actual, 'report fingerprints differ from workspace')
+        parser_version = json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version']
+        expect(environment['parser'] == parser_version, 'parser version differs from workspace')
 
     expect(environment['dirty'] == '', 'dirty source tree')
     check_metrics(environment, ('samples',), 'fixture')
