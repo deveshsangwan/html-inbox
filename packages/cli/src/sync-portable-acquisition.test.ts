@@ -313,7 +313,7 @@ for (const mode of ["write", "sync", "write-close", "sync-close", "inspection-cl
     let inspectionHits = 0;
     let unlinkHits = 0;
     let closeHits = 0;
-    let foreignInode: number | undefined;
+    let foreignIdentity: { dev: bigint; ino: bigint } | undefined;
     const open = fs.open;
     t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
       const file = await open(...args);
@@ -324,7 +324,8 @@ for (const mode of ["write", "sync", "write-close", "sync-close", "inspection-cl
         if (mode === "foreign") {
           await fs.rename(f.lock, `${f.lock}.original`);
           await fs.writeFile(f.lock, "foreign namespace sentinel", { mode: 0o600 });
-          foreignInode = (await fs.lstat(f.lock)).ino;
+          const { dev, ino } = await fs.lstat(f.lock, { bigint: true });
+          foreignIdentity = { dev, ino };
         }
         throw primary;
       };
@@ -385,12 +386,72 @@ for (const mode of ["write", "sync", "write-close", "sync-close", "inspection-cl
       await f.handles[0].stat();
     } else await f.assertClosed();
     if (mode === "foreign") {
-      assert.equal((await fs.lstat(f.lock)).ino, foreignInode);
+      const { dev, ino } = await fs.lstat(f.lock, { bigint: true });
+      assert.deepEqual({ dev, ino }, foreignIdentity);
       assert.equal(await fs.readFile(f.lock, "utf8"), "foreign namespace sentinel");
     } else if (mode === "inspection-close" || mode === "unlink-close") {
       assert.ok((await fs.lstat(f.lock)).isFile());
     } else await assert.rejects(fs.lstat(f.lock), { code: "ENOENT" });
     t.diagnostic(JSON.stringify({ mode, acquired, primaryHits, inspectionHits, unlinkHits, closeHits, actualFd: f.handles[0].fd }));
+  });
+}
+
+for (const difference of ["dev", "ino", "none"] as const) {
+  test(`portable failed creation checks full identity with large ids: ${difference}`, async (t) => {
+    const f = await portableFixture(t);
+    const primary = new Error("Controlled portable write failure");
+    const base = 2n ** 53n;
+    const adjacent = base + 1n;
+    assert.equal(Number(base), Number(adjacent));
+
+    // Model both native stat modes so a numeric comparison really attempts the wrong unlink.
+    const observations: string[] = [];
+    function identity(source: "handle" | "path", bigint = false) {
+      observations.push(`${source}:${bigint ? "bigint" : "number"}`);
+      const dev = source === "handle" && difference === "dev" ? base : adjacent;
+      const ino = source === "handle" && difference === "ino" ? base : adjacent;
+
+      return bigint ? { dev, ino } : { dev: Number(dev), ino: Number(ino) };
+    }
+
+    const open = fs.open;
+    t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+      const file = await open(...args);
+      if (args[0] !== f.lock || args[1] !== "wx") return file;
+
+      t.mock.method(file, "stat", async (options?: { bigint?: boolean }) => identity("handle", options?.bigint));
+      t.mock.method(file, "writeFile", async () => { throw primary; });
+      return file;
+    });
+    const lstat = fs.lstat;
+    t.mock.method(fs, "lstat", async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === f.lock) return identity("path", args[1]?.bigint);
+
+      return lstat(...args);
+    });
+    const unlink = fs.unlink;
+    let unlinkHits = 0;
+    t.mock.method(fs, "unlink", async (...args: Parameters<typeof unlink>) => {
+      if (args[0] === f.lock) unlinkHits += 1;
+      return unlink(...args);
+    });
+
+    const acquisition = acquireSyncOwnership(f.lock, Date.now() + 1000, undefined, { mode: "portable" });
+    const failure = await acquisition.then(() => assert.fail("unexpected ownership"), (error: unknown) => error);
+    t.mock.restoreAll();
+    assert.equal(f.handles.length, 1);
+    await f.assertClosed();
+    assert.ok(errorCauses(failure).includes(primary));
+    assert.equal(unlinkHits, difference === "none" ? 1 : 0, "only the exact created identity permits unlink");
+    assert.deepEqual(observations, ["handle:bigint", "path:bigint"]);
+
+    if (difference === "none") {
+      assert.equal(failure, primary);
+      await assert.rejects(fs.lstat(f.lock), { code: "ENOENT" });
+    } else {
+      assert.ok(errorCauses(failure).some((error) => error instanceof Error && error.message === "Ownership inode changed"));
+      assert.ok((await fs.lstat(f.lock)).isFile());
+    }
   });
 }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { constants, type BigIntStats, type Stats } from "node:fs";
 import { link, lstat, mkdir, open, readFile, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -773,9 +773,9 @@ async function acquirePortableOwnership(lockPath: string, owner: LockOwner, dead
       throw error;
     });
     if (file) {
-      let created: Stats | undefined;
+      let created: BigIntStats | undefined;
       try {
-        created = await file.stat();
+        created = await file.stat({ bigint: true });
         await file.writeFile(bytes);
         await file.sync();
         checkAcquisition(deadline, signal);
@@ -783,7 +783,12 @@ async function acquirePortableOwnership(lockPath: string, owner: LockOwner, dead
         return finishLockOperation(async () => { throw error; }, () => finishLockOperation(async () => {
           if (!created) return;
 
-          requireSameInode(await lstat(lockPath), created);
+          // Distinct file identities can round to the same JavaScript number.
+          const current = await lstat(lockPath, { bigint: true });
+          if (current.dev !== created.dev || current.ino !== created.ino) {
+            throw new UnverifiableLockError("Ownership inode changed");
+          }
+
           await unlink(lockPath);
         }, () => closeLockHandle(file)));
       }
