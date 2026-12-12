@@ -1,4 +1,4 @@
-"""Check the report downloaded by the resource workflow without imposing timing budgets."""
+"""Check hosted or archived resource reports without imposing timing budgets."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,9 @@ from run import (BUNDLE, DIST_HASH_FORMAT, HARNESS, REPO, REPORT_VERSION, Behavi
 def check_provenance(environment):
     for field in ('parser', 'filesystem', 'cache'):
         expect(isinstance(environment.get(field), str) and environment[field], f'missing {field}')
+
     expect(environment['node'] == 'v' + environment['versions']['node'], 'runtime versions disagree')
+    check_metrics(environment['limits'], ('concurrency', 'timeout_seconds'), 'limits')
     expect(environment['limits']['concurrency'] == 1 and environment['limits']['timeout_seconds'] > 0,
            'missing execution limits')
 
@@ -23,6 +25,10 @@ def check_provenance(environment):
         expect(fingerprints['dist_js_format'] == DIST_HASH_FORMAT, 'unknown dist fingerprint format')
     expect(fingerprints['candidate_sha256'] is None, 'hosted reports must use the production parser')
     files = fingerprints['bundle_js_files']
+    check_metrics(environment, ('bundle_bytes', 'bundle_js_bytes'), 'bundle')
+    for path, entry in files.items():
+        check_metrics(entry, ('bytes',), path)
+
     entry = files.get('packages/cli/bundle/index.js')
     expect(entry and entry['sha256'] == fingerprints['bundle_sha256']
            and entry['bytes'] == environment['bundle_bytes'], 'invalid bundle entrypoint')
@@ -82,18 +88,55 @@ def check_cli_output(row, workspace):
         check_export_report(json.loads(output), expected_ids)
 
 
+def expected_rows(event, samples):
+    expected = {'control/spawn-floor': 2}
+    if event == 'peer-smoke':
+        return expected, {'sync/1': operation_counts('sync', 1, samples)}
+
+    expected['cli/version'] = samples
+    helpers = {}
+    for count in (0, 100):
+        helpers[f'setup/{count}'] = {}
+        for label in ('cli/list', 'cli/export', 'disk/export'):
+            expected[f'{label}/{count}'] = samples
+        if event == 'workflow_dispatch':
+            for mode in ('viewer', 'worker', 'managed', 'sync'):
+                helpers[f'{mode}/{count}'] = operation_counts(mode, count, samples)
+
+    if event == 'workflow_dispatch':
+        for size in (10240, 1048576, 9437184):
+            for shape in ('text', 'dense'):
+                label = f'parser/{shape}/{size}'
+                helpers[label] = {label: samples}
+
+    return expected, helpers
+
+
+def check_outcome(directory, summary, cleanup, root):
+    expect(summary['success'] is True and summary['failure'] is None and summary['interrupted_by'] is None
+           and not (directory / 'failures.jsonl').exists(), 'unsuccessful benchmark')
+
+    expect(root.is_absolute() and root.name.startswith('html-inbox-bench-')
+           and str(root) == cleanup['fixture_root'], 'inconsistent fixture root')
+    expect(cleanup['fixture_root_removed'] is True and cleanup['children_reaped'] is True
+           and cleanup['process_groups_empty'] is True and cleanup['unverified_groups'] == [], 'incomplete cleanup')
+
+
 def verify(directory, commit, major, event, *, workspace=False):
     def read(name):
         return json.loads((directory / name).read_text())
 
     environment = read('environment.json')
     summary = read('summary.json')
-    cleanup = read('cleanup.json')
-    expect(event in ('pull_request', 'workflow_dispatch'), 'unknown report type')
-    full = event == 'workflow_dispatch'
-    samples = 2 if full else 1
+    root = Path(environment['fixture_root'])
+    check_outcome(directory, summary, read('cleanup.json'), root)
+
+    expect(event in ('pull_request', 'workflow_dispatch', 'peer-smoke'), 'unknown report type')
+    samples = 2 if event == 'workflow_dispatch' else 1
+    counts = [1] if event == 'peer-smoke' else [0, 100]
     expect(environment['commit'] == commit and environment['node'].startswith(f'v{major}.'), 'wrong revision or runtime')
     check_provenance(environment)
+
     # A missing version must not downgrade a framed report to the unversioned schema.
     framed = 'dist_js_format' in environment['fingerprints']
     if not workspace and not framed and 'report_version' not in environment:
@@ -111,33 +154,16 @@ def verify(directory, commit, major, event, *, workspace=False):
         node = str(Path(node).resolve())
         actual = build_fingerprints(argparse.Namespace(node=node, candidate=None))
         expect(environment['fingerprints'] == actual, 'report fingerprints differ from workspace')
-        root = Path(environment['fixture_root'])
-        expect(root.is_absolute() and root.name.startswith('html-inbox-bench-')
-               and str(root) == cleanup['fixture_root'], 'inconsistent fixture root')
 
-    expect(not environment['dirty'], 'dirty source tree')
-    expect(environment['counts'] == [0, 100] and environment['samples'] == samples, 'wrong fixture selection')
-    expect(environment['sizes'] == [10240, 1048576, 9437184], 'wrong fixture sizes')
-    expect(not environment['stale_build_inputs'] and not environment['allow_stale_build'], 'stale build')
-    expect(summary['success'] and not (directory / 'failures.jsonl').exists(), 'unsuccessful benchmark')
-    expect(cleanup['fixture_root_removed'] and cleanup['children_reaped'] and cleanup['process_groups_empty']
-           and not cleanup['unverified_groups'], 'incomplete cleanup')
+    expect(environment['dirty'] == '', 'dirty source tree')
+    check_metrics(environment, ('samples',), 'fixture')
+    expect(environment['counts'] == counts and environment['samples'] == samples
+           and all(type(n) is int for n in environment['counts']), 'wrong fixture selection')
+    expect(environment['sizes'] == [10240, 1048576, 9437184] and all(type(n) is int for n in environment['sizes']),
+           'wrong fixture sizes')
+    expect(environment['stale_build_inputs'] == [] and environment['allow_stale_build'] is False, 'stale build')
 
-    expected = {'control/spawn-floor': 2, 'cli/version': samples}
-    helpers = {}
-    for count in (0, 100):
-        helpers[f'setup/{count}'] = {}
-        for label in ('cli/list', 'cli/export', 'disk/export'):
-            expected[f'{label}/{count}'] = samples
-        if full:
-            for mode in ('viewer', 'worker', 'managed', 'sync'):
-                helpers[f'{mode}/{count}'] = operation_counts(mode, count, samples)
-
-    if full:
-        for size in (10240, 1048576, 9437184):
-            for shape in ('text', 'dense'):
-                label = f'parser/{shape}/{size}'
-                helpers[label] = {label: samples}
+    expected, helpers = expected_rows(event, samples)
     expected.update(dict.fromkeys(helpers, 1))
 
     rows = []
@@ -151,7 +177,7 @@ def verify(directory, commit, major, event, *, workspace=False):
             expect(row['logical_bytes'] > 0, 'empty export')
             continue
 
-        expect(row['exit_code'] == 0, f'failed sample: {label}')
+        expect(type(row['exit_code']) is int and row['exit_code'] == 0, f'failed sample: {label}')
         if workspace:
             check_command(row, node, root, samples)
         check_metrics(row, ('wall_ms', 'cpu_ms', 'peak_rss_kib', 'runner_peak_rss_kib_at_spawn',
@@ -168,6 +194,8 @@ def verify(directory, commit, major, event, *, workspace=False):
         rows.append(dict(label=label, wall_ms=row['wall_ms'], operations=operations))
 
     expect(not any(expected.values()), f'missing samples: {expected}')
+    for label, group in summary['groups'].items():
+        check_metrics(group, ('n',), label)
     expect(summarize(rows) == summary['groups'], 'summary does not match raw samples')
 
 
@@ -176,7 +204,7 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('commit')
     parser.add_argument('major')
-    parser.add_argument('event')
+    parser.add_argument('event', choices=('pull_request', 'workflow_dispatch', 'peer-smoke'))
     parser.add_argument('--workspace', action='store_true', help='compare with this build and node on PATH')
     try:
         verify(**vars(parser.parse_args()))
