@@ -15,7 +15,7 @@ import { routeAuthorization } from "./sync-reconciliation";
 import { ManagedSyncStore } from "./sync-store";
 import { startOwnedSyncWorker } from "./sync-worker";
 import { readWorkerRecordOffline, workerPaths } from "./sync-worker-records";
-import { hasDueWorkerRetry, retryWorkKey } from "./sync-worker-schedule";
+import { isWorkerRetryDue, retryWorkKey } from "./sync-worker-schedule";
 
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
 
@@ -25,7 +25,7 @@ function gate() {
   return { promise, release };
 }
 
-async function fixture(t: TestContext, temporary = false, options: { realWallClock?: boolean } = {}) {
+async function fixture(t: TestContext, temporary = false, options: { realWallClock?: boolean; passMs?: number } = {}) {
   const home = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-scheduler-")));
   const releases: (() => void)[] = [];
   let close = async () => {};
@@ -36,6 +36,12 @@ async function fixture(t: TestContext, temporary = false, options: { realWallClo
   });
   const store = new ManagedSyncStore(home);
   await store.enroll();
+  if (options.passMs) {
+    const config = runtimeConfig.defaultRuntimeConfig();
+    config.timings.passMs = options.passMs;
+    await store.configureRuntime(config);
+  }
+
   await store.setWorkerEnabled(true);
   const clock = { wall: Date.now(), monotonic: 0 };
   if (!options.realWallClock) {
@@ -616,6 +622,96 @@ for (const boundary of ["snapshot", "credentials", "cancel"] as const) {
   });
 }
 
+for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as const) {
+  test(`early ${boundary} failure paces only the unchanged due retry`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t, false, { passMs: 100 });
+    await f.route();
+    await f.route();
+    const [first, second] = Object.values((await f.store.snapshot()).routes);
+    await f.store.recordRouteRun(routeAuthorization(first), "transient", false, 0);
+    await f.store.recordRouteRun(routeAuthorization(second), "transient", false, 1);
+    const original = (await f.store.snapshot()).routeRetries;
+    const before = f.passes();
+    const admission = lifecycle.assertManagedLifecycle;
+    let admissions = 0;
+    t.mock.method(lifecycle, "assertManagedLifecycle", async (home: string) => {
+      if (++admissions === 1 && boundary === "lifecycle") throw new Error("synthetic lifecycle failure");
+
+      return admission(home);
+    });
+
+    const snapshot = ManagedSyncStore.prototype.snapshot;
+    let injected = false;
+    t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+      if (boundary !== "lifecycle" && !injected && f.passes() > before) {
+        injected = true;
+        if (boundary === "snapshot rejection") throw new Error("synthetic route read failure");
+
+        f.clock.wall += 100;
+        f.clock.monotonic += 100;
+      }
+
+      return snapshot.call(this);
+    });
+    const attempts: string[] = [];
+    t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
+      Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
+    t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async (authorization: unknown) => {
+      attempts.push(parseAuthorization(authorization).routeId);
+      throw new Error("synthetic route failure");
+    });
+
+    await f.advance(500);
+    assert.equal(injected, boundary !== "lifecycle");
+    assert.equal((await f.store.snapshot()).worker.lastError, "worker-pass-failed");
+    await f.advance(250);
+    assert.equal(admissions, 1, "an unchanged deadline must not readmit the pass on the next tick");
+    assert.deepEqual(attempts, []);
+
+    await f.advance(250);
+    assert.deepEqual(attempts, [second.id], "an independently due route must get through without replaying the failure");
+    assert.deepEqual((await f.store.snapshot()).routeRetries, original);
+
+    await f.store.retry(routeAuthorization(first));
+    await f.advance(250);
+    assert.deepEqual(attempts, [second.id, first.id], "changed work bypasses the early failure delay");
+    f.worker.requestWake();
+    await f.worker.tick();
+    assert.deepEqual(attempts.slice(2).sort(), [first.id, second.id].sort());
+    assert.equal(f.events.includes("gap"), false);
+  });
+}
+
+test("periodic repair continues past a route that consumes the whole pass budget", { timeout: 15_000 }, async (t) => {
+  const f = await fixture(t, false, { passMs: 100 });
+  await f.route();
+  await f.route();
+  const [slow, other] = Object.values((await f.store.snapshot()).routes);
+  for (const route of [slow, other]) {
+    await f.store.recordRouteRun(routeAuthorization(route), null);
+  }
+
+  const visits: string[] = [];
+  const credentials = runtimeConfig.resolveRuntimeCredentials;
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof credentials>) => {
+    const route = args[1][0];
+    visits.push(route.id);
+    if (route.id === slow.id) {
+      f.clock.wall += 100;
+      f.clock.monotonic += 100;
+    }
+
+    return credentials(...args);
+  });
+
+  await f.advance(30_000);
+  assert.deepEqual(visits, [slow.id]);
+  await f.advance(30_000);
+  assert.deepEqual(visits, [slow.id, other.id, slow.id]);
+  assert.equal((await f.store.snapshot()).routeRetries[other.id].lastError, "runtime-credential-unavailable");
+  assert.equal(f.events.includes("gap"), false);
+});
+
 test("a failed due retry is paced independently of another route, external resets and wakes", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
   const first = await f.route();
@@ -844,27 +940,27 @@ test("retry hints preserve route backoff, blocked revisions and terminal history
   entry.disposition = "pending";
   ledger.routeRetries[route.id] = { revision: route.revision, attempts: 1, nextAttemptAt: 4000, lastError: "temporary", blocked: false };
   entry.nextAttemptAt = 1000;
-  assert.equal(hasDueWorkerRetry(ledger, 3999), false);
-  assert.equal(hasDueWorkerRetry(ledger, 4000), true);
+  assert.equal(isWorkerRetryDue(ledger, route.id, 3999), false);
+  assert.equal(isWorkerRetryDue(ledger, route.id, 4000), true);
   ledger.routeRetries[route.id].lastError = SYNC_HISTORY_UNAVAILABLE;
-  assert.equal(hasDueWorkerRetry(ledger, 1000), false, "live work cannot bypass a history wait");
+  assert.equal(isWorkerRetryDue(ledger, route.id, 1000), false, "live work cannot bypass a history wait");
   const live = retryWorkKey(ledger, route.id, 1000);
   ledger.records[entry.canonicalKey].state = "deleted";
-  assert.equal(hasDueWorkerRetry(ledger, 1000), true);
+  assert.equal(isWorkerRetryDue(ledger, route.id, 1000), true);
   const deletion = retryWorkKey(ledger, route.id, 1000);
   assert.notEqual(deletion, live, "a deletion is new work even during a history wait");
   assert.notEqual(retryWorkKey(ledger, route.id, 4000), deletion, "the history deadline is independently observable");
   ledger.routeRetries[route.id].blocked = true;
-  assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
+  assert.equal(isWorkerRetryDue(ledger, route.id, 10_000), false);
   ledger.routeRetries[route.id].blocked = false;
   ledger.routeRetries[route.id].nextAttemptAt = 0;
   entry.revision += 1;
-  assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
+  assert.equal(isWorkerRetryDue(ledger, route.id, 10_000), false);
   entry.revision = route.revision;
   entry.disposition = "confirmed";
-  assert.equal(hasDueWorkerRetry(ledger, 10_000), false, "healthy caught-up routes wait for periodic repair");
+  assert.equal(isWorkerRetryDue(ledger, route.id, 10_000), false, "healthy caught-up routes wait for periodic repair");
   delete ledger.routeRetries[route.id];
-  assert.equal(hasDueWorkerRetry(ledger, 0), false, "a missing retry record is not a recurring deadline");
+  assert.equal(isWorkerRetryDue(ledger, route.id, 0), false, "a missing retry record is not a recurring deadline");
   ledger.routes[route.id].state = "detached";
-  assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
+  assert.equal(isWorkerRetryDue(ledger, route.id, 10_000), false);
 });

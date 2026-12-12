@@ -2,20 +2,19 @@ import { createHash } from "node:crypto";
 import type { SyncLedger } from "./sync-ledger";
 import { isRouteDue } from "./sync-ledger-policy";
 
-/** Only an eligible durable deadline or pending outbox entry can trigger a retry. */
-export function hasDueWorkerRetry(ledger: SyncLedger, now: number, isDeferred?: (id: string) => boolean): boolean {
-  return Object.values(ledger.routes).some(route => {
-    if ((route.state !== "active" && route.state !== "reconnecting") || !isRouteDue(ledger, route, now) || isDeferred?.(route.id)) {
-      return false;
-    }
+/** A healthy, caught-up route is eligible for periodic repair but cannot trigger it. */
+export function isWorkerRetryDue(ledger: SyncLedger, routeId: string, now: number): boolean {
+  const route = ledger.routes[routeId];
+  if ((route.state !== "active" && route.state !== "reconnecting") || !isRouteDue(ledger, route, now)) {
+    return false;
+  }
 
-    const retry = ledger.routeRetries[route.id];
-    return !!retry?.nextAttemptAt || Object.values(ledger.outbox).some(entry =>
-      entry.routeId === route.id && entry.revision === route.revision && entry.disposition === "pending" && entry.nextAttemptAt <= now);
-  });
+  const retry = ledger.routeRetries[routeId];
+  return !!retry?.nextAttemptAt || Object.values(ledger.outbox).some(entry =>
+    entry.routeId === routeId && entry.revision === route.revision && entry.disposition === "pending" && entry.nextAttemptAt <= now);
 }
 
-// Compare only failed attempts during their short cooldown. Bookkeeping changes
+// Keep only the identity of due work across admission. Bookkeeping changes
 // the ledger generation, so a generation comparison would never pace a failure.
 export function retryWorkKey(ledger: SyncLedger, routeId: string, now: number) {
   const route = ledger.routes[routeId];
