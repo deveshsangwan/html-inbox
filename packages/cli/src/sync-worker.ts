@@ -214,11 +214,14 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
   function requestRun(value: WorkerRunRequest) {
     const run = parseWorkerRun(value);
-    if (closing || run.deadlineAt <= Date.now() || run.deadlineAt > Date.now() + 300_000 || tickets.size >= 32) {
+    const now = Date.now();
+    pruneExpiredTickets(now);
+
+    const previous = tickets.get(run.ticketId);
+    if (closing || run.deadlineAt <= now || run.deadlineAt > now + 300_000 || (!previous && tickets.size >= 32)) {
       throw new Error("Worker is stopping, ticket deadline expired, or ticket capacity reached");
     }
 
-    const previous = tickets.get(run.ticketId);
     if (previous) {
       return { ticketId: previous.ticketId, state: previous.state };
     }
@@ -226,6 +229,14 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     tickets.set(run.ticketId, { ...run, controller: new AbortController(), state: "queued", routes: [], error: null });
     kick();
     return { ticketId: run.ticketId, state: "queued" };
+  }
+
+  function pruneExpiredTickets(now: number) {
+    for (const [id, ticket] of tickets) {
+      if ((ticket.state === "complete" || ticket.state === "cancelled") && ticket.deadlineAt + 60_000 < now) {
+        tickets.delete(id);
+      }
+    }
   }
 
   function cancel(ticketId: string) {
@@ -404,11 +415,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         ticket.state = "complete";
       }
 
-      for (const [id, completed] of tickets) {
-        if ((completed.state === "complete" || completed.state === "cancelled") && completed.deadlineAt + 60_000 < Date.now()) {
-          tickets.delete(id);
-        }
-      }
+      pruneExpiredTickets(Date.now());
 
       if (!closing) {
         observationRequested = false;
