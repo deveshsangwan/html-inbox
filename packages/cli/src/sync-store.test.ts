@@ -490,6 +490,13 @@ test("holdings acknowledgements skip receipts overtaken by a newer local deletio
   await assert.rejects(f.source.store.acknowledgeHoldings(f.auth, incarnation, [current, { ...overtaken, receipt: { ...overtaken.receipt, storageIncarnation: randomUUID() } }]), /mixes receiver storage incarnations/);
   await assert.rejects(f.source.store.acknowledgeHoldings(f.auth, randomUUID(), [current, overtaken]), /requested state and receiver incarnation/);
   await assert.rejects(f.source.store.acknowledgeHoldings(f.auth, incarnation, [{ requested: current.requested, receipt: overtaken.receipt }]), /requested state and receiver incarnation/);
+
+  // The signature is outside the fingerprint, so this still answers the requested state.
+  const forgedState = { ...overtaken.receipt.originState, signature: Buffer.alloc(64).toString("base64url") };
+  const forged = { ...overtaken, receipt: { ...overtaken.receipt, originState: forgedState } };
+  await assert.rejects(f.source.store.acknowledgeHoldings(f.auth, incarnation, [current, forged]), /Origin signature verification failed/);
+  assert.deepEqual(await readFile(ledgerPath), bytes);
+
   await f.source.store.acknowledgeHoldings(f.auth, incarnation, [overtaken]);
   assert.deepEqual(await readFile(ledgerPath), bytes);
 
