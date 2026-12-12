@@ -652,11 +652,18 @@ test("a failed due retry is paced independently of another route, external reset
   assert.equal(f.events.includes("gap"), false);
 });
 
-test("a changed pending deletion bypasses pacing for failed outbox work", { timeout: 10_000 }, async (t) => {
+test("a second pending deletion bypasses failed outbox pacing during a history wait", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
   const route = await f.route();
-  const doc = await f.store.publish({ originalBytes: Buffer.from("<title>Pending</title>"), title: "Pending", type: "report", sourceFileName: "pending.html" });
-  await f.store.recordRouteRun(routeAuthorization(route), null);
+  const input = { originalBytes: Buffer.from("<!doctype html><title>Pending</title>"), title: "Pending", type: "report", sourceFileName: "pending.html" };
+  const first = await f.store.publish(input);
+  const second = await f.store.publish(input);
+  await f.store.recordRouteRun(routeAuthorization(route), SYNC_HISTORY_UNAVAILABLE);
+  // A reconnecting route holds live work for history, but can send deletions.
+  assert.ok(await f.store.deleteDocument(first.id));
+  const ledger = await f.store.snapshot();
+  assert.deepEqual(Object.values(ledger.outbox).map(entry => entry.disposition).sort(), ["blocked", "pending"]);
+  assert.ok(ledger.routeRetries[route.id].nextAttemptAt > f.clock.wall + 750);
   const before = f.passes();
   t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
     Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
@@ -667,7 +674,7 @@ test("a changed pending deletion bypasses pacing for failed outbox work", { time
   await f.advance(500);
   assert.equal(admission.mock.callCount(), 1);
   assert.equal(f.passes(), before + 1);
-  assert.ok(await f.store.deleteDocument(doc.id));
+  assert.ok(await f.store.deleteDocument(second.id));
   await f.advance(250);
   assert.equal(admission.mock.callCount(), 2);
   assert.equal(f.passes(), before + 2);
