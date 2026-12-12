@@ -182,21 +182,49 @@ test("success entry bound evicts old inputs and evicted invalid mutations still 
   assert.throws(() => verifier.verify(owner.publicKey, signature, Buffer.from("old failure")), /signature verification failed/);
 });
 
-test("retained-byte bound evicts before entry capacity; oversized successes bypass without flushing", (t) => {
+test("byte-limited FIFO scans miss above capacity, hit on the retained suffix and bypass oversized successes", (t) => {
   const verifier = new OriginSignatureVerifier();
   const owner = signer();
   const bytes = Buffer.alloc(32 * 1024, 255);
   const signature = owner.signature(bytes);
   verifier.verify(owner.publicKey, signature, bytes);
-  const verify = t.mock.method(crypto, "verify", () => true);
-  for (let index = 0; index < 300; index += 1) {
-    const changed = Buffer.from(bytes);
+  const verify = t.mock.method(crypto, "verify", crypto.verify);
+  const changed = Buffer.from(bytes);
+  const signatures = Array.from({ length: 300 }, (_, index) => {
     changed.writeUInt32LE(index);
-    verifier.verify(owner.publicKey, signature, changed);
+    return owner.signature(changed);
+  });
+  const recordCount = signatures.length;
+
+  function verifyRecord(index: number) {
+    changed.writeUInt32LE(index);
+    verifier.verify(owner.publicKey, signatures[index], changed);
+  }
+
+  for (let index = 0; index < recordCount; index += 1) {
+    verifyRecord(index);
     assert.ok(verifier.usage().verificationBytes <= ORIGIN_SIGNATURE_CACHE_LIMITS.verificationBytes);
   }
 
-  assert.ok(verifier.usage().verifications < 300);
+  const retained = verifier.usage().verifications;
+  assert.ok(retained > 0 && retained < recordCount);
+  assert.equal(verify.mock.callCount(), recordCount);
+
+  // A hit on the oldest resident must leave it first in line for eviction.
+  const firstRetained = recordCount - retained;
+  verifyRecord(firstRetained);
+  assert.equal(verify.mock.callCount(), recordCount);
+
+  for (let index = 0; index < recordCount; index += 1) {
+    verifyRecord(index);
+  }
+  assert.equal(verify.mock.callCount(), 2 * recordCount);
+
+  for (let index = firstRetained; index < recordCount; index += 1) {
+    verifyRecord(index);
+  }
+  assert.equal(verify.mock.callCount(), 2 * recordCount);
+
   verify.mock.restore();
   const realVerify = t.mock.method(crypto, "verify", crypto.verify);
   verifier.verify(owner.publicKey, signature, bytes);
