@@ -121,6 +121,14 @@ test("hub filter submission leaves no stale focus target on the search form", { 
   await waitForReload(page, () => search.press("Enter"));
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
   assert.equal(new URL(page.url()).hash, "");
+
+  // Playwright disables the back/forward cache by default. Exercise its restore event too.
+  await search.fill("draft");
+  await page.locator("#inbox-filter").evaluate((select) => {
+    select.value = "office";
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
 });
 
 test("hub GET search works with JavaScript disabled through Search and Enter", { timeout: 30_000 }, async (t) => {

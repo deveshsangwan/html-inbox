@@ -152,10 +152,10 @@ function renderLibrary(
       <header class="library__bar">
         ${renderBrand(homePath)}
         <h1 class="library__title">${escapeHtml(options.inboxName ?? "Inbox")}</h1>
-        <form class="search" role="search" method="get" action="${homePath}" ${options.clientSearch ? "data-client-search" : ""}>
+        <form class="search" role="search" method="get" action="${homePath}" autocomplete="off" ${options.clientSearch ? "data-client-search" : ""}>
           <label class="visually-hidden" for="document-search">Search documents</label>
           <div class="search__control">
-            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200" aria-keyshortcuts="/" autocomplete="off">
+            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200" aria-keyshortcuts="/">
             <button class="search__button" type="submit" data-search-submit>Search</button>
             ${
               options.clientSearch

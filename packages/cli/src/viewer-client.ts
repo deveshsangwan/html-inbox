@@ -298,7 +298,14 @@ export function initializeViewer(): void {
       inboxFilter.addEventListener("change", () => submitAndRefocus(inboxFilter));
     }
 
-    if (isStatic) {
+    if (!isStatic) {
+      window.addEventListener("pageshow", (event) => {
+        // A cached form can still contain the choices that led to the next page.
+        if (event.persisted) {
+          searchForm.reset();
+        }
+      });
+    } else {
       const publishState = publishCommand?.closest<HTMLElement>(".empty-state");
       const rows = Array.from(
         document.querySelectorAll<HTMLElement>("[data-search-text]"),
