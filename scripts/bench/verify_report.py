@@ -94,8 +94,15 @@ def verify(directory, commit, major, event, *, workspace=False):
     samples = 2 if full else 1
     expect(environment['commit'] == commit and environment['node'].startswith(f'v{major}.'), 'wrong revision or runtime')
     check_provenance(environment)
-    legacy = not workspace and 'report_version' not in environment
-    expect(legacy or environment.get('report_version') == REPORT_VERSION, 'unknown report version')
+    # A missing version must not downgrade a framed report to the unversioned schema.
+    framed = 'dist_js_format' in environment['fingerprints']
+    if not workspace and not framed and 'report_version' not in environment:
+        version = 1
+    else:
+        version = environment.get('report_version')
+        supported = (REPORT_VERSION,) if workspace else (2, REPORT_VERSION)
+        expect(framed and type(version) is int and version in supported, 'unknown report version')
+
     node = None
     if workspace:
         # Do not take executable or candidate paths from the downloaded report.
@@ -152,7 +159,7 @@ def verify(directory, commit, major, event, *, workspace=False):
         operations = ()
         if label in helpers:
             expect(row.get('behavior') == 'passed: helper output', f'unchecked helper: {label}')
-            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0], legacy=legacy)
+            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0], report_version=version)
         else:
             behavior = 'none' if label == 'control/spawn-floor' else 'passed'
             expect(row.get('behavior') == behavior, f'wrong behavior status: {label}')
