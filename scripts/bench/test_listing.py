@@ -9,6 +9,26 @@ import listing
 
 
 class ListingRuntimeTests(unittest.TestCase):
+    def test_behavior_requires_three_distinct_backends_before_creating_fixture(self):
+        script = listing.REPO / 'scripts/bench/listing-behavior.cjs'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            builds = [root / name for name in ['base', '8', '32']]
+            for build in builds:
+                build.mkdir()
+                (build / 'backend.js').write_bytes(b'duplicate')
+
+            # A missing parent makes an early mkdir fail with ENOENT instead of the input error.
+            fixture = root / 'absent/home'
+            for count in range(4):
+                with self.subTest(count=count):
+                    result = subprocess.run(['node', script, fixture, *builds[:count]],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('expected three distinct compiled backends' if count == 3
+                                  else 'expected three build directories', result.stderr)
+                    self.assertEqual(result.stdout, '')
+
     def test_one_executable_cannot_cover_both_runtimes(self):
         with patch.object(subprocess, 'check_output', return_value='v24.19.0\n'):
             self.assertEqual(listing.runtime_version('node', 24), 'v24.19.0')
@@ -68,6 +88,16 @@ class ListingBuildTests(unittest.TestCase):
             backend = self.out / f'dist-{variant}/backend.js'
             self.assertEqual(backend.read_bytes(), content)
             self.assertEqual(builds[variant]['files']['backend.js'], listing.digest(backend))
+
+    def test_selected_base_supplies_only_the_baseline_backend(self):
+        candidate = self.source.read_bytes()
+        with patch.object(subprocess, 'check_output', return_value=b'selected') as read:
+            variants = listing.backend_variants(candidate, 'abc123')
+
+        read.assert_called_once_with(['git', 'show', 'abc123:packages/cli/src/backend.ts'], cwd=self.repo)
+        self.assertEqual(variants['base'], b'selected')
+        self.assertEqual(variants['8'], candidate)
+        self.assertEqual(variants['32'], b'const LISTING_READ_LIMIT = 32;\n')
 
     def check_partial_build_cleanup(self, failure):
         with self.assertRaises(type(failure)):

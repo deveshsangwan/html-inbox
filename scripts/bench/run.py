@@ -459,8 +459,13 @@ def run_workloads(args, runner, root):
     runner.run('control/spawn-floor', ['/bin/true'])
 
     if args.workload in ['baseline', 'cli']:
+        version = json.loads((REPO / 'packages/cli/package.json').read_text())['version']
+
+        def check_version(output):
+            expect(output == version + '\n', 'CLI did not print the package version')
+
         for _ in range(args.samples):
-            runner.run('cli/version', cli + ['--version'])
+            runner.run('cli/version', cli + ['--version'], check_version)
 
     for count in args.counts:
         home = root / f'library-{count}'
@@ -505,6 +510,7 @@ def check_manifest(result, destination, expected_ids):
     expect(manifest['documentCount'] == len(expected_ids), 'wrong manifest document count')
     expect(json.loads((inbox / 'snapshot-manifest.json').read_text()) == manifest, 'stored manifest mismatch')
 
+    # Mirror the public export layout in static-export.ts independently of the reported file list.
     expected = {'index.html', '__html-inbox/ownership.json', f'{prefix}/index.html',
                 f'{prefix}/assets/viewer.css', f'{prefix}/assets/viewer.js', f'{prefix}/security-headers.json'}
     for document in expected_ids:
@@ -552,8 +558,9 @@ def measure_export(runner, cli, home, destination, count, expected_ids):
 
 def operation_counts(mode, count, samples):
     if mode == 'viewer':
-        expected = {f'viewer/idle/{count}': 1, f'viewer/index/{count}': samples}
+        expected = {f'viewer/idle/{count}': 1, f'viewer/first-index/{count}': 1, f'viewer/index/{count}': samples}
         if count:
+            expected[f'viewer/first-content/{count}'] = 1
             expected[f'viewer/content/{count}'] = samples
         return expected
 
