@@ -709,6 +709,17 @@ test("periodic repair continues past a route that consumes the whole pass budget
   await f.advance(30_000);
   assert.deepEqual(visits, [slow.id, other.id, slow.id]);
   assert.equal((await f.store.snapshot()).routeRetries[other.id].lastError, "runtime-credential-unavailable");
+
+  // Clear the fixture's credential failure so both routes are eligible again.
+  await f.store.recordRouteRun(routeAuthorization(other), null);
+  const { routeRetries } = await f.store.snapshot();
+  for (const retry of Object.values(routeRetries)) {
+    assert.equal(retry.blocked, false);
+    assert.equal(retry.nextAttemptAt, 0);
+  }
+
+  await f.advance(30_000);
+  assert.deepEqual(visits.slice(3), [other.id, slow.id], "resume after the last slow route in the rotated scan");
   assert.equal(f.events.includes("gap"), false);
 });
 

@@ -403,7 +403,9 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         break;
       }
 
-      if (!ticket) nextBackgroundRoute = routeIds[index + 1];
+      // The slow route may be last in a rotated scan. Its successor wraps
+      // to the start of that scan, which may differ from ledger order.
+      if (!ticket) nextBackgroundRoute = routeIds[(index + 1) % routeIds.length];
 
       const latest = await store.snapshot().catch(error => {
         recordFailure(routeId, ledger, beforeRead);
