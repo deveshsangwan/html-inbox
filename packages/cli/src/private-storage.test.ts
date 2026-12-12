@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { hardenPrivateDirectory, hardenPrivateFile } from "./private-storage";
 import { temporaryHome } from "./test-fixtures";
 
-// Characterize path-based chmod at a controlled lstat-to-chmod interleaving.
-// These cases pin current path semantics, not a race-free or symlink-swap
-// guarantee. A descriptor-based design would need an explicitly reviewed
-// contract change and different tests.
+// Change the path after the real lstat so each case observes what the next chmod does.
 for (const kind of ["file", "directory"] as const) {
   const privateMode = kind === "file" ? 0o600 : 0o700;
   const harden = kind === "file" ? hardenPrivateFile : hardenPrivateDirectory;
 
-  test(`private ${kind} removed after inspection still reports ENOENT`, async (t) => {
+  async function prepareTarget(t: TestContext, afterInspection: "remove" | "replace") {
     const home = await temporaryHome(t);
     const target = path.join(home, "target");
 
@@ -27,46 +24,18 @@ for (const kind of ["file", "directory"] as const) {
     await fs.chmod(target, privateMode);
 
     const originalLstat = fs.lstat;
-    let interceptions = 0;
+    let completedChanges = 0;
+
     t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
       const checked = await originalLstat(...args);
 
-      if (String(args[0]) === target) {
-        interceptions += 1;
-        await (kind === "file" ? fs.unlink(target) : fs.rmdir(target));
+      if (String(args[0]) !== target) {
+        return checked;
       }
 
-      return checked;
-    });
+      await (kind === "file" ? fs.unlink(target) : fs.rmdir(target));
 
-    await assert.rejects(harden(target), { code: "ENOENT" });
-    assert.equal(interceptions, 1);
-  });
-
-  test(`private ${kind} replaced after inspection still repairs the replacement`, {
-    skip: process.platform === "win32" ? "POSIX mode repair contract" : false,
-  }, async (t) => {
-    const home = await temporaryHome(t);
-    const target = path.join(home, "target");
-
-    if (kind === "file") {
-      await fs.writeFile(target, "fixture");
-    } else {
-      await fs.mkdir(target);
-    }
-
-    // Set the private mode explicitly so a restrictive umask cannot change the premise.
-    await fs.chmod(target, privateMode);
-
-    const originalLstat = fs.lstat;
-    let interceptions = 0;
-    t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
-      const checked = await originalLstat(...args);
-
-      if (String(args[0]) === target) {
-        interceptions += 1;
-        await (kind === "file" ? fs.unlink(target) : fs.rmdir(target));
-
+      if (afterInspection === "replace") {
         if (kind === "file") {
           await fs.writeFile(target, "replacement");
         } else {
@@ -76,12 +45,28 @@ for (const kind of ["file", "directory"] as const) {
         await fs.chmod(target, 0o777);
       }
 
+      completedChanges += 1;
       return checked;
     });
 
+    return { target, assertChangedOnce: () => assert.equal(completedChanges, 1) };
+  }
+
+  test(`private ${kind} removed after inspection still reports ENOENT`, async (t) => {
+    const { target, assertChangedOnce } = await prepareTarget(t, "remove");
+
+    await assert.rejects(harden(target), { code: "ENOENT" });
+    assertChangedOnce();
+  });
+
+  test(`private ${kind} replaced after inspection still repairs the replacement`, {
+    skip: process.platform === "win32" ? "POSIX mode repair contract" : false,
+  }, async (t) => {
+    const { target, assertChangedOnce } = await prepareTarget(t, "replace");
+
     await harden(target);
 
-    assert.equal(interceptions, 1);
+    assertChangedOnce();
     assert.equal((await fs.stat(target)).mode & 0o7777, privateMode);
   });
 }
