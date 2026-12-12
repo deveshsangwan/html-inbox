@@ -295,7 +295,6 @@ h1 { margin: 0; color: var(--text-strong); font-weight: 650; letter-spacing: -0.
   min-height: 2.75rem;
   field-sizing: content;
   resize: none;
-  text-wrap: balance;
   overflow-wrap: anywhere;
   margin-top: 1rem;
   padding: 0.65rem 1rem;
