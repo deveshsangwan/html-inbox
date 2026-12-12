@@ -184,6 +184,12 @@ export function initializeViewer(): void {
 
     if (publishCommand) {
       const selectCommand = () => publishCommand.select();
+      publishCommand.addEventListener("mousedown", (event) => {
+        // A click inside an existing selection otherwise collapses it on mouseup.
+        if (event.button === 0) {
+          event.preventDefault();
+        }
+      });
       publishCommand.addEventListener("focus", selectCommand);
       publishCommand.addEventListener("click", selectCommand);
     }

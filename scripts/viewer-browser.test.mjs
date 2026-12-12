@@ -390,6 +390,10 @@ for (const mode of ["local", "static"]) {
     assert.equal(await selectedText(), expected);
     await command.click();
     assert.equal(await selectedText(), expected);
+    await search.focus();
+    await command.click();
+    assert.equal(await command.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await selectedText(), expected);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     await search.fill("missing");
