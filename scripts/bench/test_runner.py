@@ -408,6 +408,25 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([row['exit_code'] for row in rows if row['label'] == 'cli/version'], [0])
 
 
+class GroupObservationTests(unittest.TestCase):
+    def test_unreadable_proc_fails_cleanup_but_kills_and_reaps_the_workload(self):
+        import run
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            interrupts = mock.Mock()
+            runner = run.ProcessRunner(output, {}, 10, interrupts)
+            with mock.patch.object(runner, 'wait_for_exit', side_effect=TimeoutError('primary deadline')), \
+                    mock.patch.object(Path, 'read_bytes', side_effect=PermissionError('cannot inspect /proc')):
+                with self.assertRaisesRegex(PermissionError, 'cannot inspect /proc'):
+                    runner.run('synthetic', [sys.executable, '-c', 'import time; time.sleep(30)'])
+
+            self.assertIsNone(runner.active)
+            self.assertEqual(list(runner.unverified_groups.values()), [None])
+            failure = json.loads((output / 'failures.jsonl').read_text())
+            self.assertIn('primary deadline', failure['context'])
+
+
 class TeardownTests(unittest.TestCase):
     """Deterministic branches of the identity-checked teardown used by RunnerTests."""
 
