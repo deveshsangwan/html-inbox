@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { LocalDocumentBackend } from "./backend";
-import { createDocumentDeleter, DocumentCleanupError, DocumentIdentityError } from "./document-deletion";
+import { createDocumentDeleter, DocumentCleanupError, type DocumentDeleter, DocumentIdentityError } from "./document-deletion";
 import { parseDocumentDeletionRequest, parseDocumentDeletionResponse, serializeDeletionError } from "./document-deletion-protocol";
 import { captureStorageIdentity } from "./document-deletion-worker";
 import { temporaryHome } from "./test-fixtures";
@@ -41,12 +41,77 @@ test("public deletion uses the fixed internal entry and waits for child close wi
 test("independent public deleters coordinate real child processes", async (t) => {
   const fixture = await workerFixture(t);
   const deleters = await Promise.all(Array.from({ length: 4 }, () => createDocumentDeleter(fixture)));
-  const results = await Promise.all(deleters.map((deleter) => deleter(fixture.metadata.id)));
+  const results = await joinDeletions(deleters.map((deleter) => deleter(fixture.metadata.id)));
 
   assert.equal(results.filter((result) => result !== null).length, 1);
   assert.equal(results.filter((result) => result === null).length, 3);
   assert.deepEqual(await fs.readdir(path.join(fixture.home, "documents", ".trash")), []);
 });
+
+async function joinDeletions(deletions: ReturnType<DocumentDeleter>[]) {
+  // Each deletion settles on child close. Keep the fixture until even the last sibling has exited.
+  const outcomes = await Promise.allSettled(deletions);
+  const failures = outcomes.filter((outcome) => outcome.status === "rejected");
+
+  if (failures.length === 1) {
+    throw failures[0].reason;
+  }
+
+  if (failures.length > 1) {
+    throw new AggregateError(failures.map((failure) => failure.reason), "Multiple deletion workers failed");
+  }
+
+  return outcomes.filter((outcome) => outcome.status === "fulfilled").map((outcome) => outcome.value);
+}
+
+test("a failed deletion waits for a held sibling to close before fixture teardown", async () => {
+  const sibling = childProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  const closed = once(sibling, "close").then(() => null);
+  const failure = new Error("first worker failed");
+  let hasSettled = false;
+  const outcome = joinDeletions([Promise.reject(failure), closed])
+    .catch((error: unknown) => error)
+    .finally(() => { hasSettled = true; });
+
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(hasSettled, false);
+  } finally {
+    sibling.stdin.end();
+    await closed;
+    assert.equal(await outcome, failure);
+  }
+});
+
+for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and-unlock"]) {
+  const skip = phase === "inspection-and-unlock" && process.platform !== "win32";
+  test(`public deletion preserves both failures across IPC during ${phase}`, { skip }, async (t) => {
+    const fixture = await workerFixture(t);
+    const deleter = await createDocumentDeleter(fixture);
+    const directory = path.join(fixture.home, "documents", fixture.metadata.id);
+    const before = await storageSnapshot(directory);
+    interceptWorker(t, fixture, phase);
+
+    await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error instanceof DocumentIdentityError, phase === "identity-and-unlock");
+      assert.equal(error instanceof DocumentCleanupError, false);
+      assert.equal("code" in error && error.code, "EPERM");
+      assert.match(error.message, /^injected pre-rename failure/);
+      assert.equal(error.message.length, 2048);
+      assert.ok(error.cause instanceof Error);
+      assert.equal(error.cause.message, "injected lock release failure");
+      assert.equal("code" in error.cause && error.cause.code, "EIO");
+
+      return true;
+    });
+
+    assert.deepEqual(await storageSnapshot(directory), before);
+    const remaining = await fs.readdir(path.join(fixture.home, "documents", ".trash"));
+    assert.equal(remaining.length, 1);
+    assert.match(remaining[0], /^\.delete-.*\.lock$/);
+  });
+}
 
 for (const phase of ["rename", "purge", "unlink"]) {
   test(`cwd binding preserves replacement data when root movement is attempted inside ${phase}`, async (t) => {
@@ -210,12 +275,19 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
       observation.moved = true;
       observation.before = await snapshot(config.home);
     };
+    const failBeforeRename = () => {
+      const { DocumentIdentityError } = require(path.join(path.dirname(process.argv[1]), "document-deletion-protocol.js"));
+      const Failure = config.phase === "identity-and-unlock" ? DocumentIdentityError : Error;
+      throw Object.assign(new Failure("injected pre-rename failure" + ".".repeat(3000)), { code: "EPERM" });
+    };
     fs.open = async (...args) => {
       if (args[1] === "wx") checkRelative(args[0]);
+      if (config.phase === "inspection-and-unlock" && path.basename(args[0]) === "metadata.json") failBeforeRename();
       return originalOpen(...args);
     };
     fs.rename = async (...args) => {
       checkRelative(args[0]); checkRelative(args[1]);
+      if (config.phase === "rename-and-unlock" || config.phase === "identity-and-unlock") failBeforeRename();
       if (config.phase === "rename") await moveRoot();
       return originalRename(...args);
     };
@@ -230,6 +302,9 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
     };
     fs.unlink = async (...args) => {
       checkRelative(args[0]);
+      if (config.phase.endsWith("-and-unlock")) {
+        throw Object.assign(new Error("injected lock release failure"), { code: "EIO" });
+      }
       if (config.phase === "unlink") await moveRoot();
       return originalUnlink(...args);
     };
