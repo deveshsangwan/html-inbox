@@ -1,0 +1,19 @@
+{
+  "head": "e6d94efbb79b079ef36b8d7196c0c8ae6f289cf0",
+  "indexEntry": "100644 a5fa3ef5af971def6e3fa682437a0644377a21cc 0\tpackages/cli/src/private-storage.ts",
+  "source": "000d77f9dbd585e3f10ea393f03a6e59049980d4d3aae34a219e2cbfd4413e62",
+  "candidateSource": "0136220d91065ce8bb5782eeb809c7c776d5f8af36a3d2b2737876fadef0392a",
+  "baselineAndRestoredCompiledCount": 398,
+  "candidateCompiledDifferences": [
+    "packages/cli/dist/private-storage.js"
+  ],
+  "baselineCompiledModule": "0d9183b696c797f0f56f0154262eacfc3dc474aa1a69180e278f1181b85e091d",
+  "candidateCompiledModule": "2b03bf137ccebcc70a448df033c027897aa3d411c73a2720d8fd089a9d4088c7",
+  "runtimes": [
+    "20.20.2",
+    "24.19.0"
+  ],
+  "baselinePassedEach": 4,
+  "candidateFailedAsExpectedEach": 4,
+  "clean": true
+}
