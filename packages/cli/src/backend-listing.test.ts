@@ -546,7 +546,7 @@ function testSiblingDrain(method: "listDocuments" | "getDocumentMetadata" | "get
     let hasSettled = false;
     const backend = new LocalDocumentBackend(home, (message) => warnings.push(message));
     const read = method === "listDocuments" ? backend.listDocuments() : backend[method]("document-000");
-    const outcome = read.catch((error: unknown) => error)
+    const outcome = Promise.allSettled([read])
       .finally(() => { hasSettled = true; });
 
     try {
@@ -559,11 +559,14 @@ function testSiblingDrain(method: "listDocuments" | "getDocumentMetadata" | "get
       await outcome;
     }
 
+    const [result] = await outcome;
     if (code === "ENOENT") {
-      assert.deepEqual(await outcome, method === "listDocuments" ? [] : null);
+      assert.equal(result.status, "fulfilled");
+      assert.deepEqual(result.value, method === "listDocuments" ? [] : null);
       assert.deepEqual(warnings, ["skipping corrupt document document-000: document files are incomplete"]);
     } else {
-      assert.equal(await outcome, failure);
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason, failure);
       assert.deepEqual(warnings, []);
     }
   });

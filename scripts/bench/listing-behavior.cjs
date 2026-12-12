@@ -70,8 +70,14 @@ async function recordModes(paths) {
   return Promise.all(paths.map(async file => (await fs.stat(file)).mode & 0o777));
 }
 
+async function linkExistingTarget(target, link) {
+  await fs.symlink(target, link);
+  assert.equal(await fs.realpath(link), await fs.realpath(target));
+}
+
 async function main() {
-  const [home, ...directories] = process.argv.slice(2);
+  const [fixture, ...directories] = process.argv.slice(2);
+  const home = path.resolve(fixture);
   const builds = await verifyBuilds(directories);
   await fs.mkdir(home, { mode: 0o700 }); // Refuse an existing path, including real libraries.
   const results = [];
@@ -94,10 +100,10 @@ async function main() {
       await fs.writeFile(path.join(documents, 'json/metadata.json'), '{');
       await fs.rm(path.join(documents, 'missing/index.html'));
       await fs.rm(path.join(documents, 'directory-link'), { recursive: true });
-      await fs.symlink(path.join(documents, 'good'), path.join(documents, 'directory-link'));
+      await linkExistingTarget(path.join(documents, 'good'), path.join(documents, 'directory-link'));
       for (const [id, file] of [['metadata-link', 'metadata.json'], ['html-link', 'index.html']]) {
         await fs.rm(path.join(documents, id, file));
-        await fs.symlink(path.join(documents, 'good', file), path.join(documents, id, file));
+        await linkExistingTarget(path.join(documents, 'good', file), path.join(documents, id, file));
       }
       const identityPath = path.join(documents, 'identity/metadata.json');
       const identity = JSON.parse(await fs.readFile(identityPath, 'utf8'));
