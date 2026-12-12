@@ -1,5 +1,9 @@
 # Issue 93 installed startup
 
+Use the [12 December comparison](47b38db/README.md) for the 0.6.3 artifacts, raw samples, scripts-enabled `npm pack` recipe and known `list` CPU cost. The [qualification plan](../../../../docs/performance/93-startup.md) distinguishes the measurement pins from later integration commits.
+
+## November 0.6.1 comparison
+
 Parent: `610c931b7b22920cce59cf03e49c0de15ebaf2a2` on `perf/89-bench`, PR #114. Candidate production source: `8ae19fd9c746d335b0fbf0c8ca6e21ada1dd9f80`. The timing figures below belong to these two measured artifacts. Commits up to `f290211` add only qualification scripts and evidence. The later merge `d812d25` brings in parent-stack production changes (ownership recovery, hub filtering, 0.6.3 metadata). The integrated head keeps the lazy entry and deferred chunks, which the [15 November installed integration](integration-2026-11-15.md) checked for correctness only; it did not re-measure timing. The parent has no CLI source changes relative to `099dcbd6378e3b6f73216966cfe9ea7f91ed5d8e`, the original #88/#89 integration baseline. Thus this comparison also covers the combined stack's production startup change. The older exploration reference `1ae641a` is not a measured baseline.
 
 ## Packaging correction, 23 November 2026
@@ -8,7 +12,7 @@ The [15 November integration receipt](integration-2026-11-15.md) stays unchanged
 
 Its functional evidence still stands. The tested entry requests only the chunk IDs its own build emitted, and the stale chunks were never loaded. A clean rebuild at `fee269e` emitted 8 JS files, and its tarball (264,161 bytes, SHA256 `a85ae436…dcfd`) holds exactly those 8 plus `LICENSE`, `README.md` and `package.json`. The package's `bundle` script now clears `bundle/` before running ncc, and `prepack` builds through that same script, so a repack that runs lifecycle scripts cannot ship stale chunks. A pack with `--ignore-scripts` skips that cleaning. Package smoke checks every entry under `bundle/`. This package emits only top-level JavaScript files, and every chunk must be reachable from `index.js`.
 
-## Reproduce
+## Reproduce the November build only
 
 Use Linux, Python >=3.11, the frozen lockfile, build Node 24.19.0, pnpm 11.7.0, tsc-rs 0.7.0 and ncc 0.44.1. Run sequentially in an otherwise idle slot. Use one clean owned checkout for both pinned refs. No separate worktree is needed.
 
@@ -49,7 +53,7 @@ Only `qualified-node20` and `qualified-node24` enter the final evidence. Earlier
 
 Complete raw samples are gzip-compressed alongside environment metadata, summaries and cleanup receipts in the adjacent runtime directories. Build/compiler/runtime/source-tree/tarball fingerprints are in `build-environment.json.gz`. Local setup/test logs and both installed artifacts remain under `artifacts/93`; public performance evidence does not depend on that ignored path.
 
-## Results
+## November results
 
 Decision: retain the production change. Direct installed help/version savings are much larger than sample spread on both runtimes. These compare code within each runtime, not Node upgrades. All 1,200 timed samples and warmups preserved exact base/candidate stdout, stderr and exit behavior. Both cleanup receipts confirm fixture removal and child reaping.
 

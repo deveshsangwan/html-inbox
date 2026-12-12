@@ -1,10 +1,12 @@
 # CLI startup qualification plan
 
-Issue: https://github.com/deveshsangwan/html-inbox/issues/93
+[Issue #93](https://github.com/deveshsangwan/html-inbox/issues/93) targets the Node 20 compatibility line. The lightweight entry handles complete no-argument, help and version invocations. Other arguments retain the parser. Command handlers load after parsing. Internal owner inspection runs before parsing, and IPC deletion retains its original argument and connection checks.
 
-Benchmark parent at measurement time: `610c931b7b22920cce59cf03e49c0de15ebaf2a2`, branch `perf/89-bench`, PR #114. The November integration used `08d5b2b056515ad876ac8aec2a164eea82050fa0`. The [PR description](https://github.com/deveshsangwan/html-inbox/pull/117) tracks the current parent, CI and council scores. The [November council record](https://github.com/deveshsangwan/html-inbox/blob/2fb20928ed15b9d334c625d8759e6b88a95afd07/scripts/bench/evidence/startup/council.md) records the evidence available when those rounds ran. `integration-2026-11-15.md` is the historical 15 November integration record; its packaging correction is in the evidence README. The exploration reference `1ae641ac088e5e504fc222e39726ad631b342b8c` is historical, not the measurement baseline. Compatibility remains Node >=20. No runtime, package version, storage or release policy changes.
+## December installed result
 
-This change is provisional until the installed ncc artifact demonstrates a repeatable benefit. The lightweight entrypoint handles complete no-argument/help/version invocations. Other arguments retain the existing parser. Command handlers are loaded after parsing; internal owner inspection runs before parsing, and IPC deletion retains its original argument/connection gate. No command implementation or parser rules change.
+The [December evidence and scripts-enabled pack recipe](../../scripts/bench/evidence/startup/47b38db/README.md) compare `47b38db` with its merged #114 parent `460c6a2`. The earlier December comparison used `d6e6cd4` against `55b492f`. Both pairs produced the same baseline and candidate archives. The [PR description](https://github.com/deveshsangwan/html-inbox/pull/117) tracks later integration, CI and council reviews.
+
+Retain the change for canonical startup. Direct help and version elapsed medians fell 54.3–57.3% in the archived run. The trade-off is higher CPU for the ordinary command we measured. Direct empty-library `list --json` used 4.8% more median CPU on Node 20 and 3.9% more on Node 24. Both December runs showed this cost. The evidence does not establish the effect on other commands or attribute the cost to a specific chunk.
 
 ## Preselected measurements
 
@@ -23,7 +25,9 @@ Use a focused companion to the #89 Linux wait4 runner for paired installed artif
 - Reject the production change if practical benefit does not exceed measurement noise.
 - Release the execution slot before fresh pinned Sol High and Claude Sonnet 5.5 Medium reviews with the full execution-contract rubric. Record findings and their disposition.
 
-## Measurement outcome
+## November measurement outcome
+
+The original baseline was `610c931b7b22920cce59cf03e49c0de15ebaf2a2` on `perf/89-bench`. The November integration used `08d5b2b056515ad876ac8aec2a164eea82050fa0`. The [November council record](https://github.com/deveshsangwan/html-inbox/blob/2fb20928ed15b9d334c625d8759e6b88a95afd07/scripts/bench/evidence/startup/council.md) records the evidence available at the time. The [historical archive notes](../../scripts/bench/evidence/startup/README.md) explain the 15 November packaging correction and distinguish the earlier exploration reference `1ae641a`.
 
 The installed-artifact experiment supports retaining this change. Full raw samples, environment/compiler/artifact fingerprints, reproducible commands, spreads, tradeoffs and the decision are committed under `scripts/bench/evidence/startup/`. The measured production source is `8ae19fd9c746d335b0fbf0c8ca6e21ada1dd9f80`, and the timing figures belong to that artifact. Later qualification commits change tests, qualification scripts, evidence and the package build scripts (`bundle` now clears `bundle/` before ncc, and `prepack` builds through it), which changes how the published tarball is assembled but not its source. The later merge of the reviewed parent stack (`d812d25`) adds that stack's own production changes. The installed integration at `fad6cd5` confirmed that the lazy entry and its deferred chunks survive, as a correctness check, not a new timing claim. No runtime, package or storage policy changed.
 

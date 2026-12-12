@@ -10,7 +10,11 @@ The measured pair is [460c6a2](https://github.com/deveshsangwan/html-inbox/commi
 | Version | 92.87 → 39.89 (−57.0%) | 80.43 → 36.73 (−54.3%) |
 | Empty list | 98.14 → 99.98 (+1.9%) | 87.45 → 89.67 (+2.5%) |
 
-The full ranges for direct help and version did not overlap between variants. Direct list had overlapping ranges and higher median CPU on both runtimes. The candidate archive grew from 260,070 to 264,207 bytes. Offline npm and npx help/version elapsed medians fell by 10.4–13.8%. Their peak RSS changed little or increased. Linux wait4 includes CPU of waited descendants and reports the largest individual peak RSS. These results apply to warm filesystem caches on one host.
+The full ranges for direct help and version did not overlap between variants. The candidate archive grew from 260,070 to 264,207 bytes. Linux wait4 includes CPU of waited descendants and reports the largest individual peak RSS. These results apply to warm filesystem caches on one host.
+
+**Ordinary command cost.** Direct `list --json` elapsed ranges overlapped, but median CPU rose from 99.43 to 104.17 ms on Node 20 (+4.8%) and from 96.67 to 100.47 ms on Node 24 (+3.9%). The earlier [d6e6cd4](https://github.com/deveshsangwan/html-inbox/commit/d6e6cd4327d24d471d80bdfecec048558e566dbe) comparison against [55b492f](https://github.com/deveshsangwan/html-inbox/commit/55b492f476e4674049218ca4b563ef2ec53faf02) showed +4.5% and +4.1% respectively. Treat this as a repeatable cost for this workload. The earlier private raw JSONL hashes were `1534fa0060b043d5c1d88d845aa2a6ebdb4a536af30cd15cba7d392c1a796319` and `5ad82c334ef8862197590ba45f980244c9b2cbf56d66a9f58c644f0da5226636`. The linked archive contains the later run only.
+
+**Launcher limits.** Offline npm and npx help/version elapsed medians fell by 10.4–13.8%. The baseline used a dedicated consumer. The candidate reused the installed hub consumer, with a different directory depth, package name and manifest formatting. Both installs ran offline, with the candidate inheriting `npm_config_offline=true`. Small differences in launcher peak RSS cannot be attributed to the CLI alone. The npm and npx SHA256s identify their entry scripts only. Their recorded versions were 10.8.2 on Node 20 and 11.17.0 on Node 24.
 
 ## Reproduce the comparison
 
@@ -27,5 +31,7 @@ The runner alternated variant order, validated two warmups per variant and cell,
 ## Installed controls
 
 The receipt under `candidate/artifacts/93/47b38db-qualification-v1/` records 14 steps and 23 passing checks. It includes installed smokes on both runtimes, three source and three installed hub UI cases on Node 24, stale chunk checks and two expected hub failures. The private dist restoration compared paths, kinds, bytes, link targets, modes and modification times. It excludes inode and ctime. The outer supervisor recorded its process join and unchanged host outputs in `quiescence.json`.
+
+The committed [cancellation test](../../../../hub-fixture-cancellation-browser.test.mjs) exercises pending source preparation. Three supplemental Node 24 probes on `d6e6cd4` simulated a pending hub, a late browser launch and a late rejection. Those probes were private and are outside the archive. The hub fixture is unchanged between the two December measurements.
 
 Two additional negative controls used a separate copy of the candidate archive. Only the foreground viewer received an exit handler that wrote a diagnostic and set exit code 23 after shutdown. Both package smokes rejected the abnormal exit, preserved native exit and close results and retained the fixture. See `viewer-fault-*.log`. The timed installations used the original archives, with fingerprints verified again after timing.
