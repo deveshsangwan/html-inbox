@@ -278,29 +278,34 @@ test("temporary session admission stays bounded and a one-second periodic worker
   }
 
   const json = SyncClient.prototype.json;
-  t.mock.method(SyncClient.prototype, "json", function(this: SyncClient, ...args: Parameters<typeof json>) {
-    // Exclude the fixture's own manual session release. Keep only operation names and timing.
-    if (this === client) return json.apply(this, args);
+  const recordRouteRun = ManagedSyncStore.prototype.recordRouteRun;
+  // TestContext mocks retain every call's arguments, including full manifest payloads.
+  t.after(() => {
+    SyncClient.prototype.json = json;
+    ManagedSyncStore.prototype.recordRouteRun = recordRouteRun;
+  });
+
+  SyncClient.prototype.json = function<T>(this: SyncClient, ...args: Parameters<typeof json<T>>) {
+    if (this === client) return (json<T>).apply(this, args);
 
     const [, endpoint, envelope, , , options] = args;
     const operation = endpoint === "manifest" && typeof envelope === "object" && envelope && "op" in envelope
       ? (envelope.op === "complete" ? "complete" : "manifest") : endpoint;
     note(operation, options);
-    const result = json.apply(this, args);
+    const result = (json<T>).apply(this, args);
     void result.then(() => note(operation + "-fulfilled", options), () => note(operation + "-rejected", options));
     return result;
-  });
+  };
 
-  const recordRouteRun = ManagedSyncStore.prototype.recordRouteRun;
   let completedPasses = 0;
-  t.mock.method(ManagedSyncStore.prototype, "recordRouteRun", async function(this: ManagedSyncStore, ...args: Parameters<typeof recordRouteRun>) {
+  ManagedSyncStore.prototype.recordRouteRun = async function(...args) {
     note(args[1] === null ? "record-success" : "record-error");
     await recordRouteRun.apply(this, args);
     note("recorded");
     if (args[1] === null && parseObject(args[0], "periodic route authorization").routeId === routes.outbound.id) {
       completedPasses += 1;
     }
-  });
+  };
 
   const worker = await f.worker(a, () => {
     pass += 1;
