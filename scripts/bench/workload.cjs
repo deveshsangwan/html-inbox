@@ -94,6 +94,13 @@ function ioDifference(before, after) {
   return Object.fromEntries(ioFields.map(field => [field, after[field] - before[field]]));
 }
 
+function assertViewerIndex(body, count) {
+  const links = Array.from(body.matchAll(/href="\/documents\/([^"]+)"/g), match => match[1]);
+  const expected = Array.from({ length: count }, (_, i) => `bench-${String(i).padStart(5, '0')}`);
+  assert.deepEqual(links.sort(), expected, 'viewer document links differ from fixture');
+  assert.equal(body.includes('id="empty-title">No documents yet</h2>'), count === 0);
+}
+
 async function main() {
   const [mode, root, countValue, sizeValue, samplesValue, shape = 'text', candidate, implementationDist] = process.argv.slice(2);
   const count = Number(countValue), size = Number(sizeValue), samples = Number(samplesValue);
@@ -164,13 +171,14 @@ async function main() {
 
       // Keep each endpoint's first use separate from the requested subsequent samples.
       for (let i = 0; i <= samples; i++) {
+        let indexBody;
         await record(i === 0 ? 'viewer/first-index' : 'viewer/index', async () => {
           const response = await fetch(server.urls[0] + '/');
           assert.equal(response.status, 200);
-          const body = await response.text();
-          if (count) assert.ok(body.includes('Benchmark 0'));
-          return { response_bytes: Buffer.byteLength(body), scope: 'loopback client and server in one process' };
+          indexBody = await response.text();
+          return { response_bytes: Buffer.byteLength(indexBody), scope: 'loopback client and server in one process' };
         });
+        assertViewerIndex(indexBody, count);
         if (!count) continue;
 
         // Rotate documents across samples; expected bytes are built before timing starts.
@@ -209,4 +217,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { recordWorkerWindows };
+module.exports = { assertViewerIndex, recordWorkerWindows };
