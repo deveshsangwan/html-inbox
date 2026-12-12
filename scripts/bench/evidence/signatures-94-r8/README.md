@@ -26,7 +26,7 @@ The following medians across five processes per variant capture memory at the en
 | --- | --- | ---: | ---: | ---: |
 | Node 20.20.2 | Parent | 120.23 | 116.46 | 8.43 |
 | Node 20.20.2 | Keys | 120.30 | 116.87 | 8.44 |
-| Node 20.20.2 | Full | 141.35 | 125.82 | 8.43 |
+| Node 20.20.2 | Full | 141.35 | 125.82 | 8.42 |
 | Node 24.19.0 | Parent | 174.78 | 161.41 | 9.27 |
 | Node 24.19.0 | Keys | 171.95 | 159.27 | 9.32 |
 | Node 24.19.0 | Full | 170.74 | 157.38 | 9.37 |
