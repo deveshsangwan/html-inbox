@@ -583,6 +583,37 @@ test("cancellation and ticket expiry during pending admission cannot start a pas
   assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === expired)?.error, "deadline-expired");
 });
 
+for (const action of ["unpolled", "polled", "cancelled"] as const) {
+  test(`late rejected admission keeps the ${action} ticket outcome and records the failure`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t, true);
+    const held = f.hold();
+    const entered = gate();
+    t.mock.method(lifecycle, "assertManagedLifecycle", async () => {
+      entered.release();
+      await held.promise;
+      throw new Error("synthetic admission failure");
+    });
+
+    const ticketId = randomUUID();
+    const deadlineAt = Date.now() + 1000;
+    f.worker.requestRun({ ticketId, deadlineAt, requestMs: 100 });
+    await entered.promise;
+    const flight = f.worker.tick();
+    if (action === "cancelled") f.worker.cancel(ticketId);
+
+    f.clock.wall = deadlineAt;
+    if (action === "polled") assert.equal(f.worker.status().tickets[0].error, "deadline-expired");
+    held.release();
+    await flight;
+
+    const [ticket] = f.worker.status().tickets;
+    assert.equal(ticket.state, action === "cancelled" ? "cancelled" : "complete");
+    assert.equal(ticket.error, action === "cancelled" ? null : "deadline-expired");
+    assert.equal(f.passes(), 0);
+    assert.equal((await f.store.snapshot()).worker.lastError, "worker-pass-failed");
+  });
+}
+
 for (const boundary of ["snapshot", "credentials", "cancel"] as const) {
   test(`ticket expiry during ${boundary} preserves cancellation and starts no request`, { timeout: 10_000 }, async (t) => {
     const f = await fixture(t, true);
@@ -678,7 +709,7 @@ for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as
 
     await f.advance(500);
     assert.equal(injected, boundary !== "lifecycle");
-    assert.equal((await f.store.snapshot()).worker.lastError, "worker-pass-failed");
+    assert.equal((await f.store.snapshot()).worker.lastError, boundary === "snapshot expiry" ? "deadline-expired" : "worker-pass-failed");
     await f.advance(250);
     assert.equal(admissions, 1, "an unchanged deadline must not readmit the pass on the next tick");
     assert.deepEqual(attempts, []);
@@ -742,7 +773,7 @@ test("unvisited discovery survives failed lifecycle admission with a bounded del
   assert.equal((await f.store.snapshot()).routeRetries[fresh.id].lastError, "runtime-credential-unavailable");
 });
 
-for (const source of ["ticket", "background"] as const) {
+for (const source of ["ticket", "background", "next route read"] as const) {
   test(`budget exhausted between healthy routes reports deadline expiry for ${source}`, async (t) => {
     const f = await fixture(t, false, { passMs: 100 });
     await f.route();
@@ -753,12 +784,28 @@ for (const source of ["ticket", "background"] as const) {
     }
 
     const visits: string[] = [];
+    const snapshot = ManagedSyncStore.prototype.snapshot;
+    let spentLastMs = false;
+    if (source === "next route read") {
+      t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+        const ledger = await snapshot.call(this);
+        if (this !== f.store && visits.length === 1 && !spentLastMs) {
+          spentLastMs = true;
+          f.clock.wall++;
+          f.clock.monotonic++;
+        }
+
+        return ledger;
+      });
+    }
+
     t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
       Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
     t.mock.method(reconciliation, "reconcileSyncRoutes", async ({ routeIds }: reconciliation.ReconcileOptions) => {
       visits.push(...routeIds);
-      f.clock.wall += 100;
-      f.clock.monotonic += 100;
+      const cost = source === "next route read" && !spentLastMs ? 99 : 100;
+      f.clock.wall += cost;
+      f.clock.monotonic += cost;
       const route: reconciliation.RouteReconciliation = { routeId: routeIds[0], direction: "outbound", status: "confirmed",
         historyReady: true, fullyReconciled: true, transferred: 0, confirmed: 0, pending: 0, blocked: 0, lastError: null };
 
@@ -773,7 +820,14 @@ for (const source of ["ticket", "background"] as const) {
 
     await f.worker.tick();
     assert.deepEqual(visits, [first.id]);
-    assert.equal((await f.store.snapshot()).worker.lastError, "deadline-expired");
+    const afterFirst = await f.store.snapshot();
+    if (source === "next route read") {
+      assert.ok(spentLastMs);
+      await f.advance(30_000);
+      assert.deepEqual(visits, [first.id, second.id], "resume the route that only received a partial read budget");
+    }
+
+    assert.equal(afterFirst.worker.lastError, "deadline-expired");
     if (source === "ticket") {
       const [ticket] = f.worker.status().tickets;
       assert.equal(ticket.state, "complete");
@@ -782,6 +836,28 @@ for (const source of ["ticket", "background"] as const) {
     }
   });
 }
+
+test("a ticket preserves its earlier credential error when the next route runs out of time", async (t) => {
+  const f = await fixture(t, true, { passMs: 100 });
+  const first = await f.route();
+  const second = await f.route();
+  const record = ManagedSyncStore.prototype.recordRouteRun;
+  t.mock.method(ManagedSyncStore.prototype, "recordRouteRun", async function(this: ManagedSyncStore, ...args: Parameters<typeof record>) {
+    await record.apply(this, args);
+    f.clock.wall += 100;
+    f.clock.monotonic += 100;
+  });
+
+  f.worker.requestRun({ ticketId: randomUUID(), routeIds: [first.id, second.id], deadlineAt: Date.now() + 5000, requestMs: 100 });
+  await f.worker.tick();
+  const [ticket] = f.worker.status().tickets;
+  const ledger = await f.store.snapshot();
+  assert.equal(ticket.state, "complete");
+  assert.equal(ticket.error, "runtime-credential-unavailable");
+  assert.equal(ledger.worker.lastError, ticket.error);
+  assert.equal(ledger.routeRetries[first.id].lastError, ticket.error);
+  assert.equal(ledger.routeRetries[second.id], undefined);
+});
 
 test("periodic repair continues past a route that consumes the whole pass budget", { timeout: 15_000 }, async (t) => {
   const f = await fixture(t, false, { passMs: 100 });
