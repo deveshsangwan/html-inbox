@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import { parseDocumentMetadata, DocumentBackend, DocumentMetadata } from "./documents";
+import { parseDocumentMetadata, type DocumentSource, type DocumentMetadata } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
 import {
   ensurePrivateDirectory,
@@ -21,10 +21,13 @@ import type { Appearance } from "./preferences";
 const SNAPSHOT_SCHEMA_VERSION = 1;
 const OWNERSHIP_MARKER_PATH = "__html-inbox/ownership.json";
 
-export type SnapshotDocumentSource = Pick<
-  DocumentBackend,
-  "listDocuments" | "getDocument" | "withReadView"
->;
+type SnapshotReader = Pick<DocumentSource, "listDocuments" | "getDocument">;
+
+export interface SnapshotDocumentSource extends SnapshotReader {
+  // Export uses this reader exclusively when offered. A filtering decorator must
+  // wrap it too, or expose only list/get so its filter cannot be bypassed.
+  withReadView?<T>(operation: (reader: SnapshotReader) => Promise<T>): Promise<T>;
+}
 
 export interface StaticSnapshotOptions {
   outputDir: string;
@@ -86,7 +89,7 @@ export async function exportStaticSnapshot(
     throw new Error("Static export generatedAt must be a valid date");
   }
 
-  const writeSnapshot = async (reader: SnapshotDocumentSource) => {
+  const writeSnapshot = async (reader: SnapshotReader) => {
     const documents = (await reader.listDocuments()).map(parseDocumentMetadata).filter((metadata) => !metadata.origin);
     documents.sort(compareDocuments);
     const inboxPath = `/i/${capability}`;
@@ -151,7 +154,7 @@ export function generateInboxCapability(): string {
 
 async function addDocumentFiles(
   writeFile: (filePath: string, contents: string | Buffer) => Promise<void>,
-  source: SnapshotDocumentSource,
+  source: SnapshotReader,
   metadata: DocumentMetadata,
   inboxPath: string,
   appearance?: Appearance,

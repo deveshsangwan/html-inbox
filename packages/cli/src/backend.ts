@@ -115,7 +115,7 @@ export class LocalDocumentBackend implements DocumentBackend {
 
   private async listCurrentDocuments(managed?: DocumentReadView): Promise<DocumentMetadata[]> {
     if (await ManagedSyncStore.isEnrolled(this.home)) {
-      return managed ? managed.listDocuments() : new ManagedSyncStore(this.home).listDocuments();
+      return (managed ?? new ManagedSyncStore(this.home)).listDocuments();
     }
 
     await this.prepareStorage();
@@ -183,7 +183,7 @@ export class LocalDocumentBackend implements DocumentBackend {
         return null;
       }
 
-      return managed ? managed.getDocument(id) : new ManagedSyncStore(this.home).getDocument(id);
+      return (managed ?? new ManagedSyncStore(this.home)).getDocument(id);
     }
 
     const metadata = await this.getDocumentMetadata(id);
@@ -213,7 +213,7 @@ export class LocalDocumentBackend implements DocumentBackend {
     }
 
     if (await ManagedSyncStore.isEnrolled(this.home)) {
-      return managed ? managed.getDocumentMetadata(id) : new ManagedSyncStore(this.home).getDocumentMetadata(id);
+      return (managed ?? new ManagedSyncStore(this.home)).getDocumentMetadata(id);
     }
 
     await this.prepareStorage();

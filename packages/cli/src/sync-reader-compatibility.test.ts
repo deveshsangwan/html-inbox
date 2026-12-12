@@ -418,7 +418,6 @@ for (const route of ["view", "fallback"] as const) {
 
             return operation({
               listDocuments: () => listDocuments(view),
-              getDocumentMetadata: (id) => view.getDocumentMetadata(id),
               getDocument,
             });
           });
