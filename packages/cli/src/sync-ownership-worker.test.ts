@@ -4,13 +4,13 @@ import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import platformTest, { type TestContext } from "node:test";
-import { acquireSyncOwnership, createStorageCounters, DurableFiles, processStart, readSyncOwnership, withStoreLock } from "./sync-files";
+import { acquireSyncOwnership, createStorageCounters, DurableFiles, processStart, readSyncOwnership } from "./sync-files";
 import { assertExactKeys, canonicalKey, parseObject, parseString, parseUuid, stateFingerprint } from "./sync-model";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { routeAuthorization } from "./sync-reconciliation";
 import { contactWorker, parseWorkerControlStatus } from "./sync-worker-client";
 import { readWorkerRecordOffline, workerPaths } from "./sync-worker-records";
-import { createOwnedPullPair, createWorkerFixture, isPidGone, syntheticBytes, waitUntil, type WorkerFixture } from "./sync-worker-fault-fixtures";
+import { createOwnedPullPair, createWorkerFixture, isPidGone, syntheticBytes, waitForSourceSetup, waitUntil, type WorkerFixture } from "./sync-worker-fault-fixtures";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
@@ -151,15 +151,8 @@ for (const stage of ["created", "linked"]) {
     const destination = await foreground(t, f, f.destination);
     const source = await foreground(t, f, f.source, stage);
 
-    // Observe setup between worker commits. Release the lock before waiting for the next pass or arming a cut.
-    const setupDirectory = path.join(f.source.home, "sync");
-    const setupDeadline = Date.now() + 8000;
-    await waitUntil("explicit setup handshake without early source startup attempts", () =>
-      withStoreLock(setupDirectory, setupDeadline - Date.now(), async () => {
-        const owner = await readSyncOwnership(path.join(setupDirectory, "mutation.lock"));
-        assert.equal(owner?.pid, process.pid, "setup snapshot must hold the source mutation lock");
-        return f.source.store.snapshot();
-      }), (ledger) => ledger.routes[f.route.id].state === "active" && ledger.worker.lastRunAt !== null);
+    await waitForSourceSetup("explicit setup handshake without early source startup attempts", f.source,
+      (ledger) => ledger.routes[f.route.id].state === "active" && ledger.worker.lastRunAt !== null);
 
     await f.source.store.setRetryPaused(true);
     await contactWorker(f.source.home, "quiesce");

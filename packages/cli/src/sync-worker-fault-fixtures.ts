@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { inspect } from "node:util";
 import { canonicalKey, parseBoolean, parseInteger, parseObject, parseString, parseUuid } from "./sync-model";
 import type { SyncRoute } from "./sync-model";
-import { parseReceipt } from "./sync-ledger";
+import { parseReceipt, type SyncLedger } from "./sync-ledger";
 import { createSyncHttpsCredentials, startSyncHttpsProxy } from "./sync-https-fixtures";
 import type { SyncFixtureFault } from "./sync-https-fixtures";
 import { assertLoopbackClosed, startSyncApplication } from "./sync-protocol-fixture";
@@ -19,7 +19,7 @@ import type { SyncRuntimeConfig } from "./sync-runtime-config";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { createFixturePortScope } from "./fixture-port-leases";
 import { startOwnedSyncWorker } from "./sync-worker";
-import { readPrivateFile } from "./sync-files";
+import { readPrivateFile, readSyncOwnership, withStoreLock } from "./sync-files";
 
 export const syntheticBytes = Buffer.from("\ufeff<!doctype html>\r\n<html><body>worker fixture π</body></html>\r\n");
 
@@ -279,6 +279,21 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
 
 export type WorkerFixture = Awaited<ReturnType<typeof createWorkerFixture>>;
 export type FixtureInbox = Awaited<ReturnType<WorkerFixture["inbox"]>>;
+
+export async function waitForSourceSetup(description: string, source: FixtureInbox, ready: (ledger: SyncLedger) => boolean) {
+  const setupDirectory = path.join(source.home, "sync");
+  const deadline = Date.now() + 8000;
+
+  // Take each setup snapshot between worker commits. Release before polling again or starting the actual fault.
+  const observe = () => withStoreLock(setupDirectory, deadline - Date.now(), async () => {
+    const owner = await readSyncOwnership(path.join(setupDirectory, "mutation.lock"));
+    assert.equal(owner?.pid, process.pid, "setup snapshot must hold the source mutation lock");
+
+    return source.store.snapshot();
+  });
+
+  return waitUntil(description, observe, ready, deadline - Date.now());
+}
 
 export async function exists(file: string) {
   try { await lstat(file); return true; } catch (error) {
