@@ -44,7 +44,9 @@ On Node 20, median peak RSS for parent and full was 59.48 and 59.08 MiB through 
 
 The full-operation comparisons apply only to those pins and that cell. Initial sync, a cold daemon, remote peers, 1,000-record workers and 10,000-record full reads remain unqualified. The later PR114 integration changes outer process supervision, RSS controls and the cleanup receipt. The nested signature timer and exact fixture body carry forward.
 
-[Build fingerprints](builds.json.gz) lists the preserved R7 SHA-256 for each compiled JavaScript path in both variants, the source archive refs, compile arguments and the graph digest checked in each R8 environment. Recompute the graph by iterating sorted relative JS paths and feeding each UTF-8 path, one NUL byte and the complete file bytes to SHA-256. The keys adapter and full cache load identical candidate JS.
+[Build fingerprints](builds.json.gz) lists the preserved R7 SHA-256 for each compiled JavaScript path in both variants, the source archive refs, compile arguments and the graph digest checked in each R8 environment. The keys adapter and full cache load identical candidate JS.
+
+Use `signature_implementation.dist_js_sha256` to identify the selected build. The separate `fingerprints.dist_js_sha256` and stale-input check describe the harness checkout. Verify the selected build against its own source and per-file manifest. R8's graph digest alone cannot distinguish every file boundary. Its historical algorithm feeds SHA-256 each sorted dist-relative JS path in UTF-8, one NUL byte and the complete file bytes, without a length before the next path. Keep that algorithm for R8 reproduction only.
 
 ## Reproducing the R8 cell
 
