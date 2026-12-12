@@ -89,3 +89,11 @@ Each cell gives the median and minimum–maximum of three rotated samples. Fixtu
 | v24.19.0 | 5000 | http4 | unbounded | 1065.7 (1040.0–1106.6) | 4093.0 (3925.8–4350.1) | 9707.9 (9528.0–9787.5) |
 | v24.19.0 | 5000 | http4 | 8 | 544.8 (392.6–682.7) | 3860.4 (3857.6–3956.0) | 8710.7 (8624.4–8949.9) |
 | v24.19.0 | 5000 | http4 | 32 | 574.0 (570.8–580.6) | 3883.4 (3769.6–3900.6) | 8590.6 (8584.6–8658.3) |
+
+## Test sensitivity after the measurement
+
+[110cb7f](https://github.com/deveshsangwan/html-inbox/commit/110cb7fb745db2b0996a4f02c7f2843dddfde685) changes the listing regression and documentation since the measured checkout. The production files and measurement scripts are unchanged. The [test and mutation logs](mutations.tar.gz) record 87 focused passes on each runtime, ten runner test passes and 18 expected failures from nine separate production mutations on Node 20.20.2 and 24.19.0. No tests were cancelled.
+
+For each mutation, start with a fresh copy of the compiled CLI from the focused build. In `backend.js`, replace the sole occurrence of `old` with `new` from the corresponding entry in `mutants.json`. The archive includes the exact replacement strings, original and modified SHA-256 hashes, commands, expected test and observed failures. Run `node --test --test-reporter=tap <copy>/backend-listing.test.js` on each runtime. The test file stays unchanged throughout.
+
+The tests caught hardening the ninth record after failure without reading its metadata, removing the queued-worker guard, serving waiters in reverse order, releasing twice, overwriting the first error, losing an undefined rejection, omitting sibling drain, sorting ties by ID and admitting nine simultaneous reads. The hardening-only mutation failed the admission count on both runtimes, with nine attempts where eight were expected. This check is separate from the earlier withheld-signal test of the test harness itself.
