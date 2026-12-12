@@ -46,8 +46,9 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       admitted.release();
       return mutation;
     });
+    const closeReason = entry === "startViewerLifecycle" ? "owner-close" : "reader-close";
     t.mock.method(console, "error", (message: unknown) => {
-      if (typeof message === "string" && /Viewer \d+ stopped \(reader-close\)$/.test(message)) stopped.release();
+      if (typeof message === "string" && message.endsWith(`Viewer ${process.pid} stopped (${closeReason})`)) stopped.release();
     });
     const spawn = t.mock.method(viewerProcess, "spawnDetachedViewer", async () => {
       throw new Error("A draining viewer must be rejected before spawning a successor");

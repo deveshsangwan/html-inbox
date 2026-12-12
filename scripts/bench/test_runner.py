@@ -313,6 +313,13 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(failure['label'], 'cli/version')
                 self.assertIn('package version', failure['error'])
 
+    def test_empty_list_must_be_an_array(self):
+        for name, payload in [('object', '{}'), ('string', '""')]:
+            with self.subTest(name=name):
+                output = self.root / name
+                self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, list_output=payload), output)
+                self.assertIn('JSON array', self.failures(output)[0]['error'])
+
     def test_failed_behavior_check_is_recorded(self):
         output = self.root / 'results'
         self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, list_output='[{"id": "unexpected"}]'), output)
@@ -485,17 +492,19 @@ class TeardownTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.executable = Path(directory.name) / 'fake-node'
-        self.executable.write_text('#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n')
-        self.executable.chmod(0o700)
+        self.executable.write_text('import os, time\nos.write(1, b"R")\ntime.sleep(60)\n')
 
     def start_fake(self):
-        process = subprocess.Popen([str(self.executable)])
+        # The script path can appear in argv before an interpreter has finished exec.
+        process = subprocess.Popen([sys.executable, str(self.executable)], stdout=subprocess.PIPE)
+        self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait, 10)
         self.addCleanup(process.kill)
-        deadline = time.monotonic() + 10
-        while recorded_process_state(process.pid, self.executable) != 'ours':
-            self.assertLess(time.monotonic(), deadline, 'fake never started')
-            time.sleep(.01)
+
+        readable, _, _ = select.select([process.stdout], [], [], 10)
+        self.assertTrue(readable, 'fake did not signal readiness')
+        self.assertEqual(process.stdout.read(1), b'R')
+        self.assertEqual(recorded_process_state(process.pid, self.executable), 'ours')
         return process, observe_process(process.pid)[1]
 
     def test_live_fake_is_killed(self):
@@ -522,8 +531,9 @@ class TeardownTests(unittest.TestCase):
         process, start = self.start_fake()
 
         for code in [24, 13]:  # EMFILE, EACCES
-            with self.subTest(errno=code), mock.patch('os.pidfd_open', side_effect=OSError(code, 'synthetic')):
+            with self.subTest(errno=code), mock.patch('os.pidfd_open', side_effect=OSError(code, 'synthetic')) as pin:
                 problem = kill_recorded_process(process.pid, self.executable, start)
+                pin.assert_called_once_with(process.pid)
                 self.assertIn(f'errno {code}', problem)
                 self.assertIsNone(process.poll())
 

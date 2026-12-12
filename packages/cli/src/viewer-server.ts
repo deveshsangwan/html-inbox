@@ -217,8 +217,8 @@ export async function startViewerLifecycle(
   await assertManagedLifecycle(home);
   const inherited = await hasInheritedViewerStartLock(home);
   const lock = inherited ? null : await acquireViewerStartLock(home);
-  let lockRelease: Promise<void> | undefined;
-  const releaseLock = () => lockRelease ??= lock?.release() ?? Promise.resolve();
+  let hasAttemptedLockRelease = false;
+
   try {
     const existing = await getViewerStatus(home, undefined, { refreshLanUrls: false });
     if (existing.state === "running") {
@@ -237,7 +237,7 @@ export async function startViewerLifecycle(
     let closing: Promise<void> | undefined;
     let shutdownFailure: Promise<void> | undefined;
     let ownedClosing: Promise<void> | undefined;
-    const close = (reason: "SIGTERM" | "SIGINT" | "reader-close" | "startup-failure") => closing ??= (async () => {
+    const close = (reason: "SIGTERM" | "SIGINT" | "reader-close" | "owner-close" | "startup-failure") => closing ??= (async () => {
       console.error(`${new Date().toISOString()} html-inbox: Viewer ${process.pid} shutting down (${reason})`);
 
       try {
@@ -345,16 +345,20 @@ export async function startViewerLifecycle(
 
       const lifecycle = {
         server: reader.server,
-        close: () => ownedClosing ??= close("reader-close").catch(async (error: unknown) => {
+        close: () => ownedClosing ??= close("owner-close").catch(async (error: unknown) => {
           // Join failure journaling too, so callers can safely retain or inspect the fixture.
           await reportShutdownFailure(error);
           throw error;
         }),
       };
-      // Release inside the rollback boundary: a failure here must stop the live viewer, not strand it handle-less.
-      await releaseLock().catch((releaseError: unknown) => {
+      // A release can fail after closing the lock file. Roll back the viewer without retrying the release.
+      hasAttemptedLockRelease = true;
+      try {
+        await lock?.release();
+      } catch (releaseError) {
         throw new Error("Viewer start lock could not be released after readiness; rolling the viewer back", { cause: releaseError });
-      });
+      }
+
       if (closing) {
         // A signal during release already started the shared shutdown; never hand out a closing viewer.
         throw new Error("Viewer startup interrupted before readiness");
@@ -366,24 +370,22 @@ export async function startViewerLifecycle(
         await close("startup-failure");
       } catch (cleanupError) {
         await reportShutdownFailure(cleanupError);
-        throw new AggregateError([error, cleanupError], "Viewer startup failed and its rollback failed; private ownership journal retained");
+        throw new AggregateError([error, cleanupError], "Viewer startup failed and its rollback failed; cleanup could not be verified");
       }
 
       throw error;
     }
   } catch (error) {
-    const release = await releaseLock().then(() => ({ hasFailed: false as const }), (failure: unknown) => ({ hasFailed: true as const, failure }));
-    if (!release.hasFailed || containsError(error, release.failure)) {
-      throw error;
+    if (lock && !hasAttemptedLockRelease) {
+      try {
+        await lock.release();
+      } catch (releaseError) {
+        throw new AggregateError([error, releaseError], "Viewer startup failed and its startup lock could not be released");
+      }
     }
 
-    throw new AggregateError([error, release.failure], "Viewer startup failed and its startup lock could not be released");
+    throw error;
   }
-}
-
-function containsError(error: unknown, candidate: unknown) {
-  const members = error instanceof AggregateError ? [error, ...error.errors] : [error];
-  return members.some((member) => member === candidate || (member instanceof Error && member.cause === candidate));
 }
 
 function shutdownDeadline(record: ViewerRecord): number {

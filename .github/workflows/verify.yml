@@ -80,9 +80,12 @@ jobs:
         run: node scripts/package-smoke.mjs
 
       # Package smoke builds the bundle that the runner fingerprints before its cleanup tests.
-      - name: Resource runner cleanup checks
+      - name: Resource runner checks and real helper smoke
         if: runner.os == 'Linux' && matrix.node == 24 && matrix.shard == '1/2'
-        run: pnpm test:bench
+        run: |
+          pnpm test:bench
+          python3 scripts/bench/run.py baseline --counts 0 --sizes 10240 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-smoke"
+          python3 scripts/bench/run.py viewer --counts 100 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-viewer"
 
       - name: Website integrity
         if: matrix.shard != '2/2'

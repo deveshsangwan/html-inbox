@@ -94,6 +94,29 @@ function ioDifference(before, after) {
   return Object.fromEntries(ioFields.map(field => [field, after[field] - before[field]]));
 }
 
+function assertViewerIndex(body, count) {
+  const pending = [require('parse5').parse(body)];
+  const links = [];
+  let emptyTitles = 0;
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.childNodes) pending.push(...node.childNodes);
+
+    if (node.tagName === 'a') {
+      const href = node.attrs.find(attr => attr.name === 'href')?.value;
+      if (href?.startsWith('/documents/')) links.push(href.slice('/documents/'.length));
+    }
+    if (node.tagName === 'h2' && node.attrs.some(attr => attr.name === 'id' && attr.value === 'empty-title')) {
+      assert.deepEqual(node.childNodes.map(child => child.value), ['No documents yet']);
+      emptyTitles++;
+    }
+  }
+
+  const expected = Array.from({ length: count }, (_, i) => `bench-${String(i).padStart(5, '0')}`);
+  assert.deepEqual(links.sort(), expected, 'viewer document links differ from fixture');
+  assert.equal(emptyTitles, count === 0 ? 1 : 0);
+}
+
 async function main() {
   const [mode, root, countValue, sizeValue, samplesValue, shape = 'text', candidate] = process.argv.slice(2);
   const count = Number(countValue), size = Number(sizeValue), samples = Number(samplesValue);
@@ -157,24 +180,27 @@ async function main() {
 
       // Keep each endpoint's first use separate from the requested subsequent samples.
       for (let i = 0; i <= samples; i++) {
+        let indexBody;
         await record(i === 0 ? 'viewer/first-index' : 'viewer/index', async () => {
           const response = await fetch(server.urls[0] + '/');
           assert.equal(response.status, 200);
-          const body = await response.text();
-          if (count) assert.ok(body.includes('Benchmark 0'));
-          return { response_bytes: Buffer.byteLength(body), scope: 'loopback client and server in one process' };
+          indexBody = await response.text();
+          return { response_bytes: Buffer.byteLength(indexBody), scope: 'loopback client and server in one process' };
         });
+        assertViewerIndex(indexBody, count);
         if (!count) continue;
 
         // Rotate documents across samples; expected bytes are built before timing starts.
         const id = `bench-${String(i % count).padStart(5, '0')}`;
         const expected = Buffer.from(html(size, 'text', id));
+        let content;
         await record(i === 0 ? 'viewer/first-content' : 'viewer/content', async () => {
           const response = await fetch(`${server.urls[0]}/documents/${id}/content`);
           assert.equal(response.status, 200);
-          assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);
-          return { response_bytes: size, document: id, behavior: 'exact source bytes' };
+          content = Buffer.from(await response.arrayBuffer());
+          return { response_bytes: content.length, document: id, behavior: 'exact source bytes' };
         });
+        assert.deepEqual(content, expected);
       }
     }, () => server.close());
     return;
@@ -202,4 +228,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { recordWorkerWindows };
+module.exports = { assertViewerIndex, recordWorkerWindows };

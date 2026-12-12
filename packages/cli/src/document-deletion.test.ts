@@ -385,6 +385,7 @@ test("overlapping Windows rename handles cannot move one document through two qu
   const originalOpen = fs.open;
   let firstDestination: string | undefined;
   let renameCount = 0;
+  let contenderMetadataOpens = 0;
   t.mock.method(fs, "rename", async (...args: Parameters<typeof originalRename>) => {
     if (args[0] !== fixture.documentDirectory) {
       return originalRename(...args);
@@ -409,6 +410,10 @@ test("overlapping Windows rename handles cannot move one document through two qu
     releaseFirstRename?.(true);
   });
   t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+    if (firstDestination && args[0] === path.join(fixture.documentDirectory, "metadata.json")) {
+      contenderMetadataOpens += 1;
+    }
+
     try {
       return await originalOpen(...args);
     } catch (error) {
@@ -423,8 +428,15 @@ test("overlapping Windows rename handles cannot move one document through two qu
 
   const first = firstDeleter(fixture.metadata.id);
   await firstRenameEntered;
+  const scans = t.mock.method(fs, "readdir");
   const second = secondDeleter(fixture.metadata.id);
   const results = await Promise.all([first, second]);
+
+  if (process.platform === "win32") {
+    const contenderScans = scans.mock.calls.filter((call) => call.arguments[0] === fixture.documentDirectory);
+    assert.deepEqual({ scans: contenderScans.length, opens: contenderMetadataOpens }, { scans: 0, opens: 0 },
+      "A contender read the document while its rename was pending");
+  }
 
   assert.equal(renameCount, 1);
   assert.equal(results.filter((result) => result !== null).length, 1);
@@ -543,6 +555,27 @@ test("mutation locks coordinate deleters in separate processes", { timeout: 5000
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
 });
 
+test("a directory replacement while waiting for the deletion lock is preserved", async (t) => {
+  const fixture = await deletionFixture(t);
+  const deleter = await createDocumentDeleter(fixture);
+  const saved = path.join(await temporaryHome(t), "saved");
+  const lockPath = documentLockPath(fixture);
+  const originalOpen = fs.open;
+
+  t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+    if (args[0] === lockPath && args[1] === "wx") {
+      await fs.rename(fixture.documentDirectory, saved);
+      await fs.cp(saved, fixture.documentDirectory, { recursive: true });
+    }
+
+    return originalOpen(...args);
+  });
+
+  await assert.rejects(deleter(fixture.metadata.id), /Document (directory|files) changed during deletion/);
+  assert.deepEqual(await fs.readFile(path.join(fixture.documentDirectory, "metadata.json")), await fs.readFile(path.join(saved, "metadata.json")));
+  assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
+});
+
 test("an abandoned lock is preserved for explicit offline recovery", async (t) => {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);
@@ -586,11 +619,12 @@ for (const contents of ["", "{", JSON.stringify({ pid: -1, token: "invalid" })])
 test("rename failure preserves the library and never reports a cleanup error", async (t) => {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);
-  const failure = new Error("rename denied");
+  const failure = Object.assign(new Error("rename denied"), { code: "EPERM" });
   const before = await treeSnapshot(fixture.documentDirectory);
-  t.mock.method(fs, "rename", async () => { throw failure; });
+  const rename = t.mock.method(fs, "rename", async () => { throw failure; });
 
   await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => error === failure);
+  assert.equal(rename.mock.callCount(), 1);
   assert.deepEqual(await treeSnapshot(fixture.documentDirectory), before);
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
 });

@@ -226,11 +226,15 @@ function signalListenerCounts() {
 
 function failLockRelease(t: TestContext, releaseError: Error) {
   const acquire = startLock.acquireViewerStartLock;
+  let attempts = 0;
+  t.after(() => assert.equal(attempts, 1, "a failed startup lock release must not be retried"));
+
   t.mock.method(startLock, "acquireViewerStartLock", async (...args: Parameters<typeof acquire>) => {
     const lock = await acquire(...args);
     return {
       ...lock,
       release: async () => {
+        attempts++;
         await lock.release();
         throw releaseError;
       },
