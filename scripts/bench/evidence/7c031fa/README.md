@@ -13,9 +13,13 @@ The zero-route worker reports idle while it is still writing its first run recor
 | [Node 24.19.0](worker24) | 0 | 18.762 | 11.018 |
 | Node 24.19.0 | 100 | 114.622 | 81.931 |
 
-[Node 20 CLI](cli20) and [Node 24 CLI](cli24) both checked list IDs, export structure and per-document bytes at both sizes. The release bundle contained one JavaScript file of 1,284,610 bytes. Its complete manifest SHA-256 was `010f17aeccc1a9b088a8abecda4d438b4f77978beaa350069e11e172e1715c7c`. Synthetic tests cover adding, changing, renaming and removing lazy chunks, plus stale inputs and outputs.
+[Node 20 CLI](cli20) and [Node 24 CLI](cli24) both checked list IDs, export structure and per-document bytes at both counts with 10 KiB bodies. The release bundle contained one JavaScript file of 1,284,610 bytes. Its complete manifest SHA-256 was `010f17aeccc1a9b088a8abecda4d438b4f77978beaa350069e11e172e1715c7c`. Synthetic tests cover adding, changing, renaming and removing lazy chunks, plus stale inputs and outputs.
 
-All 26 Python tests and three worker sensitivity tests per runtime passed. The supervisor recorded nine clean exits with empty stray, survivor and unverified sets. All four fixture directories were absent after cleanup. Recomputing every summary group from the archived raw data matched the recorded counts, minima, medians and maxima.
+All 26 Python tests and three worker sensitivity tests per runtime passed. The [supervisor results and test logs](verification.json) record nine clean exits with empty stray, survivor and unverified sets. All four fixture directories were absent after cleanup. Recomputing every summary group from the archived raw data matched the recorded counts, minima, medians and maxima.
+
+The one-minute load average ranged from 2.94 to 3.62 on a four-CPU host. The exclusive window serialized this program’s validation commands. Other host activity could affect these short samples.
+
+The bundle at 2e1dbc6 was 1,284,581 bytes (SHA-256 `6e348274…`). This build was 1,284,610 bytes (`357029d1…`). The dist digest, lockfile and build runtime match, but the saved bundles contain different webpack module IDs, including 1501 versus 1576 for the first module. The cause of the ID change is unconfirmed. Do not pool CLI timings from those two builds.
 
 ## Reproduce
 
