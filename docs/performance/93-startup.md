@@ -2,7 +2,7 @@
 
 Issue: https://github.com/deveshsangwan/html-inbox/issues/93
 
-Benchmark parent at measurement time: `610c931b7b22920cce59cf03e49c0de15ebaf2a2`, branch `perf/89-bench`, PR #114. The PR has since been restacked on `08d5b2b056515ad876ac8aec2a164eea82050fa0`; see the measurement outcome below for what that changes. Current status is in the PR body and `scripts/bench/evidence/startup/council.md`. `integration-2026-11-15.md` is the historical 15 November integration record; its packaging correction is in the evidence README. The exploration reference `1ae641ac088e5e504fc222e39726ad631b342b8c` is historical, not the measurement baseline. Compatibility remains Node >=20. No runtime, package version, storage or release policy changes.
+Benchmark parent at measurement time: `610c931b7b22920cce59cf03e49c0de15ebaf2a2`, branch `perf/89-bench`, PR #114. The November integration used `08d5b2b056515ad876ac8aec2a164eea82050fa0`. The [PR description](https://github.com/deveshsangwan/html-inbox/pull/117) tracks the current parent, CI and council scores. The [November council record](https://github.com/deveshsangwan/html-inbox/blob/2fb20928ed15b9d334c625d8759e6b88a95afd07/scripts/bench/evidence/startup/council.md) records the evidence available when those rounds ran. `integration-2026-11-15.md` is the historical 15 November integration record; its packaging correction is in the evidence README. The exploration reference `1ae641ac088e5e504fc222e39726ad631b342b8c` is historical, not the measurement baseline. Compatibility remains Node >=20. No runtime, package version, storage or release policy changes.
 
 This change is provisional until the installed ncc artifact demonstrates a repeatable benefit. The lightweight entrypoint handles complete no-argument/help/version invocations. Other arguments retain the existing parser. Command handlers are loaded after parsing; internal owner inspection runs before parsing, and IPC deletion retains its original argument/connection gate. No command implementation or parser rules change.
 
@@ -14,7 +14,7 @@ Measure `npm exec --offline -- html-inbox <args>` and `npx --offline html-inbox 
 
 Use a focused companion to the #89 Linux wait4 runner for paired installed artifacts, 20 alternating samples per variant/command/runtime/launcher, after two untimed warmups. Keep stdout, stderr and exit code, require exact equivalence for help/version/errors, and record per-sample elapsed/CPU/peak RSS plus min/median/max. Filesystem caches are uncontrolled and warm; no cold-cache claim. CPU includes waited descendants, while peak RSS is the largest process high-water mark, not aggregate tree RSS. Launcher overhead must remain separately labeled. Save raw results with a durable report reference before reviews.
 
-## Qualification gates
+## November qualification gates
 
 - Install frozen dependencies, typecheck and build under the repository's build runtime.
 - Inspect actual ncc output and all emitted assets; source imports do not prove improvement.
