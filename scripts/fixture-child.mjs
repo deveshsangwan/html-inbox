@@ -32,9 +32,10 @@ export function superviseFixtureChild(child) {
     return true;
   }
 
-  async function shutdown() {
+  async function shutdown({ stopRequested = false } = {}) {
     const hadExited = nativeExit !== undefined || child.exitCode !== null || child.signalCode !== null;
-    if (!hadExited) {
+    // An external stop command can return after the child removes its signal handlers but before exit.
+    if (!hadExited && !stopRequested) {
       teardownRequested = true;
       signalIfRunning("SIGTERM");
     }
@@ -65,6 +66,6 @@ export function superviseFixtureChild(child) {
     closed,
     get failure() { return errors[0]; },
     get stderr() { return stderr; },
-    close() { return closing ??= shutdown(); },
+    close(options) { return closing ??= shutdown(options); },
   };
 }

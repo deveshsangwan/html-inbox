@@ -227,7 +227,7 @@ Module._load = function (request, ...args) {
 
   const stopped = await runInstalledCli(["viewer", "stop", "--json"]);
   assert.equal(JSON.parse(stopped.stdout).state, "stopped");
-  await viewer.close();
+  await viewer.close({ stopRequested: true });
   const viewerStatus = await runInstalledCli(["viewer", "status", "--json"]);
   assert.equal(JSON.parse(viewerStatus.stdout).state, "stopped");
 
@@ -643,8 +643,8 @@ async function startInstalledViewer(executable, cwd, env) {
   });
   const processHandle = superviseFixtureChild(child);
   let closing;
-  const close = () => closing ??= (async () => {
-    const { nativeClose, errors, forced } = await processHandle.close();
+  const close = ({ stopRequested = false } = {}) => closing ??= (async () => {
+    const { nativeExit, nativeClose, errors, forced, stderr } = await processHandle.close({ stopRequested });
     if (nativeClose === "unjoined") {
       errors.push(new Error(`Installed foreground viewer ${child.pid} is unjoined: no close within 6 s, including forced cleanup`));
     }
@@ -652,9 +652,15 @@ async function startInstalledViewer(executable, cwd, env) {
       errors.push(new Error("Installed foreground viewer required forced shutdown"));
     }
 
+    // Windows terminates the process directly. POSIX runs the viewer's graceful shutdown handler.
+    const exitedNormally = [nativeExit, nativeClose].every((event) => event?.code === 0 && event.signal === null);
+    if (stopRequested && process.platform !== "win32" && !exitedNormally) {
+      errors.push(new Error(`Abnormal foreground viewer shutdown: ${JSON.stringify({ nativeExit, nativeClose })}`));
+    }
+
     if (errors.length) {
       shouldRetainFixture = true;
-      throw new AggregateError(errors, "Installed foreground viewer cleanup failed");
+      throw new AggregateError(errors, `Installed foreground viewer cleanup failed (PID ${child.pid}).\n${stderr}`);
     }
   })();
 

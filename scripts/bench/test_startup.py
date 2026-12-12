@@ -17,10 +17,16 @@ else:
 
 
 NODE = """#!/bin/sh
+print_version() {
+    [ "$PWD" = "$HOME" ] && [ "$HOME" = "$TMPDIR" ] || exit 41
+    [ -z "$NODE_OPTIONS$npm_config_prefix" ] || exit 42
+    echo "$1"
+}
+
 case "$1" in
-    --version) echo v24.0.0; exit ;;
+    --version) print_version v24.0.0; exit ;;
     */npm|*/npx)
-        if [ "$2" = --version ]; then echo 11.0.0; exit; fi
+        if [ "$2" = --version ]; then print_version 11.0.0; exit; fi
         case "$1" in
             */npm) shift 5 ;;
             */npx) shift 3 ;;
@@ -98,6 +104,22 @@ if [ -f first ]; then : > second; else : > first; fi
         self.assertIn('candidate/direct/help sample 0: behavior mismatch', result.stderr)
         self.assertEqual(len((self.out / 'samples.jsonl').read_text().splitlines()), 1)
         self.assertFalse((self.out / 'summary.json').exists())
+
+    def test_rejects_duplicate_launchers_before_writing_results(self):
+        result = self.collect(launchers='direct,npm,direct')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('duplicate launcher', result.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_metadata_probes_use_private_working_directory_and_environment(self):
+        with patch.dict(os.environ, NODE_OPTIONS='--require=outside', npm_config_prefix='/outside'):
+            result = self.collect()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        metadata = json.loads((self.out / 'environment.json').read_text())
+        self.assertEqual(metadata['node_version'], 'v24.0.0')
+        for name in ('npm', 'npx'):
+            self.assertEqual(metadata[name]['version'], '11.0.0')
 
     def test_rejects_candidate_stderr_drift_during_warmup(self):
         result = self.collect(candidate=CLI.replace("option '--json'", "option: --json"))

@@ -83,6 +83,15 @@ def measure(command, **options):
     return child.returncode, elapsed, usage
 
 
+def capture(command, cwd, env):
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        code, elapsed, usage = measure(command, cwd=cwd, env=env, stdout=stdout, stderr=stderr)
+        stdout.seek(0)
+        stderr.seek(0)
+
+        return code, stdout.read().decode(), stderr.read().decode(), elapsed, usage
+
+
 def has_expected_output(operation, stdout, stderr, version):
     if operation == 'error':
         return not stdout and stderr.startswith('html-inbox: ') and '--json' in stderr
@@ -114,6 +123,9 @@ def main():
     if not hasattr(os, 'wait4') or not 1 <= args.samples <= 100 or any(x not in ['direct', 'npm', 'npx'] for x in launchers):
         parser.error('Linux wait4, 1..100 samples and direct/npm/npx launchers required')
 
+    if len(launchers) != len(set(launchers)):
+        parser.error('duplicate launcher names are not allowed')
+
     def interrupt(signum, frame):
         raise InterruptedError(f'signal {signum}')
 
@@ -125,18 +137,6 @@ def main():
     consumers = {'base': args.base.resolve(), 'candidate': args.candidate.resolve()}
     versions = {v: json.loads((p / 'node_modules/html-inbox/package.json').read_text())['version']
                 for v, p in consumers.items()}
-    metadata = dict(base_ref=args.base_ref, candidate_ref=args.candidate_ref, node=str(node),
-                    node_version=subprocess.check_output([node, '--version'], text=True).strip(),
-                    machine=list(os.uname()), samples=args.samples, warmups=2,
-                    node_sha256=digest(node),
-                    runner_sha256=digest(Path(__file__)),
-                    cache='uncontrolled warm filesystem caches', launchers=launchers,
-                    fingerprints={v: fingerprint(p / 'node_modules/html-inbox') for v, p in consumers.items()})
-    for name in ['npm', 'npx']:
-        cli = (node.parent / name).resolve()
-        metadata[name] = dict(path=str(cli), sha256=digest(cli),
-                              version=subprocess.check_output([node, cli, '--version'], text=True).strip())
-    (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2) + '\n')
     rows = []
     expected = {}
     with tempfile.TemporaryDirectory(prefix='html-inbox-startup-') as temporary:
@@ -145,6 +145,23 @@ def main():
                'XDG_CONFIG_HOME': temporary, 'HTML_INBOX_HOME': str(root / 'library'),
                'HTML_INBOX_CATALOG_HOME': str(root / 'catalog'), 'npm_config_cache': str(root / 'npm-cache'),
                'npm_config_update_notifier': 'false', 'NO_COLOR': '1'}
+
+        def probe_version(*executable):
+            code, output, errors, _, _ = capture([*executable, '--version'], root, env)
+            if code != 0 or not output.strip():
+                raise RuntimeError(f'{executable} version probe failed ({code}): {errors}')
+
+            return output.strip()
+
+        metadata = dict(base_ref=args.base_ref, candidate_ref=args.candidate_ref, node=str(node),
+                        node_version=probe_version(node), machine=list(os.uname()), samples=args.samples, warmups=2,
+                        node_sha256=digest(node), runner_sha256=digest(Path(__file__)),
+                        cache='uncontrolled warm filesystem caches', launchers=launchers,
+                        fingerprints={v: fingerprint(p / 'node_modules/html-inbox') for v, p in consumers.items()})
+        for name in ['npm', 'npx']:
+            cli = (node.parent / name).resolve()
+            metadata[name] = dict(path=str(cli), sha256=digest(cli), version=probe_version(node, cli))
+        (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2) + '\n')
 
         def run(variant, launcher, operation, arguments, sample):
             consumer = consumers[variant]
@@ -155,12 +172,7 @@ def main():
                 prefix = ['exec', '--offline', '--', 'html-inbox'] if launcher == 'npm' else ['--offline', 'html-inbox']
                 command = [str(node), cli, *prefix, *arguments]
 
-            with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-                exit_code, elapsed, usage = measure(command, cwd=consumer, env=env, stdout=stdout, stderr=stderr)
-                stdout.seek(0)
-                stderr.seek(0)
-                output, errors = stdout.read().decode(), stderr.read().decode()
-
+            exit_code, output, errors, elapsed, usage = capture(command, consumer, env)
             behavior = dict(stdout=output, stderr=errors, exit_code=exit_code)
             label = f'{variant}/{launcher}/{operation} sample {sample}'
             expected_exit = 1 if operation == 'error' else 0
