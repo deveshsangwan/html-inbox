@@ -3,7 +3,7 @@
 The raw archives are available from the published evidence revision `6169df8db82d31c1955412a260f7d44db80c9381`.
 These links pin the original bytes and the checksums below verify each download.
 The tag `evidence/issue-96-6169df8` keeps that revision reachable after this branch is rebased or squash-merged.
-The current source tree keeps the reports and summaries.
+The [original reports and summaries](https://github.com/deveshsangwan/html-inbox/tree/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/) accompany those archives.
 
 | Archive | Bytes | SHA-256 |
 | --- | ---: | --- |

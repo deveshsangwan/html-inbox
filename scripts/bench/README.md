@@ -34,7 +34,7 @@ The parser candidate must export synchronous `validateHtml`; it is trusted code 
 
 
 At the [b249 integration checkpoint](../../docs/performance/96-integration-120.md),
-the existing bundles predated the merge. The subsequent [caf2d6f smoke](evidence/issue-96/actual-parent-smoke-caf2d6f.md)
+the existing bundles predated the merge. The subsequent [caf2d6f smoke](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/actual-parent-smoke-caf2d6f.md)
 rebuilt both bundles and exercised explicit parent selection on Node 20.20.2 and
 24.19.0. That receipt covers the revisions it names.
 
@@ -60,7 +60,7 @@ python3 scripts/bench/run.py managed-read \
   --out /absolute/fresh/managed-read-b249-node20
 ```
 
-The [seven-pair measurement](evidence/issue-96/paired-performance-c491419.md)
+The [seven-pair measurement](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/paired-performance-c491419.md)
 used the same explicit b249 argument at c491419. Earlier runs against 610 used
 the default:
 
@@ -145,7 +145,7 @@ parsing occurs outside the count process metrics. Requalification evidence
 must independently recompute the saved raw deltas without using this parser.
 
 The initial 76b20f5 smoke exposed an invalid regex parser that wrote all-zero
-`/proc` dictionaries. Its [partial receipt](evidence/issue-96/ci-harness-76b20f5.md)
+`/proc` dictionaries. Its [partial receipt](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/ci-harness-76b20f5.md)
 preserves the original data and bounded passing facts. Those profiles do not
 qualify this source repair or support zero-I/O/performance claims.
 
