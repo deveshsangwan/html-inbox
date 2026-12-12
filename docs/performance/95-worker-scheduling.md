@@ -37,8 +37,9 @@ if the only ticket has been cancelled or is persisting a failure.
   including recoverable failures. The default interval is 30 seconds.
   Empty outboxes remain eligible. If a route runs out of time after a
   peer's read, it gets priority for a full turn unless it spent an entire
-  pass budget itself. Scans start with the oldest interrupted route outside
-  its delay. Skipping a deferred read preserves that priority. A blocked
+  pass budget itself. Retry scans start with the oldest interrupted route
+  outside its delay. Full scans ignore the local delay. Skipping a
+  deferred read preserves that priority. A blocked
   peer's read counts. Without a pending priority, a route consuming a
   whole pass leaves its successor first, wrapping in scan order. Exhaustion reports
   `deadline-expired` unless an earlier error took precedence.
@@ -51,6 +52,29 @@ These are scheduling opportunities. Timer delays, slow reads and active
 passes (default budget 60 seconds) can postpone observation.
 
 ## Focused validation
+
+### Wake suppression
+
+At `6357c7ac7bbb3c25137740e1055d6145d1f0af8c` the only package change
+from [93ef3a3](https://github.com/deveshsangwan/html-inbox/tree/93ef3a383be08735366804caf850c50f08723415)
+was a test. A fresh Node 24 build matched the earlier 200 other JavaScript
+files byte for byte. All six acquisition tests passed on Node 20.20.2
+and 24.19.0. Each temporary worker reported two pass starts per suppression
+check, with no new admissions or queue hits. The post-restart joins had
+891 ms and 904 ms of backoff left respectively.
+
+In a disposable Node 24 copy that dropped the explicit wake, the ticket
+still completed with unchanged admissions and queue hits. The new check
+failed on one pass instead of two, with 958 ms of backoff left. The
+negative control stopped before fixture removal and the parent rebind
+check. Its private namespace exited.
+
+The first validation wrapper exited 1 after Node 20 passed because it
+counted log lines. All four child diagnostics shared a line. The next
+window checked the four individual records and ran only the outstanding
+Node 24 tests and negative control on the same build. It exited 0.
+
+### Scheduler and ownership
 
 Node 24.19.0 compiled a clean Linux archive of
 `7a23b9a3ec39bb7d899fb2611e0062e4710a9614`. Node 20.20.2 and 24.19.0
@@ -76,7 +100,7 @@ new assertions.
 | [bd52ce0](https://github.com/deveshsangwan/html-inbox/tree/bd52ce04e173d9ceb06cdb2b909c6ae2713da2e2) | A late admission rejection without a poll, a partial route read and a later deadline overwriting an earlier credential error. |
 | `e63cf95` | A blocked peer spent 55 ms of a 100 ms budget on a read. Another 55 ms read left the healthy peer without a turn in either period. |
 | `2b15a89` | Both 40 ms reads fit. A 25 ms credential lookup ran out of time in both periods. |
-| [c736301](https://github.com/deveshsangwan/html-inbox/tree/c73630197b7beb57b021c9b30b835d0b80e7e9ed) | Unpolled cancellation and shutdown at the queued deadline, preserving the first error on cancellation, and resuming an interrupted turn after a peer retry. |
+| `d086d1a` (package-identical to [c736301](https://github.com/deveshsangwan/html-inbox/tree/c73630197b7beb57b021c9b30b835d0b80e7e9ed)) | Unpolled cancellation and shutdown at the queued deadline, preserving the first error on cancellation, and resuming an interrupted turn after a peer retry. |
 
 On the current scheduler, the second period gives the healthy peer enough
 time to persist the fixture's expected credential-unavailable result. The
@@ -93,9 +117,11 @@ in another copy broke the queued-ticket ordering check.
 On the unmodified build, each runtime completed one zero-record outbound TLS
 control. Both rejected stale work, joined the held read at shutdown,
 reaped two children and rebound both recorded ports. The retry column
-measures client invocation. These unpaired checks exercise behavior only.
+measures client invocation. The publication interval includes resource
+sampling, receiver custody, sender confirmation and pass bookkeeping.
+These unpaired checks exercise behavior only.
 
-| Node | Idle | Worker bookkeeping completions | Retry after deadline | External commit to custody | No-wake body repair |
+| Node | Idle | Worker bookkeeping completions | Retry after deadline | Publication through custody and bookkeeping | No-wake body repair |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 20.20.2 | 65.003 s | 2 | 228 ms | 332 ms | 30.525 s |
 | 24.19.0 | 65.003 s | 2 | 147 ms | 263 ms | 30.367 s |
@@ -103,7 +129,7 @@ measures client invocation. These unpaired checks exercise behavior only.
 The outer waiter exited 143 while queued. The same supervised session
 acquired the shared lock and recorded exit 0, matching its gate. Integrating
 `62cece1` after `7a23b9a` changed only benchmark files. The package tree
-matches the tested archive. [Previous checks](https://github.com/deveshsangwan/html-inbox/blob/c73630197b7beb57b021c9b30b835d0b80e7e9ed/docs/performance/95-worker-scheduling.md#focused-validation)
+at `93ef3a3` matches that tested archive. [Previous checks](https://github.com/deveshsangwan/html-inbox/blob/c73630197b7beb57b021c9b30b835d0b80e7e9ed/docs/performance/95-worker-scheduling.md#focused-validation)
 retain the separate 250, 252 and 253 test results and earlier controls.
 
 ## Measurement scope
