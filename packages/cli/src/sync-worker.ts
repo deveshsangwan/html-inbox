@@ -1,3 +1,4 @@
+import type { SyncLedger } from "./sync-ledger";
 import { isRouteDue } from "./sync-ledger-policy";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
@@ -115,6 +116,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   let lastWall = wallNow();
   let lastMonotonic = monotonicNow();
   let lastBackgroundPass = lastMonotonic;
+  let unrecordedRoutes = new Map<string, number>();
   const controlToken = randomBytes(32).toString("base64url");
   const control = http.createServer({ maxHeaderSize: 8192, requestTimeout: 5000, headersTimeout: 5000, keepAliveTimeout: 1 }, (request, response) => {
     void handleControl(request, response);
@@ -157,7 +159,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     await files.replaceLedger(paths.record, record);
     process.on("SIGTERM", onSignal);
     process.on("SIGINT", onSignal);
-    timer = setInterval(() => { void tick().catch(fatalStop); }, 250);
+    timer = setInterval(tick, 250);
     options.testHooks?.onEvent?.({ type: "ready", processId: record.processId });
     kick();
     await releaseStartupExclusion();
@@ -255,22 +257,8 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
   function kick() {
     if (!draining && !closing) {
-      draining = Promise.resolve().then(drain).catch(async () => {
-        // The failing admission already consumed its wake. Preserve newer requests.
-        for (const ticket of tickets.values()) {
-          if (ticket.state === "running" || ticket.state === "queued") {
-            ticket.state = "complete";
-            ticket.error = "worker-pass-failed";
-          }
-        }
-
-        try {
-          await store.recordWorkerRun(Date.now(), "worker-pass-failed");
-        } catch {
-          // Shutdown awaits this drain; initiating it here must not await it.
-          fatalStop();
-        }
-      }).finally(() => {
+      // Observe rejection once per flight, even if many interval callbacks join it.
+      draining = Promise.resolve().then(drain).catch(fatalStop).finally(() => {
         draining = undefined;
         if (!closing && ([...tickets.values()].some((entry) => entry.state === "queued") || backgroundRequested || observationRequested)) {
           kick();
@@ -280,7 +268,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   }
 
   async function drain() {
-    let lastWasBackground = false;
+    let preferTicket = true;
     while (!closing) {
       if (observationRequested) {
         observationRequested = false;
@@ -290,7 +278,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       }
 
       // Alternate when both kinds of work stay ready.
-      const ticket: RunTicket | undefined = !backgroundRequested || lastWasBackground
+      const ticket: RunTicket | undefined = !backgroundRequested || preferTicket
         ? [...tickets.values()].find((entry) => entry.state === "queued")
         : undefined;
       if (!ticket && !backgroundRequested) {
@@ -298,123 +286,161 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       }
 
       // Consume this wake before admission. Wakes received during the pass coalesce.
-      lastWasBackground = !ticket;
+      preferTicket = !ticket;
       if (!ticket) backgroundRequested = false;
 
-      const ledger = await assertManagedLifecycle(home);
-      if (closing || ticket?.state === "cancelled") {
-        continue;
-      }
-
-      if (!ledger || ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
-        requestClose();
-        return;
-      }
-
-      if (ticket && ticket.deadlineAt <= Date.now()) {
-        ticket.state = "complete";
-        continue;
-      }
-
-      const config = ledger.runtime?.config ?? defaultRuntimeConfig();
-      if (ledger.worker.retryPaused || !ticket && !ledger.worker.enabled) {
-        if (ticket) {
+      try {
+        await runPass(ticket);
+      } catch {
+        if (ticket && ticket.state !== "cancelled") {
           ticket.state = "complete";
-          ticket.error = ledger.worker.retryPaused ? "retries-paused" : "worker-disabled";
+          ticket.error = "worker-pass-failed";
         }
 
-        continue;
-      }
-
-      if (ticket) {
-        ticket.state = "running";
-      }
-
-      const deadlineAt = Math.min(ticket?.deadlineAt ?? Date.now() + config.timings.passMs, Date.now() + config.timings.passMs);
-      const routeIds = ticket?.routeIds ?? Object.values(ledger.routes).filter((route) => route.state === "active" || route.state === "reconnecting").map((route) => route.id);
-      options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
-      for (const routeId of routeIds) {
-        if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
-          break;
-        }
-
-        const latest = await store.snapshot();
-        if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
-          break;
-        }
-
-        if (latest.storageIncarnation !== record?.storageIncarnation || (latest.runtime?.revision ?? 0) !== record?.configRevision) {
-          requestClose();
-          return;
-        }
-
-        const route = latest.routes[routeId];
-        if (!route || latest.worker.retryPaused || !ticket && !latest.worker.enabled || route.state !== "active" && route.state !== "reconnecting") {
-          continue;
-        }
-
-        if (!isRouteDue(latest, route, Date.now())) {
-          continue;
-        }
-
-        const credentials = await resolveRuntimeCredentials(latest.runtime?.config ?? defaultRuntimeConfig(), [route]);
-        if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
-          break;
-        }
-
-        if (credentials.unavailableRouteIds.includes(routeId)) {
-          await store.recordRouteRun(routeAuthorization(route), "runtime-credential-unavailable", true);
-          if (ticket) {
-            ticket.error = "runtime-credential-unavailable";
-          }
-
-          continue;
-        }
-
-        const controller = new AbortController();
-        const abortRoute = () => controller.abort(new Error("Worker route attempt cancelled"));
-        stopController.signal.addEventListener("abort", abortRoute, { once: true });
-        ticket?.controller.signal.addEventListener("abort", abortRoute, { once: true });
-        if (stopController.signal.aborted || ticket?.controller.signal.aborted) {
-          abortRoute();
-        }
-
-        const signal = controller.signal;
-        const done = reconcileSyncRoutes({ store, peerId: latest.inboxId, credentials, routeIds: [routeId], signal, deadlineAt,
-          deadlineMs: config.timings.passMs, requestMs: Math.min(ticket?.requestMs ?? config.timings.requestMs, Math.max(1, deadlineAt - Date.now())),
-          retryMinMs: 1000, retryMaxMs: 300_000, maxAttempts: 20 }).then(async (result) => {
-          ticket?.routes.push(...result.routes);
-          const routeResult = result.routes[0];
-          if (routeResult && routeResult.status !== "aborted" && !signal.aborted) {
-            await store.recordRouteRun(routeAuthorization(route), routeResult.lastError, routeResult.status === "blocked");
-          }
-        });
-        current = { routeId, controller, done };
-        try {
-          await done;
-        } catch {
-          if (ticket) {
-            ticket.error = signal.aborted ? "cancelled" : "worker-pass-failed";
-          }
-        } finally {
-          stopController.signal.removeEventListener("abort", abortRoute);
-          ticket?.controller.signal.removeEventListener("abort", abortRoute);
-          current = undefined;
-        }
-      }
-
-      await store.recordWorkerRun(Date.now(), ticket?.error ?? null);
-      if (!ticket) {
-        // A route-specific ticket cannot postpone periodic custody checks on other routes.
-        lastBackgroundPass = monotonicNow();
-      }
-
-      if (ticket && ticket.state === "running") {
-        ticket.state = "complete";
+        // Failure persistence belongs to the drain. If it fails too, stop the worker.
+        await store.recordWorkerRun(Date.now(), "worker-pass-failed");
+        if (!ticket) lastBackgroundPass = monotonicNow();
       }
 
       pruneExpiredTickets(Date.now());
     }
+  }
+
+  async function runPass(ticket: RunTicket | undefined) {
+    const ledger = await assertManagedLifecycle(home);
+    if (closing || ticket?.state === "cancelled") {
+      return;
+    }
+
+    if (!ledger || ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
+      requestClose();
+      return;
+    }
+
+    if (ticket && ticket.deadlineAt <= Date.now()) {
+      ticket.state = "complete";
+      ticket.error = "deadline-expired";
+      return;
+    }
+
+    const config = ledger.runtime?.config ?? defaultRuntimeConfig();
+    if (ledger.worker.retryPaused || !ticket && !ledger.worker.enabled) {
+      if (ticket) {
+        ticket.state = "complete";
+        ticket.error = ledger.worker.retryPaused ? "retries-paused" : "worker-disabled";
+      }
+
+      return;
+    }
+
+    if (ticket) {
+      ticket.state = "running";
+    } else {
+      observeNewRoutes(ledger);
+    }
+
+    const deadlineAt = Math.min(ticket?.deadlineAt ?? Date.now() + config.timings.passMs, Date.now() + config.timings.passMs);
+    const routeIds = ticket?.routeIds ?? Object.values(ledger.routes).filter((route) => route.state === "active" || route.state === "reconnecting").map((route) => route.id);
+    options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
+    for (const routeId of routeIds) {
+      if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
+        break;
+      }
+
+      const latest = await store.snapshot();
+      if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
+        break;
+      }
+
+      if (latest.storageIncarnation !== record?.storageIncarnation || (latest.runtime?.revision ?? 0) !== record?.configRevision) {
+        requestClose();
+        return;
+      }
+
+      const route = latest.routes[routeId];
+      if (!route || latest.worker.retryPaused || !ticket && !latest.worker.enabled || route.state !== "active" && route.state !== "reconnecting") {
+        continue;
+      }
+
+      if (!isRouteDue(latest, route, Date.now())) {
+        continue;
+      }
+
+      const credentials = await resolveRuntimeCredentials(latest.runtime?.config ?? defaultRuntimeConfig(), [route]);
+      if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
+        break;
+      }
+
+      if (credentials.unavailableRouteIds.includes(routeId)) {
+        await store.recordRouteRun(routeAuthorization(route), "runtime-credential-unavailable", true);
+        unrecordedRoutes.delete(routeId);
+        if (ticket) {
+          ticket.error = "runtime-credential-unavailable";
+        }
+
+        continue;
+      }
+
+      const controller = new AbortController();
+      const abortRoute = () => controller.abort(new Error("Worker route attempt cancelled"));
+      stopController.signal.addEventListener("abort", abortRoute, { once: true });
+      ticket?.controller.signal.addEventListener("abort", abortRoute, { once: true });
+      if (stopController.signal.aborted || ticket?.controller.signal.aborted) {
+        abortRoute();
+      }
+
+      const signal = controller.signal;
+      const done = reconcileSyncRoutes({ store, peerId: latest.inboxId, credentials, routeIds: [routeId], signal, deadlineAt,
+        deadlineMs: config.timings.passMs, requestMs: Math.min(ticket?.requestMs ?? config.timings.requestMs, Math.max(1, deadlineAt - Date.now())),
+        retryMinMs: 1000, retryMaxMs: 300_000, maxAttempts: 20 }).then(async (result) => {
+        ticket?.routes.push(...result.routes);
+        const routeResult = result.routes[0];
+        if (routeResult && routeResult.status !== "aborted" && !signal.aborted) {
+          await store.recordRouteRun(routeAuthorization(route), routeResult.lastError, routeResult.status === "blocked");
+          unrecordedRoutes.delete(routeId);
+        }
+      });
+      current = { routeId, controller, done };
+      try {
+        await done;
+      } catch {
+        if (ticket) {
+          ticket.error = signal.aborted ? "cancelled" : "worker-pass-failed";
+        }
+      } finally {
+        stopController.signal.removeEventListener("abort", abortRoute);
+        ticket?.controller.signal.removeEventListener("abort", abortRoute);
+        current = undefined;
+      }
+    }
+
+    await store.recordWorkerRun(Date.now(), ticket?.error ?? null);
+    if (!ticket) {
+      // A route-specific ticket cannot postpone periodic custody checks on other routes.
+      lastBackgroundPass = monotonicNow();
+    }
+
+    if (ticket && ticket.state === "running") {
+      ticket.state = "complete";
+    }
+  }
+
+  // An aborted first attempt may leave no retry record. Discover that revision
+  // once, then let explicit wakes, durable deadlines and periodic repair drive it.
+  function observeNewRoutes(ledger: SyncLedger) {
+    const current = new Map<string, number>();
+    let discovered = false;
+    for (const route of Object.values(ledger.routes)) {
+      if (ledger.routeRetries[route.id] || (route.state !== "active" && route.state !== "reconnecting")) {
+        continue;
+      }
+
+      current.set(route.id, route.revision);
+      if (unrecordedRoutes.get(route.id) !== route.revision) discovered = true;
+    }
+
+    unrecordedRoutes = current;
+    return discovered;
   }
 
   async function observeSchedule() {
@@ -434,7 +460,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       }
 
       const reconcileMs = ledger.runtime?.config.timings.reconcileMs ?? defaultRuntimeConfig().timings.reconcileMs;
-      if (monotonicNow() - lastBackgroundPass >= reconcileMs || hasDueWorkerRetry(ledger, wallNow())) {
+      if (observeNewRoutes(ledger) || monotonicNow() - lastBackgroundPass >= reconcileMs || hasDueWorkerRetry(ledger, wallNow())) {
         backgroundRequested = true;
       }
     } catch {

@@ -10,6 +10,7 @@ import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 import { createSyncIngestionServer } from "./sync-http-server";
 import * as lifecycle from "./sync-lifecycle";
 import type { RouteAuthorization, SyncRoute } from "./sync-model";
+import { routeAuthorization } from "./sync-reconciliation";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { ManagedSyncStore } from "./sync-store";
@@ -145,8 +146,55 @@ async function caughtUpFixture(t: TestContext) {
     return { worker, writer, advance, observation };
   }
 
-  return { home, source, retain, start };
+  return { home, source, route, start };
 }
+
+test("a new attempt without retry state waits for periodic recovery after expiry or admission failure", { timeout: 30_000 }, async (t) => {
+  const f = await caughtUpFixture(t);
+  const config = (await f.source.snapshot()).runtime?.config;
+  assert.ok(config);
+  await f.source.configureRuntime({ ...config, timings: { ...config.timings, passMs: 3000 } });
+  const runtime = await f.start("paused");
+  await runtime.writer.retry(routeAuthorization(f.route));
+  await runtime.writer.setRetryPaused(false);
+
+  const open = ManagedSyncStore.prototype.openRouteAttempt;
+  let attempts = 0;
+  let expiries = 0;
+  const blocked = t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async function(this: ManagedSyncStore, ...args: Parameters<typeof open>) {
+    if (++attempts === 1) throw new Error("synthetic initial admission failure");
+
+    // Hold the outer attempt until reconciliation's own pass timer aborts it.
+    const signal = args[1];
+    assert.ok(signal);
+    if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    expiries += 1;
+    signal.throwIfAborted();
+    return open.apply(this, args);
+  });
+
+  await runtime.advance(250);
+  for (let expected = 1; expected <= 3; expected++) {
+    assert.equal(attempts, expected);
+    assert.equal(expiries, expected - 1);
+    const ledger = await f.source.snapshot();
+    assert.equal(ledger.routeRetries[f.route.id], undefined);
+    assert.deepEqual(ledger.outbox, {});
+    await runtime.advance(reconcileMs - 250);
+    assert.equal(attempts, expected, "a missing record must not trigger another attempt on every tick");
+    if (expected === 3) blocked.mock.restore();
+    await runtime.advance(250);
+  }
+
+  const recovered = await f.source.snapshot();
+  assert.equal(recovered.routeRetries[f.route.id].nextAttemptAt, 0);
+  assert.equal(recovered.routeRetries[f.route.id].lastError, null);
+  assert.equal(runtime.observation().passes, 4);
+  assert.equal(runtime.observation().gaps, 0);
+  await runtime.writer.retry(routeAuthorization(f.route));
+  await runtime.advance(250);
+  assert.equal(runtime.observation().passes, 5, "a new external reset is observed without an explicit wake");
+});
 
 for (const mode of ["paused", "disabled-before-admission"] as const) {
   test(`${mode} startup observes external enablement and periodic deadlines without wakes or clock gaps`, { timeout: 30_000 }, async (t) => {

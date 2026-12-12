@@ -9,7 +9,7 @@ export function hasDueWorkerRetry(ledger: SyncLedger, now: number): boolean {
     }
 
     const retry = ledger.routeRetries[route.id];
-    return !retry || retry.nextAttemptAt !== 0 || Object.values(ledger.outbox).some(entry =>
+    return !!retry?.nextAttemptAt || Object.values(ledger.outbox).some(entry =>
       entry.routeId === route.id && entry.revision === route.revision && entry.disposition === "pending" && entry.nextAttemptAt <= now);
   });
 }

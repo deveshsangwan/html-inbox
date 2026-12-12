@@ -339,6 +339,10 @@ test("slow ticks share one read and coalesce pending wakes into one pass", async
   const first = f.worker.tick();
   await entered.promise;
   const before = f.passes();
+  const reactions = t.mock.method(first, "catch");
+  for (let i = 0; i < 30; i++) t.mock.timers.tick(250);
+  assert.equal(reactions.mock.callCount(), 0, "the interval must not accumulate handlers on a pending flight");
+  reactions.mock.restore();
   const ticks = Array.from({ length: 30 }, () => f.worker.tick());
   assert.ok(ticks.every((tick) => tick === first));
   for (let wake = 0; wake < 30; wake += 1) f.worker.requestWake();
@@ -380,6 +384,50 @@ for (const failFirst of [false, true]) {
     assert.equal(admissions, 2);
   });
 }
+
+test("failed periodic admissions are paced, and a wake during error persistence is retained", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t);
+  const before = f.passes();
+  const admission = lifecycle.assertManagedLifecycle;
+  let attempts = 0;
+  t.mock.method(lifecycle, "assertManagedLifecycle", async (home: string) => {
+    if (++attempts <= 2) throw new Error("synthetic failed admission");
+
+    return admission(home);
+  });
+  const record = ManagedSyncStore.prototype.recordWorkerRun;
+  let failures = 0;
+  t.mock.method(ManagedSyncStore.prototype, "recordWorkerRun", async function(this: ManagedSyncStore, ...args: Parameters<typeof record>) {
+    if (args[1] === "worker-pass-failed" && ++failures === 2) f.worker.requestWake();
+
+    return record.apply(this, args);
+  });
+
+  await f.advance(30_000);
+  assert.equal(failures, 1);
+  await f.advance(29_750);
+  assert.equal(attempts, 1);
+  await f.advance(250);
+  assert.equal(failures, 2);
+  assert.equal(attempts, 3);
+  assert.equal(f.passes(), before + 1);
+  assert.equal((await f.store.snapshot()).worker.lastError, null);
+});
+
+test("a ticket wins an initial tie with a wake and the wake still runs", async (t) => {
+  const f = await fixture(t);
+  const states: string[] = [];
+  const record = ManagedSyncStore.prototype.recordWorkerRun;
+  t.mock.method(ManagedSyncStore.prototype, "recordWorkerRun", function(this: ManagedSyncStore, ...args: Parameters<typeof record>) {
+    states.push(f.worker.status().tickets[0].state);
+    return record.apply(this, args);
+  });
+
+  f.worker.requestWake();
+  f.worker.requestRun({ ticketId: randomUUID(), deadlineAt: Date.now() + 1000, requestMs: 100 });
+  await f.worker.tick();
+  assert.deepEqual(states, ["running", "complete"]);
+});
 
 test("shutdown joins a pending observation and refuses all later admission", async (t) => {
   const f = await fixture(t);
@@ -516,6 +564,7 @@ test("cancellation and ticket expiry during pending admission cannot start a pas
   assert.equal(f.passes(), 0);
   assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === cancelled)?.state, "cancelled");
   assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === expired)?.state, "complete");
+  assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === expired)?.error, "deadline-expired");
 });
 
 test("external retry state is observed on the next tick and durable backoff is respected", async (t) => {
@@ -661,7 +710,7 @@ test("retry hints preserve route backoff, blocked revisions and terminal history
   entry.disposition = "confirmed";
   assert.equal(hasDueWorkerRetry(ledger, 10_000), false, "healthy caught-up routes wait for periodic repair");
   delete ledger.routeRetries[route.id];
-  assert.equal(hasDueWorkerRetry(ledger, 0), true, "new external routes need an initial pass without an outbox");
+  assert.equal(hasDueWorkerRetry(ledger, 0), false, "a missing retry record is not a recurring deadline");
   ledger.routes[route.id].state = "detached";
   assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
 });
