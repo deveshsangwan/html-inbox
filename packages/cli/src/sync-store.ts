@@ -156,7 +156,7 @@ export class ManagedSyncStore {
   }
 
   async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>,
-    { signal, maximumDocumentBytes = SYNC_LIMITS.htmlBytes }: { signal?: AbortSignal; maximumDocumentBytes?: number } = {}): Promise<T> {
+    signal?: AbortSignal, maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<T> {
     let checked: { bytes: Buffer; ledger: SyncLedger; recordsByLocalId: Map<string, ManagedRecord> } | undefined;
 
     const snapshot = () => this.readSnapshot(async () => {

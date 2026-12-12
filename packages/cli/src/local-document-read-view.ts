@@ -15,7 +15,7 @@ export async function withLocalDocumentReadView<T>(
 
   if (await ManagedSyncStore.isEnrolled(home)) {
     // An already admitted adapter read must finish even if cancellation arrives before its store read.
-    return new ManagedSyncStore(home).withReadView(run, { maximumDocumentBytes });
+    return new ManagedSyncStore(home).withReadView(run, undefined, maximumDocumentBytes);
   }
 
   return run();
