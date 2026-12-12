@@ -556,25 +556,57 @@ test("mutation locks coordinate deleters in separate processes", { timeout: 5000
 });
 
 test("a directory replacement while waiting for the deletion lock is preserved", async (t) => {
+  await checkDirectoryReplacement(t, false);
+});
+
+test("Windows preserves a replacement whose file ID rounds to the selected ID", { skip: process.platform !== "win32" }, async (t) => {
+  await checkDirectoryReplacement(t, true);
+});
+
+async function checkDirectoryReplacement(t: TestContext, simulateRoundedIds: boolean) {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);
   const saved = path.join(await temporaryHome(t), "saved");
   const lockPath = documentLockPath(fixture);
   const originalOpen = fs.open;
+  let replaced = false;
+
+  if (simulateRoundedIds) {
+    // Keep the real replacement and change only the IDs reported for these two directories.
+    const selectedId = 2n ** 53n;
+    const replacementId = selectedId + 1n;
+    assert.equal(Number(selectedId), Number(replacementId));
+    const originalLstat = fs.lstat;
+
+    t.mock.method(fs, "lstat", async (...args: Parameters<typeof originalLstat>) => {
+      const info = await originalLstat(...args);
+
+      const inQuarantine = replaced && info.isDirectory() && path.dirname(String(args[0])) === fixture.trashDirectory;
+
+      if (args[0] === fixture.documentDirectory || inQuarantine) {
+        const id = replaced ? replacementId : selectedId;
+        info.ino = typeof info.ino === "bigint" ? id : Number(id);
+      }
+
+      return info;
+    });
+  }
 
   t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
     if (args[0] === lockPath && args[1] === "wx") {
       await fs.rename(fixture.documentDirectory, saved);
       await fs.cp(saved, fixture.documentDirectory, { recursive: true });
+      replaced = true;
     }
 
     return originalOpen(...args);
   });
 
   await assert.rejects(deleter(fixture.metadata.id), /Document (directory|files) changed during deletion/);
+  assert.equal(replaced, true);
   assert.deepEqual(await fs.readFile(path.join(fixture.documentDirectory, "metadata.json")), await fs.readFile(path.join(saved, "metadata.json")));
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
-});
+}
 
 test("an abandoned lock is preserved for explicit offline recovery", async (t) => {
   const fixture = await deletionFixture(t);

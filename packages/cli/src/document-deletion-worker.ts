@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { constants, type BigIntStats, type Stats } from "node:fs";
 import { lstat, open, readdir, rename, rm, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -136,8 +136,8 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     await checkStorageIdentity(storage);
 
     // On Windows a competing directory scan or metadata handle can prevent quarantine.
-    // Remember the selected directory across the lock wait without opening its contents.
-    const selectedDirectory = process.platform === "win32" ? await lstat(documentDirectory) : undefined;
+    // Windows file IDs can exceed the safe integer range. Keep the exact selection local to this worker.
+    const selectedDirectory = process.platform === "win32" ? await lstat(documentDirectory, { bigint: true }) : undefined;
 
     if (selectedDirectory) {
       hasRequestedLock = true;
@@ -146,13 +146,11 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
       if (!releaseLock) {
         return null;
       }
+
+      await checkSelectedDirectory(documentDirectory, selectedDirectory);
     }
 
     entries = await inspectDocumentTree(documentDirectory);
-
-    if (selectedDirectory) {
-      assertSameIdentity(entries[0].info, selectedDirectory, "Document directory changed during deletion");
-    }
 
     const html = entries.find((entry) => entry.name === "index.html" && entry.info.isFile());
     const record = entries.find((entry) => entry.name === "metadata.json" && entry.info.isFile());
@@ -198,6 +196,11 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     }
 
     await checkDocumentSnapshot(documentDirectory, entries);
+
+    if (selectedDirectory) {
+      await checkSelectedDirectory(documentDirectory, selectedDirectory);
+    }
+
     await checkStorageIdentity(storage);
     await rename(documentDirectory, quarantineDirectory);
   } catch (error) {
@@ -418,6 +421,14 @@ async function checkDocumentLockOwner(lockPath: string, displayLockPath: string)
     }
 
     throw new Error(`Cannot verify document deletion lock at ${displayLockPath}. Stop HTML Inbox viewers, hubs, and CLI deletion commands; confirm no deletion is running, then remove only this lock file and retry.`, { cause: error });
+  }
+}
+
+async function checkSelectedDirectory(directory: string, selected: BigIntStats) {
+  const current = await lstat(directory, { bigint: true });
+
+  if (current.dev !== selected.dev || current.ino !== selected.ino) {
+    throw new Error("Document directory changed during deletion");
   }
 }
 
