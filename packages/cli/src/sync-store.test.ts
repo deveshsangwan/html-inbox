@@ -440,23 +440,33 @@ test("a receipt left pending by the old two-commit writer still needs one confir
 test("acknowledgement batches reject invalid bindings without partially retiring valid siblings", async (t) => {
   const f = await acknowledgementFixture(t);
   const receipt = f.receipts[1];
-  const invalid = [
-    { ...receipt, routeId: randomUUID() },
-    { ...receipt, revision: receipt.revision + 1 },
-    { ...receipt, receiverInboxId: randomUUID() },
-    { ...receipt, destinationInboxId: randomUUID() },
-    { ...receipt, fingerprint: "0".repeat(64) },
-    { ...receipt, disposition: "deleted" },
-    { ...receipt, disposition: "superseded" },
-    { ...receipt, disposition: "unknown" },
-    { ...receipt, originState: { ...receipt.originState, signature: Buffer.alloc(64).toString("base64url") } },
-  ];
   const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
   const bytes = await readFile(ledgerPath);
-  for (const value of invalid) {
-    await assert.rejects(f.source.store.acknowledgeBatch(f.auth, [f.receipts[0], value]));
+  async function rejectLast(value: unknown, reason: RegExp) {
+    await assert.rejects(f.source.store.acknowledgeBatch(f.auth, [f.receipts[0], value]), reason);
     assert.deepEqual(await readFile(ledgerPath), bytes);
   }
+
+  // These malformed receipts fail during parsing, before any sibling can be applied.
+  await rejectLast({ ...receipt, fingerprint: "0".repeat(64) }, /Receipt state fingerprint conflict/);
+  await rejectLast({ ...receipt, disposition: "deleted" }, /Receipt disposition conflicts/);
+  await rejectLast({ ...receipt, disposition: "unknown" }, /Unsupported enum value/);
+
+  // These parse successfully and fail under the lock after the first valid receipt.
+  for (const binding of [{ routeId: randomUUID() }, { revision: receipt.revision + 1 },
+    { receiverInboxId: randomUUID() }, { destinationInboxId: randomUUID() }]) {
+    await rejectLast({ ...receipt, ...binding }, /Receipt receiver or route binding conflict/);
+  }
+
+  await rejectLast({ ...receipt, disposition: "superseded" }, /Superseded live state/);
+  const state = receipt.originState;
+  const forged = { ...state, signature: Buffer.alloc(64).toString("base64url") };
+  await rejectLast({ ...receipt, originState: forged }, /Origin signature verification failed/);
+
+  const privateKey = await readFile(path.join(f.source.home, "sync", `owner-${state.originInboxId}.pem`), "utf8");
+  const deleted = signOriginState({ ...state, state: "deleted", version: state.version + 1 }, privateKey);
+  await rejectLast({ ...receipt, originState: deleted, fingerprint: stateFingerprint(deleted), disposition: "deleted" },
+    /does not acknowledge the current queued state/);
 
   for (const auth of [{ ...f.auth, routeId: randomUUID() }, { ...f.auth, revision: 2 }, { ...f.auth, peerId: randomUUID() },
     { ...f.auth, sourceInboxId: randomUUID() }, { ...f.auth, destinationInboxId: randomUUID() }]) {
@@ -464,9 +474,10 @@ test("acknowledgement batches reject invalid bindings without partially retiring
     assert.deepEqual(await readFile(ledgerPath), bytes);
   }
 
-  for (const values of [null, [], Array(SYNC_LIMITS.manifestPage + 1).fill(receipt)]) {
+  // The malformed first member must not be parsed before the size check.
+  const fullPage = Array.from({ length: SYNC_LIMITS.manifestPage }, () => receipt);
+  for (const values of [null, [], [receipt, ...fullPage], [null, ...fullPage]]) {
     await assert.rejects(f.source.store.acknowledgeBatch(f.auth, values), /batch requires/);
-    // Bare receipts are invalid holdings members. Reject an oversized page before inspecting any member.
     await assert.rejects(f.source.store.acknowledgeHoldings(f.auth, receipt.storageIncarnation, values), /batch requires/);
     assert.deepEqual(await readFile(ledgerPath), bytes);
   }
