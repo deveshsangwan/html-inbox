@@ -1,0 +1,90 @@
+TAP version 13
+# Subtest: private file removed after inspection still reports ENOENT
+not ok 1 - private file removed after inspection still reports ENOENT
+  ---
+  duration_ms: 8.750756
+  type: 'test'
+  location: '/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:49:29'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    code: 'ENOENT'
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:51:9)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+  ...
+# Subtest: private file replaced after inspection still repairs the replacement
+not ok 2 - private file replaced after inspection still repairs the replacement
+  ---
+  duration_ms: 5.775786
+  type: 'test'
+  location: '/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:54:29'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    511 !== 384
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 384
+  actual: 511
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:60:26)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: private directory removed after inspection still reports ENOENT
+not ok 3 - private directory removed after inspection still reports ENOENT
+  ---
+  duration_ms: 3.012757
+  type: 'test'
+  location: '/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:49:29'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    code: 'ENOENT'
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:51:9)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+# Subtest: private directory replaced after inspection still repairs the replacement
+not ok 4 - private directory replaced after inspection still repairs the replacement
+  ---
+  duration_ms: 2.706717
+  type: 'test'
+  location: '/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:54:29'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    511 !== 448
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 448
+  actual: 511
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/hi92-dec12.gbzmynJh/current/packages/cli/dist/private-storage.test.js:60:26)
+    async Test.run (node:internal/test_runner/test:1389:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 0
+# fail 4
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 100.698475
