@@ -77,22 +77,46 @@ async function recordWorkerWindows({ worker, readWorker, passCount, samples, rec
   }
 }
 
+const ioFields = ['rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'];
+
+async function readIo() {
+  const snapshot = await fs.readFile('/proc/self/io', 'utf8');
+  const counters = Object.fromEntries(snapshot.trim().split('\n').map(line => line.split(': ')));
+
+  for (const field of ioFields) {
+    counters[field] = Number(counters[field]);
+    assert.ok(Number.isSafeInteger(counters[field]), `missing or invalid /proc/self/io counter: ${field}`);
+  }
+  return counters;
+}
+
+function ioDifference(before, after) {
+  return Object.fromEntries(ioFields.map(field => [field, after[field] - before[field]]));
+}
+
 async function main() {
   const [mode, root, countValue, sizeValue, samplesValue, shape = 'text', candidate] = process.argv.slice(2);
   const count = Number(countValue), size = Number(sizeValue), samples = Number(samplesValue);
   const record = async (label, operation) => {
-    const ioBefore = await fs.readFile('/proc/self/io', 'utf8');
+    const ioBefore = await readIo();
     const cpu = process.cpuUsage();
     const start = performance.now();
+
     const result = await operation();
+
     const elapsed = performance.now() - start;
     const used = process.cpuUsage(cpu);
-    const ioAfter = await fs.readFile('/proc/self/io', 'utf8');
-    const ioValue = (text, key) => Number(text.match(new RegExp(`^${key}: (\\d+)$`, 'm'))?.[1] ?? 0);
-    const io = Object.fromEntries(['rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'].map(key => [key, ioValue(ioAfter, key) - ioValue(ioBefore, key)]));
+    const ioAfter = await readIo();
+
     const name = typeof label === 'function' ? label(result) : label;
-    console.log(JSON.stringify({ label: ['viewer', 'worker'].includes(mode) ? `${name}/${count}` : name, io, wall_ms: elapsed, cpu_ms: (used.user + used.system) / 1000,
-      rss_bytes: process.memoryUsage().rss, ...result }));
+    console.log(JSON.stringify({
+      label: ['viewer', 'worker'].includes(mode) ? `${name}/${count}` : name,
+      io: ioDifference(ioBefore, ioAfter),
+      wall_ms: elapsed,
+      cpu_ms: (used.user + used.system) / 1000,
+      rss_bytes: process.memoryUsage().rss,
+      ...result,
+    }));
     return result;
   };
 
@@ -130,8 +154,10 @@ async function main() {
       { instanceId: 'benchmark', processId: 'benchmark', protocolVersion: 1, pid: process.pid });
     await closeAfter(async () => {
       await record('viewer/idle', async () => { await delay(1000); return { interval_ms: 1000 }; });
-      for (let i = 0; i < samples; i++) {
-        await record('viewer/index', async () => {
+
+      // Keep each endpoint's first use separate from the requested subsequent samples.
+      for (let i = 0; i <= samples; i++) {
+        await record(i === 0 ? 'viewer/first-index' : 'viewer/index', async () => {
           const response = await fetch(server.urls[0] + '/');
           assert.equal(response.status, 200);
           const body = await response.text();
@@ -143,7 +169,7 @@ async function main() {
         // Rotate documents across samples; expected bytes are built before timing starts.
         const id = `bench-${String(i % count).padStart(5, '0')}`;
         const expected = Buffer.from(html(size, 'text', id));
-        await record('viewer/content', async () => {
+        await record(i === 0 ? 'viewer/first-content' : 'viewer/content', async () => {
           const response = await fetch(`${server.urls[0]}/documents/${id}/content`);
           assert.equal(response.status, 200);
           assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);

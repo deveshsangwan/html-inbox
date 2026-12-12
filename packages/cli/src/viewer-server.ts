@@ -335,7 +335,7 @@ export async function startViewerLifecycle(
     try {
       await startup;
       if (closing) {
-        await closing;
+        // Rollback joins the shared shutdown and preserves both causes if it fails.
         throw new Error("Viewer startup interrupted before readiness");
       }
 

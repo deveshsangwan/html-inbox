@@ -45,6 +45,9 @@ command = sys.argv[2] if len(sys.argv) > 2 else ''
 
 # Completes the `cli --counts 0` workload: version, seed, an empty list and a minimal empty-library export.
 SUCCEEDING = '''
+if command == '--version':
+    with open('packages/cli/package.json') as package:
+        print(json.load(package)['version'])
 if command == 'seed' and LOCK_FIXTURES:
     locked = os.path.join(os.environ['TMPDIR'], 'locked')
     os.makedirs(locked)
@@ -309,12 +312,21 @@ class RunnerTests(unittest.TestCase):
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertTrue(all(row['wall_ms'] > 0 and row['exit_code'] == 0 for row in rows if 'wall_ms' in row))
         self.assertEqual({row['label']: row['behavior'] for row in rows if 'wall_ms' in row},
-                         {'control/spawn-floor': 'none', 'cli/version': 'none', 'setup/0': 'passed: helper output',
+                         {'control/spawn-floor': 'none', 'cli/version': 'passed', 'setup/0': 'passed: helper output',
                           'cli/list/0': 'passed', 'cli/export/0': 'passed'})
         self.assertTrue(all(row['runner_peak_rss_kib_at_spawn'] > 0 for row in rows if 'wall_ms' in row))
         environment = json.loads((output / 'environment.json').read_text())
         self.assertGreater(environment['runner_peak_rss_kib_before_workloads'], 0)
         self.assertEqual(len(environment['fingerprints']['node_sha256']), 64)
+
+    def test_empty_or_wrong_cli_version_fails(self):
+        for name, scenario in [('silent', ''), ('wrong', 'print("unexpected version")')]:
+            with self.subTest(name=name):
+                output = self.root / name
+                self.assert_failed_cleanly(self.start(scenario, 10, output), output)
+                failure = self.failures(output)[0]
+                self.assertEqual(failure['label'], 'cli/version')
+                self.assertIn('package version', failure['error'])
 
     def test_failed_behavior_check_is_recorded(self):
         output = self.root / 'results'
@@ -339,6 +351,20 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(failure['label'], 'cli/export/0')
                 self.assertIn('BehaviorCheckError', failure['error'])
                 self.assertIn(expected_error, failure['error'])
+
+    def test_inconsistent_manifest_and_modified_file_fail(self):
+        cases = [('stored', "Path(out, 'i/capability/snapshot-manifest.json').write_text('{}')",
+                  'stored manifest mismatch'),
+                 ('digest', "Path(out, 'i/capability/assets/viewer.js').write_bytes(b'edit')",
+                  'size or hash mismatch')]
+        for name, mutation, message in cases:
+            with self.subTest(name=name):
+                output = self.root / name
+                scenario = SUCCEEDING + '\n    ' + mutation
+                self.assert_failed_cleanly(self.start(scenario, 10, output), output)
+                failure = self.failures(output)[0]
+                self.assertEqual(failure['label'], 'cli/export/0')
+                self.assertIn(message, failure['error'])
 
     def test_success_exit_with_incomplete_or_malformed_operations_fails(self):
         partial = json.dumps(dict(label='viewer/idle/0', wall_ms=1000, cpu_ms=1, rss_bytes=1024))

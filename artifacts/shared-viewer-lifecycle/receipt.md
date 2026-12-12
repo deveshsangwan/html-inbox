@@ -39,6 +39,13 @@ The outer inventory check exited 1 after all five commands passed. The Linux sub
 | Retained Chromium file | `8a39d2abd3999ab73c34db2476849cddf303ce389b35826850f9a700589b4a90` |
 | Separate cleanup receipt | `c4e116243fc427792e73e7f62497695a9071ac89ea3fd19e99e195f7859f30b4` |
 
+## Review boundaries
+
+- A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock, so a stranded lock remains outside its coverage.
+- Fixture teardown waits for acquisition to settle. A permanently hung operation can keep the hook pending. An acquisition rejection conservatively retains its directory even if the other resources close cleanly. Owned close shares the native reader-close shutdown reason.
+- The earlier `329a90b` runner recorded joined children without counting forced termination. The `b7f89aa` runner recorded an empty forced-termination list.
+- [Ubuntu Node 20 shard 1/2 at e02be01](https://github.com/deveshsangwan/html-inbox/actions/runs/48961735013/job/150592272349) timed out observing the viewer finalization marker. The parent budget begins after launch, while the child's 5,000 ms foreground budget starts at durable commit. The marker requires real viewer readiness, a confirmed delivery lookup, and marker publication. The failing log leaves the missing or delayed step unresolved.
+
 ## Historical evidence
 
 - The [original ordering regression and candidate qualification](https://github.com/deveshsangwan/html-inbox/blob/075cf84fa1959afbb27565f4048b025031415466/artifacts/shared-viewer-lifecycle/qualification.md) document the first red and green. The [complete archive](https://github.com/deveshsangwan/html-inbox/tree/075cf84fa1959afbb27565f4048b025031415466/artifacts/shared-viewer-lifecycle) contains all 131 historical files, including raw log archives, checksums, runners and independent review dispositions.

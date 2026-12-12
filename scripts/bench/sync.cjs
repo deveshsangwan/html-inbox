@@ -238,4 +238,4 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
   for (const cleanup of cleanups.reverse()) await cleanup();
 }
 
-module.exports = { runSync };
+module.exports = { runSync, assertReceived };
