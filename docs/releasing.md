@@ -63,9 +63,10 @@ The normal release path is the [GitHub publishing workflow](#publish-with-github
 
 Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
-Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Set three inputs first:
+Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Start with Node 24 on your path. Set four inputs first:
 - the reviewed release commit: the full SHA whose required checks passed;
 - its release branch;
+- the absolute directory containing the Node 20 and npm executables;
 - the policy tag: `latest`, or `node20` only for 0.7.x maintenance after 1.0.
 
 The subshell uses `set -e`, and every check whose failure matters runs as its own command. The procedure:
@@ -73,12 +74,13 @@ The subshell uses `set -e`, and every check whose failure matters runs as its ow
 1. Clones the canonical repository into a private temporary directory, checks out the reviewed commit, and confirms that it is the branch's current tip.
 2. Runs that commit's policy, which reads the current npm `latest` itself.
 3. Installs the locked dependencies, packs, and records the archive's SHA-512.
-4. Runs smoke and a dry run, then shows the commit, version and tag and waits for your confirmation.
+4. Smoke-tests the same archive on Node 24 and 20, rechecks its digest after each run, performs a dry run, then shows the commit, version and tag and waits for your confirmation.
 5. Repeats the tip and policy checks, confirms the archive still has its recorded digest, and prints the release details before uploading. It verifies the public package from the same build directory.
 
 ```sh
 inbox_release_commit=<reviewed full commit SHA>
 inbox_release_branch=main
+inbox_node20_bin=<absolute path to the Node 20 bin directory>
 inbox_release_tag=<latest or node20>
 (
   set -eu
@@ -109,7 +111,15 @@ inbox_release_tag=<latest or node20>
   without_npm_session npm pack ./packages/cli --pack-destination "$build_directory"
   archive="$build_directory/html-inbox-${version}.tgz"
   tested_digest=$(archive_digest)
-  without_npm_session node scripts/package-smoke.mjs "$archive"
+  smoke_archive() (
+    actual_major=$(node -p 'process.versions.node.split(".")[0]')
+    test "$actual_major" = "$1"
+    without_npm_session node scripts/package-smoke.mjs "$archive"
+    smoke_digest=$(archive_digest)
+    test "$smoke_digest" = "$tested_digest"
+  )
+  smoke_archive 24
+  PATH="$inbox_node20_bin:$PATH" smoke_archive 20
   without_npm_session npm publish "$archive" --dry-run --ignore-scripts --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
   printf 'Type publish to release %s as %s from %s: ' "$version" "$inbox_release_tag" "$inbox_release_commit"
   read -r confirmation
@@ -137,6 +147,8 @@ Complete any npm authentication or 2FA challenge. Local publication does not cla
 ## Publish with GitHub Actions
 
 The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. The build job installs dependencies and runs tests without permission to request an identity token. It smoke-tests the same archive on Node 24 and Node 20 and checks its digest after each run. A separate publishing job on a fresh GitHub-hosted Linux runner uses Node.js 24 and `id-token: write`. It downloads the archive outside the checkout and compares its SHA-512 to the build job’s pre-smoke digest before publishing with scripts disabled. It needs no npm token secret.
+
+The first authorized dispatch will be the first end-to-end check of GitHub artifact transfer, identity exchange, publication and registry confirmation together. Local fixtures use a recording substitute for publication. Never dispatch this workflow as a test.
 
 The package owner must configure a trusted publisher once in [html-inbox package settings](https://www.npmjs.com/package/html-inbox/access). Use these exact values:
 
@@ -182,4 +194,4 @@ Compare `dist.integrity` with the tested archive's SHA-512 integrity. Confirm th
 
 If npm reports an error after uploading, query the exact version before retrying. If the branch has advanced, the tip check blocks the old run. Resolve the original upload status first. Any new publication requires a reviewed current tip with passing checks. A version that already exists cannot be overwritten or republished. Preserve the tested artifact and command output while determining whether the upload completed.
 
-npm may accept the upload before the version becomes publicly available. A missing version or tag, an older tag, a transport interruption, HTTP 408/429 or a server error can justify waiting for propagation. A redirect, denied request, malformed response, tag already ahead of the release, or mismatched package stops verification. The publish workflow allows five minutes in total for registry requests, response bodies and retry waits. It compares the public package name, version and SHA-512 integrity with the verified archive and checks the selected dist-tag's exact version string. If verification times out after a successful upload, check the registry again; do not rerun publication just to repeat verification.
+npm may accept the upload before the version becomes publicly available. A missing version or tag, an older tag, a transport interruption, HTTP 408/429 or a server error can justify waiting for propagation. A redirect, denied request, malformed response, tag already ahead of the release, or mismatched package stops verification. Each verification attempt allows up to 30 seconds for the manifest and tag responses, including their bodies. The publish workflow allows five minutes in total for all attempts and retry waits. It compares the public package name, version and SHA-512 integrity with the verified archive and checks the selected dist-tag's exact version string. If verification times out after a successful upload, check the registry again; do not rerun publication just to repeat verification.

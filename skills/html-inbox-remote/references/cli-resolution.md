@@ -1,6 +1,6 @@
 # Resolve the CLI
 
-The planned 0.7.x line keeps Node >=20. Version 0.7.0 is unpublished. If an installed development build reports a stable 0.7.x version, this resolver probes `npx --yes html-inbox@0.5.0 --version` for ordinary library operations. Proceed only if that probe succeeds and returns `0.5.0`. The resolver checks versions only. Confirm the selected library is unenrolled from its known setup history or an explicit unenrolled result from a trusted, compatible CLI’s `sync status` for that same library. If it is enrolled or its status is uncertain, stop before using the fallback. The planned 1.x line requires Node >=24.19.0 after qualification. Stop before using this resolver on a modern prototype library. Runtime and format detection remain pending. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+The planned 0.7.x line keeps Node >=20. Version 0.7.0 is unpublished. Installed 0.7.x development builds currently select the verified 0.5.0 fallback. The planned 1.x line requires Node >=24.19.0 after qualification. Stop before using this resolver on a modern prototype library. Runtime and format detection remain pending. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
 
 Resolve once before the first command in an operation. A global CLI installation is optional. Installing or updating this skill changes agent instructions and resources; npm installation changes the executable. Keep those installers independent and run either installer only when the user chooses it.
 
@@ -13,6 +13,12 @@ The fallback uses the published and independently verified 0.5.0 package. It sup
 Check actual help before dispatching a feature-dependent command. For reader features, inspect the running reader or generated snapshot. A CLI version check does not prove that an existing viewer or snapshot has the copy dialog.
 
 Keep `HTML_INBOX_HOME`, `HTML_INBOX_NAME`, `HTML_INBOX_CATALOG_HOME`, `HTML_INBOX_PORT`, `HTML_INBOX_TAILSCALE_COMMAND`, and inherited authentication/environment settings unchanged for the check and every subsequent command. Preserve the selected library's `viewer-config.json`. Ordinary publish/start calls omit networking flags so the CLI retains saved exposure. A fallback does not authorize a destination or exposure change.
+
+## Before any library operation
+
+Run the resolver block by itself before issuing the first library command. Inspect the selected prefix in that shell. In Bash or zsh, use `printf '%s\n' "${inbox_cli[@]}"` and check for `npx`. In PowerShell, check whether `$inboxPrefix.Count` is nonzero.
+
+For every fallback selection, including a missing executable or an installed 0.7.x development build, confirm the selected library is unenrolled before proceeding. Use known setup history or an explicit unenrolled result from the trusted, compatible 0.6.x CLI that manages that same library. Use its `sync status` only if available and authorized. A rejected development build or the fallback cannot establish compatibility. If enrolled or uncertain, stop and report the need for a compatible CLI. The resolver checks versions only.
 
 ## Bash or zsh
 

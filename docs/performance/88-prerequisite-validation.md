@@ -1,5 +1,7 @@
 # Issue 88 prerequisite validation
 
+> Historical receipt for the revisions named below. See [PR #113](https://github.com/deveshsangwan/html-inbox/pull/113) for subsequent checks and open gates. The [December package and harness run](https://github.com/deveshsangwan/html-inbox/actions/runs/48965475898) passed after the [fixture correction](https://github.com/deveshsangwan/html-inbox/commit/81cd91cb613ab499156e8ed0a4debdb34f97cc6c). The earlier [periodic-session failure](https://github.com/deveshsangwan/html-inbox/actions/runs/48959502390/job/150585168393) remains a separate investigation under [PR #121](https://github.com/deveshsangwan/html-inbox/pull/121).
+
 Base: `099dcbd6378e3b6f73216966cfe9ea7f91ed5d8e`. Initial branch `perf/88-runtime` was clean. The validation below ran on candidate `157722a9649eb409852c4ed14936c983ff70afc9`; the reviewed revision was `8b9fbb4d1267a2157057966f29fa2ee52fd20494` and the final pre-integration head `1b2009132b8df184540c1990091fd1e9911dbb00`. No production CLI version, runtime, storage or wire change is included.
 
 Environment: Linux, Node v24.19.0, pnpm 11.7.0. This is a policy prerequisite, with no latency/CPU/memory improvement claim. It enables the separately measured compatibility and modern work in #87. No benchmark or full package/runtime matrix ran; #89 owns the first measurement slot.

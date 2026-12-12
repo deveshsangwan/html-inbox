@@ -1,5 +1,7 @@
 # Issue 88 integration receipt, 15 November 2026
 
+> Historical receipt for the revisions named below. See [PR #113](https://github.com/deveshsangwan/html-inbox/pull/113) for subsequent checks and open gates. The [December package and harness run](https://github.com/deveshsangwan/html-inbox/actions/runs/48965475898) passed after the [fixture correction](https://github.com/deveshsangwan/html-inbox/commit/81cd91cb613ab499156e8ed0a4debdb34f97cc6c). The earlier [periodic-session failure](https://github.com/deveshsangwan/html-inbox/actions/runs/48959502390/job/150585168393) remains a separate investigation under [PR #121](https://github.com/deveshsangwan/html-inbox/pull/121).
+
 Part of #88; [PR #113](https://github.com/deveshsangwan/html-inbox/pull/113). This is release-policy groundwork, with no optimization or new speedup claim. Runtime activation remains pending.
 
 ## Ancestry and resolution

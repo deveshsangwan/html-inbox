@@ -156,7 +156,7 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   assertNoOutput();
 
   registryMode = "malformed";
-  assert.match((await run()).stderr, /SyntaxError/);
+  assert.match((await run()).stderr, /SyntaxError: Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/);
   assertNoOutput();
 
   registryMode = "wrong-shape";
@@ -249,9 +249,25 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   const fixtures = `
     inbox_release_commit=reviewed
     inbox_release_branch=main
+    inbox_node20_bin="$fixture/node20"
     inbox_release_tag=latest
     mktemp() { echo "$fixture"; }
-    git() { if [ "$1" = rev-parse ]; then echo reviewed; fi; }
+    git() {
+      if [ "$1" = rev-parse ]; then
+        if [ "$scenario" = moved ] && [ "$2" = FETCH_HEAD ] && [ -n "\${confirmation-}" ]; then
+          echo advanced
+        else
+          echo reviewed
+        fi
+      fi
+    }
+    runtime_major() {
+      if [[ "$PATH" == "$inbox_node20_bin:"* ]] && [ "$scenario" != wrong-runtime ]; then
+        echo 20
+      else
+        echo 24
+      fi
+    }
     check_build_environment() {
       test "$npm_config_userconfig" = /dev/null
       test -z "\${NODE_AUTH_TOKEN-}\${NPM_TOKEN-}\${NPM_CONFIG_USERCONFIG-}"
@@ -259,12 +275,20 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     corepack() { check_build_environment; }
     node() {
       case "$1" in
-        -p) test "$PWD" = "$fixture/source" && echo 0.6.3 ;;
-        -e) echo digest ;;
-        scripts/release-policy.mjs) test "$EXPECTED_VERSION" = 0.6.3 ;;
+        -p)
+          test "$PWD" = "$fixture/source"
+          if [[ "$2" == process.versions.node* ]]; then runtime_major; else echo 0.6.3; fi ;;
+        -e)
+          if [ "$scenario" = changed ] && [ -n "\${confirmation-}" ]; then echo changed; else echo digest; fi ;;
+        scripts/release-policy.mjs)
+          test "$EXPECTED_VERSION" = 0.6.3
+          test "$RELEASE_TAG" = latest
+          test "$GITHUB_REF" = refs/heads/main
+          if [ "$scenario" = denied ] && [ -n "\${confirmation-}" ]; then return 19; fi ;;
         scripts/package-smoke.mjs)
           check_build_environment
-          test "$2" = "$fixture/html-inbox-0.6.3.tgz" ;;
+          test "$2" = "$fixture/html-inbox-0.6.3.tgz"
+          echo "smoke $(runtime_major)" ;;
         source/scripts/verify-published-release.mjs)
           test "$PWD" = "$fixture"
           echo "verify $RELEASE_VERSION $RELEASE_TAG" ;;
@@ -286,18 +310,30 @@ test("the local release recipe keeps the reviewed version and prints recovery de
       return "$upload_status"
     }
   `;
-  const run = uploadStatus => execFileAsync("/bin/bash", ["-c", `${fixtures}\n${recipe} <<<publish`], {
+  const run = (scenario, uploadStatus = 0) => execFileAsync("/bin/bash", ["-c", `${fixtures}\n${recipe} <<<"$answer"`], {
     cwd: directory,
     env: {
       PATH: directory, fixture: realpathSync(directory), upload_status: String(uploadStatus),
+      scenario, answer: scenario === "declined" ? "no" : "publish",
       NODE_AUTH_TOKEN: "fixture", NPM_TOKEN: "fixture", NPM_CONFIG_USERCONFIG: "fixture",
     },
     timeout: 10_000,
   });
 
-  const { stdout } = await run(0);
+  const { stdout } = await run("accepted");
+  assert.match(stdout, /smoke 24\nsmoke 20\n/);
   assert.match(stdout, /upload .*html-inbox-0\.6\.3\.tgz\nverify 0\.6\.3 latest/);
-  await assert.rejects(() => run(17), error => {
+
+  for (const scenario of ["moved", "changed", "denied", "declined", "wrong-runtime"]) {
+    await assert.rejects(() => run(scenario), error => {
+      assert.equal(error.code, scenario === "denied" ? 19 : 1);
+      assert.match(error.stdout, scenario === "wrong-runtime" ? /^smoke 24\n$/ : /smoke 20\nType publish/);
+      assert.doesNotMatch(error.stdout, /upload |verify 0\.6\.3/);
+      return true;
+    }, scenario);
+  }
+
+  await assert.rejects(() => run("upload-error", 17), error => {
     assert.equal(error.code, 17);
     assert.match(error.stdout, /Commit reviewed, html-inbox@0\.6\.3, tag latest\nArchive .*\.tgz\nIntegrity sha512-digest\n.*inspect this version.*\nupload /);
     assert.doesNotMatch(error.stdout, /verify 0\.6\.3/);
@@ -336,12 +372,16 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   env.EXPECTED_SHA512 = (await execFileAsync("sha512sum", [archive], options)).stdout.split(" ")[0];
 
   // Only the local Git origin and checksum tools are real. Never invoke npm.
-  const run = () => execFileAsync("/bin/bash", ["-e", "-c", `
+  const run = (digest = env.EXPECTED_SHA512) => execFileAsync("/bin/bash", ["-e", "-c", `
     npm() { echo "recorded $*"; }
     ${publish}
-  `], { ...options, cwd: path.join(directory, "checkout") });
+  `], { ...options, env: { ...env, EXPECTED_SHA512: digest }, cwd: path.join(directory, "checkout") });
   const { stdout } = await run();
   assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\//);
+
+  for (const digest of ["", "not-a-digest"]) {
+    await assert.rejects(() => run(digest), error => error.code === 1 && !error.stdout.includes("recorded publish"));
+  }
 
   writeFileSync(archive, "changed bytes");
   await assert.rejects(run, error => error.code === 1 && error.stdout.includes("FAILED") && !error.stdout.includes("recorded publish"));

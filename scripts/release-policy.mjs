@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
-// This switch is also exercised against each skill's executable resolver in the skills matrix.
+// Enable only with 0.7 package evidence on Node 20 and 24. Both skills must then
+// dispatch the installed CLI in the resolver matrix.
 export const isCompatibilityMinorQualified = false;
 
 export class RegistryUnavailableError extends Error {}
@@ -53,7 +54,11 @@ export async function readNpmRegistryJson(path, signal) {
     throw new RegistryUnavailableError(`npm response for ${path} was interrupted`, { cause });
   }
 
-  return JSON.parse(body);
+  try {
+    return JSON.parse(body);
+  } catch (cause) {
+    throw new SyntaxError(`Malformed npm JSON at ${path}`, { cause });
+  }
 }
 
 export async function readNpmDistTags(signal = AbortSignal.timeout(30_000)) {
@@ -63,11 +68,9 @@ export async function readNpmDistTags(signal = AbortSignal.timeout(30_000)) {
   }
 
   // Reject version-like keys, including npm wildcard ranges, even on unrelated tags.
-  const rangePattern = /^(?:[0-9]+|[xX*])(?:\.(?:[0-9]+|[xX*])){0,2}$/;
+  const rangePattern = /^~?v*(?:[0-9]+|[xX*])(?:\.(?:[0-9]+|[xX*])(?:\.(?:[0-9]+|[xX*])(?:-[0-9A-Za-z.-]+)?)?)?$/;
   for (const [name, value] of Object.entries(tags)) {
-    const candidate = name.replace(/^~?v?/, "");
-    if (!name || encodeURIComponent(name) !== name || rangePattern.test(candidate) ||
-        isRegistryVersion(candidate) || !isRegistryVersion(value)) {
+    if (!name || encodeURIComponent(name) !== name || rangePattern.test(name) || !isRegistryVersion(value)) {
       throw new Error("npm dist-tag lookup returned a malformed tag map");
     }
   }

@@ -96,6 +96,7 @@ test("confirmation rejects a mismatched archive and malformed tag values without
     [JSON.stringify({ latest: "0.6.3", "1.2.3": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "*": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "v1.x": "0.6.3" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", "1.2.x-beta.1": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.3", "~1.2.3-beta.1": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ "latest ": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ "bad/name": "0.6.3" }), /malformed tag map/],
@@ -106,7 +107,7 @@ test("confirmation rejects a mismatched archive and malformed tag values without
     [JSON.stringify({ latest: ["0.6.3"] }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.10" }), /already points past/],
     ["null", /not a tag object/],
-    ["{", SyntaxError],
+    ["{", /Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/],
   ]) {
     tagBody = body;
     await assert.rejects(confirm, error);
@@ -162,6 +163,24 @@ test("the workflow verifier hashes the named archive and rejects changed bytes",
     assert.match(error.stderr, /Upload may have completed.*html-inbox@0\.6\.3/);
     return true;
   });
+});
+
+test("a stalled tag body leaves time to verify again under the total deadline", async t => {
+  const paths = [];
+  const { signals } = await serveRegistry(t, (request, response) => {
+    paths.push(request.url);
+    if (paths.length === 2) {
+      response.write("{");
+      return;
+    }
+
+    response.end(JSON.stringify(request.url === manifestPath ? manifest : { latest: release.version }));
+  });
+
+  await verifyPublishedRelease({ ...release, budgetMs: 8_000, attemptMs: 1_000, retryMs: 5 });
+  assert.deepEqual(paths, [manifestPath, tagsPath, manifestPath, tagsPath]);
+  assert.equal(signals.size, 2);
+  assert.equal([...signals][0].aborted, true);
 });
 
 test("timeout retains the last transient registry response across the retry wait", async t => {

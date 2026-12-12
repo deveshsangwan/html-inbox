@@ -4,21 +4,27 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isStableVersion, isVersionOlder, readNpmDistTags, readNpmRegistryJson, RegistryUnavailableError } from "./release-policy.mjs";
 
-export async function verifyPublishedRelease({ version, tag, expectedIntegrity, budgetMs = 300_000, retryMs = 15_000 }) {
+export async function verifyPublishedRelease({
+  version, tag, expectedIntegrity, budgetMs = 300_000, retryMs = 15_000, attemptMs = 30_000,
+}) {
   if (!isStableVersion(version) || !["latest", "node20"].includes(tag)) {
     throw new Error("Expected a stable release version and a compatibility release tag");
   }
 
   const signal = AbortSignal.timeout(budgetMs);
   let lastObservation = "no registry response";
+
   while (!signal.aborted) {
+    // A stalled body can consume one attempt, never reset the overall deadline.
+    const attempt = attemptMs < budgetMs ? AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]) : signal;
+
     try {
-      const manifest = await readNpmRegistryJson(`/html-inbox/${version}`, signal);
+      const manifest = await readNpmRegistryJson(`/html-inbox/${version}`, attempt);
       if (manifest?.name !== "html-inbox" || manifest.version !== version || manifest.dist?.integrity !== expectedIntegrity) {
         throw new Error("Published package identity or integrity differs from the verified archive");
       }
 
-      const tags = await readNpmDistTags(signal);
+      const tags = await readNpmDistTags(attempt);
       const observed = tags[tag];
       if (observed === version) {
         return;
