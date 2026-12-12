@@ -27,6 +27,8 @@ The [162 raw samples](samples.jsonl.gz) include exact commands and outputs. The 
 
 The [check logs](checks.tar.gz) include commands, build logs, both diagnostic runs and fixture cleanup. The earlier shared queue interruption happened before admission. The successful serial window ran from 11:29:38 to 11:34:36 UTC. The focused suite passed 87 tests per runtime and all ten runner tests passed. The two intentional failure probes changed the first eight-read setup signal to require nine in a private compiled test copy. They failed that test alone and the following FIFO test passed. The 1,830-entry inventory of installed dependencies, the maintained CLI output and backend source matched before and after this window.
 
+The [before and after inventories](inventories.tar.xz) each map relative paths to mode, modification time in nanoseconds, size and either file SHA-256, link target or null for directories. Both JSON files have SHA-256 `db14d6581927976072c14045a572101002d5e01efebdafe499a2d3c87c2c1990`. They cover this window only. The November cache changes remain recorded separately.
+
 ## Results
 
 Each cell gives the median and minimum–maximum of three rotated samples. Fixtures were freshly written with 10 KiB HTML bodies. The OS cache was warm and uncontrolled. Each child warmed once with a direct list and HTTP cases also warmed one request. No physical disk or cold-start result is inferred. Elapsed measures the operation or whole simultaneous batch. Process CPU and peak RSS include startup and warmup. HTTP includes the loopback clients and server in one process.

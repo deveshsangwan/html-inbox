@@ -50,7 +50,7 @@ Each direct result equals independently constructed full metadata, including ord
 
 The preliminary run is retained separately. It measured the first worker-loop candidate before the failed-hardening sibling-drain fix and explicit first-error preservation while draining workers. Process CPU reporting was added while that preliminary run was active, so earlier preliminary rows lack this field. Do not use it as final-head evidence. No preliminary sample failed. The final repeat uses fixed source and workload files for all samples.
 
-The workloads do not measure packaged CLI startup because this change affects long-lived/in-process listing, not module startup or packaging. Full builds and package smoke tests separately qualify the bundle. No total-memory guarantee is possible without request admission/streaming or API changes, which are outside #91. Hardware and cache conditions can change the best limit; report both candidates rather than extrapolating universal throughput.
+The workloads measure in-process listing. Full builds and package smoke tests separately qualify the bundle. A total memory budget needs a separate design for request admission, streaming or API changes. That work lies outside this PR's bounded metadata component and remains open under #91. Hardware and cache conditions can change the best limit.
 
 ## Selected setting and result
 
