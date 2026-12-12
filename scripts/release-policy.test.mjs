@@ -346,10 +346,20 @@ test("public npm commands clear private scope mappings and constrain consumer in
   const retained = path.join(root, archive);
   writeFileSync(retained, "retained archive");
   options.env.npm_config_pack_destination = root;
-  await execFileAsync("npm", ["pack", "--ignore-scripts", fixture, `--pack-destination=${consumer}`, ...registryFlags.split(" ")], options);
+
+  // npm normalizes both spellings. The consumer's command-line settings must win either way.
+  options.env.npm_config_userconfig = "/dev/null";
+  options.env.NPM_CONFIG_CACHE = path.join(root, "alternate-cache");
+  options.env.NPM_CONFIG_USERCONFIG = config;
+  const consumerFlags = [`--cache=${path.join(consumer, "cache")}`, "--userconfig=/dev/null"];
+  const effective = await execFileAsync("npm", ["config", "get", "cache", "userconfig", ...consumerFlags], options);
+  assert.equal(effective.stdout.trim(), `cache=${path.join(consumer, "cache")}\nuserconfig=/dev/null`);
+
+  await execFileAsync("npm", ["pack", "--ignore-scripts", fixture, `--pack-destination=${consumer}`, ...registryFlags.split(" "), ...consumerFlags], options);
   assert.equal(readFileSync(retained, "utf8"), "retained archive");
 
-  await execFileAsync("npm", ["install", ...localFlags.split(" "), "--offline", "--ignore-scripts", "--no-audit", "--no-fund", `./${archive}`], options);
+  await execFileAsync("npm", ["install", ...localFlags.split(" "), "--offline", "--ignore-scripts", "--no-audit", "--no-fund", ...consumerFlags, `./${archive}`], options);
+  assert.equal(existsSync(options.env.NPM_CONFIG_CACHE), false);
   const installed = readFileSync(path.join(consumer, "node_modules/local-install-probe/package.json"), "utf8");
   assert.deepEqual(JSON.parse(installed), JSON.parse(manifest));
   assert.deepEqual(readdirSync(otherPrefix), ["sentinel"]);
@@ -504,16 +514,14 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
     rm() { test "$3" = "$consumer_root" && /bin/rm -rf -- "$consumer_root"; }
     npm() {
       test "$PWD" = "$consumer_root"
-      test "$npm_config_cache" = "$PWD/cache"
-      test "$npm_config_userconfig" = /dev/null
       case "$1" in
         pack)
-          test "$*" = "pack --ignore-scripts html-inbox@0.6.3 --pack-destination=$consumer_root --registry=https://registry.npmjs.org/ --scope="
+          test "$*" = "pack --ignore-scripts html-inbox@0.6.3 --pack-destination=$consumer_root --registry=https://registry.npmjs.org/ --scope= --cache=$consumer_root/cache --userconfig=/dev/null"
           test ! -e node_modules
           printf verified > html-inbox-0.6.3.tgz
           echo downloaded ;;
         install)
-          test "$*" = "install --no-global --location=project --prefix=. --offline --ignore-scripts --no-audit --no-fund ./html-inbox-0.6.3.tgz"
+          test "$*" = "install --no-global --location=project --prefix=. --offline --ignore-scripts --no-audit --no-fund --cache=$consumer_root/cache --userconfig=/dev/null ./html-inbox-0.6.3.tgz"
           /bin/mkdir -p node_modules/.bin
           printf '%s\\n' '#!/bin/bash' 'echo executed >&2' 'echo 0.6.3' > node_modules/.bin/html-inbox
           /bin/chmod +x node_modules/.bin/html-inbox

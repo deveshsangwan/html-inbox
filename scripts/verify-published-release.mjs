@@ -15,6 +15,10 @@ export async function verifyPublishedRelease({
 }) {
   assertReleaseInputs(version, tag);
 
+  if (typeof expectedIntegrity !== "string" || !expectedIntegrity.trim()) {
+    throw new Error("Expected archive integrity is required before registry verification");
+  }
+
   const signal = AbortSignal.timeout(budgetMs);
   let lastObservation = "no registry response";
 

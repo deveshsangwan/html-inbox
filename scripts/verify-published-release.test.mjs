@@ -36,8 +36,19 @@ async function serveRegistry(t, handler) {
   return { signals, origin: `http://127.0.0.1:${registry.address().port}` };
 }
 
+test("confirmation requires archive integrity before consulting registry metadata", async t => {
+  const lookup = t.mock.method(globalThis, "fetch", async () => Response.json({ ...manifest, dist: {} }));
+
+  for (const expectedIntegrity of [undefined, null, "", " "]) {
+    await assert.rejects(verifyPublishedRelease({ ...release, expectedIntegrity, budgetMs: 500 }), /Expected archive integrity/);
+  }
+
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
 test("confirmation waits for the public version and selected tag, then accepts an exact match", async t => {
   const paths = [];
+  const cacheHeaders = new Set();
   const maintenance = { ...manifest, version: "0.7.1" };
   const maintenancePath = "/html-inbox/0.7.1";
   const unrelatedTags = {
@@ -54,12 +65,14 @@ test("confirmation waits for the public version and selected tag, then accepts a
 
   const { signals } = await serveRegistry(t, (request, response) => {
     paths.push(request.url);
+    cacheHeaders.add(request.headers["cache-control"]);
     const [status, value] = replies.shift() ?? [500, {}];
     response.writeHead(status).end(JSON.stringify(value));
   });
 
   await verifyPublishedRelease({ ...release, version: maintenance.version, tag: "node20", budgetMs: 10_000, retryMs: 5 });
   assert.equal(signals.size, 1);
+  assert.deepEqual([...cacheHeaders], ["no-cache"]);
   assert.deepEqual(paths, [
     maintenancePath, maintenancePath, maintenancePath, maintenancePath,
     maintenancePath, tagsPath, maintenancePath, tagsPath, maintenancePath, tagsPath,

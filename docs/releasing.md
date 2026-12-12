@@ -215,13 +215,13 @@ inbox_release_integrity=<tested sha512 integrity>
   consumer=$(mktemp -d "${TMPDIR:-/tmp}/html-inbox-consumer.XXXXXXXX")
   trap 'rm -rf -- "$consumer"' EXIT
   cd "$consumer"
-  export npm_config_cache="$consumer/cache" npm_config_userconfig=/dev/null
+  consumer_config=(--cache="$consumer/cache" --userconfig=/dev/null)
   printf '%s\n' '{"private":true}' > package.json
-  npm pack --ignore-scripts "html-inbox@${inbox_release_version}" --pack-destination="$consumer" --registry=https://registry.npmjs.org/ --scope=
+  npm pack --ignore-scripts "html-inbox@${inbox_release_version}" --pack-destination="$consumer" --registry=https://registry.npmjs.org/ --scope= "${consumer_config[@]}"
   archive="./html-inbox-${inbox_release_version}.tgz"
   integrity=$(node -e 'process.stdout.write("sha512-" + require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "$archive")
   test "$integrity" = "$inbox_release_integrity"
-  npm install --no-global --location=project --prefix=. --offline --ignore-scripts --no-audit --no-fund "$archive"
+  npm install --no-global --location=project --prefix=. --offline --ignore-scripts --no-audit --no-fund "${consumer_config[@]}" "$archive"
   installed_version=$(./node_modules/.bin/html-inbox --version)
   test "$installed_version" = "$inbox_release_version"
 )
