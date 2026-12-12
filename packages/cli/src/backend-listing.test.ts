@@ -516,11 +516,13 @@ test("ordinary listing retains corruption diagnostics, unsafe-entry handling and
   assert.equal(await backend.getDocumentMetadata("document-005"), null);
 });
 
-for (const code of ["EACCES", "ENOENT"]) {
-  test(`hardening drains its sibling before reporting ${code}`, { timeout: 10_000 }, async (t) => {
+function testSiblingDrain(method: "listDocuments" | "getDocumentMetadata" | "getDocument", code: "EACCES" | "ENOENT") {
+  test(`${method} hardening drains its sibling before reporting ${code}`, { timeout: 10_000 }, async (t) => {
     const home = await temporaryHome(t);
     await seed(home, 1);
+
     const warnings: string[] = [];
+    const htmlStarted = gate();
     const { promise: htmlGate, release: releaseHtml } = gate();
     const { promise: failureStarted, release: reportFailure } = gate();
     const failure = Object.assign(new Error("synthetic chmod failure"), { code });
@@ -528,7 +530,9 @@ for (const code of ["EACCES", "ENOENT"]) {
 
     t.mock.method(fs, "chmod", async (...args: Parameters<typeof chmod>) => {
       if (String(args[0]).endsWith("index.html")) {
-        await htmlGate;
+        await chmod(...args);
+        htmlStarted.release();
+        return htmlGate;
       }
 
       if (String(args[0]).endsWith("metadata.json")) {
@@ -541,11 +545,12 @@ for (const code of ["EACCES", "ENOENT"]) {
 
     let hasSettled = false;
     const backend = new LocalDocumentBackend(home, (message) => warnings.push(message));
-    const outcome = backend.listDocuments().catch((error: unknown) => error)
+    const read = method === "listDocuments" ? backend.listDocuments() : backend[method]("document-000");
+    const outcome = read.catch((error: unknown) => error)
       .finally(() => { hasSettled = true; });
 
     try {
-      await waitForGate(failureStarted, t.signal, `metadata chmod failure (${code})`);
+      await waitForGate(Promise.all([htmlStarted.promise, failureStarted]), t.signal, `${method} sibling chmods (${code})`);
       await setImmediate();
       assert.equal(hasSettled, false);
       assert.deepEqual(warnings, []);
@@ -555,13 +560,18 @@ for (const code of ["EACCES", "ENOENT"]) {
     }
 
     if (code === "ENOENT") {
-      assert.deepEqual(await outcome, []);
+      assert.deepEqual(await outcome, method === "listDocuments" ? [] : null);
       assert.deepEqual(warnings, ["skipping corrupt document document-000: document files are incomplete"]);
     } else {
       assert.equal(await outcome, failure);
       assert.deepEqual(warnings, []);
     }
   });
+}
+
+for (const method of ["listDocuments", "getDocumentMetadata", "getDocument"] as const) {
+  testSiblingDrain(method, "EACCES");
+  testSiblingDrain(method, "ENOENT");
 }
 
 test("a record removed after enumeration remains a silent missing record", { timeout: 10_000 }, async (t) => {
