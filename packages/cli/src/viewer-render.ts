@@ -63,7 +63,9 @@ function renderLibrary(
 ): string {
   const basePath = options.basePath ?? "";
   const homePath = options.homePath ?? (basePath ? `${basePath}/` : "/");
-  const clearPath = hub?.inbox ? `/?inbox=${encodeURIComponent(hub.inbox)}` : homePath;
+  const inboxPath = hub?.inbox ? `/?inbox=${encodeURIComponent(hub.inbox)}` : homePath;
+  const clearPath = `${inboxPath}#document-search`;
+
   query = query.trim().slice(0, 200);
   const normalizedQuery = query.toLowerCase();
   const documents = normalizedQuery
@@ -77,7 +79,27 @@ function renderLibrary(
   const selectedInbox = hub?.sources.find((source) => source.name === hub.inbox);
   const hasUnavailableInboxes = hub?.sources.some((source) =>
     !source.available && (!hub.inbox || source.name === hub.inbox)) ?? false;
+  const hasNoReadableDocuments = hasUnavailableInboxes && allDocuments.length === 0;
   const publishInbox = selectedInbox ?? hub?.sources[0];
+
+  const renderEmptyDescription = () => {
+    if (hasNoReadableDocuments) {
+      return "Retry when the selected inboxes are available.";
+    }
+
+    if (hasUnavailableInboxes) {
+      return `Nothing matches "${escapeHtml(query)}" in the available inboxes. Try another search or retry when all inboxes are available.`;
+    }
+
+    if (query) {
+      return `Nothing matches "${escapeHtml(query)}". Try another title, type, or source file name.`;
+    }
+
+    return hub
+      ? "Publish an HTML file to a selected inbox. It will appear here with its title, type, and source file."
+      : "Publish an HTML file from the CLI. It will appear here with its title, type, and source file.";
+  };
+
   let emptyTitle = query ? "No matching documents" : "No documents yet";
 
   if (selectedInbox) {
@@ -86,7 +108,7 @@ function renderLibrary(
       : `No documents in ${selectedInbox.name}.`;
   }
 
-  if (hasUnavailableInboxes) {
+  if (hasNoReadableDocuments) {
     emptyTitle = "No readable documents";
   }
 
@@ -94,21 +116,13 @@ function renderLibrary(
     documents.length === 0
       ? `<section class="empty-state" aria-labelledby="empty-title">
           <h2 id="empty-title">${escapeHtml(emptyTitle)}</h2>
-          <p>${
-            hasUnavailableInboxes
-              ? "Retry when the selected inboxes are available."
-              : query
-                ? `Nothing matches "${escapeHtml(query)}". Try another title, type, or source file name.`
-                : hub
-                  ? "Publish an HTML file to a selected inbox. It will appear here with its title, type, and source file."
-                  : "Publish an HTML file from the CLI. It will appear here with its title, type, and source file."
-          }</p>
+          <p>${renderEmptyDescription()}</p>
           ${
             query
               ? `<a class="empty-state__action" href="${clearPath}">Clear search</a>`
               : hasUnavailableInboxes
                 ? ""
-                : `<input class="publish-command" aria-label="Publish command" readonly value="html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title &quot;My document&quot; --type report">`
+                : `<textarea class="publish-command" aria-label="Publish command" readonly rows="4" spellcheck="false">html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</textarea>`
           }
         </section>`
       : `<ol class="document-list" aria-label="Published documents">${documents

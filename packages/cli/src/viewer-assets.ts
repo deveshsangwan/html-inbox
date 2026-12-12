@@ -200,9 +200,9 @@ h1 { margin: 0; color: var(--text-strong); font-weight: 650; letter-spacing: -0.
 .search__control input:hover { border-color: var(--border-strong); }
 .search__control input:focus-visible { border-color: var(--accent); outline-offset: 0; }
 .search__control input::placeholder { color: var(--faint); }
-.search__control select { min-width: 0; max-width: 10rem; min-height: 2.75rem; padding: 0 0.5rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.search__control select { min-width: 0; max-width: 13rem; min-height: 2.75rem; padding: 0 0.5rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .inbox-badge { display: inline-block; padding: 0.1rem 0.4rem; color: var(--muted); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 0.25rem; font-size: 0.72rem; font-weight: 500; vertical-align: middle; }
-.inbox-availability { padding: 0.65rem 0.75rem; color: var(--text); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius); }
+.inbox-availability { padding: 0.65rem 0.75rem; overflow-wrap: anywhere; color: var(--text); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius); }
 .search__button, .search__clear {
   min-height: 2.75rem;
   display: inline-flex;
@@ -292,6 +292,10 @@ h1 { margin: 0; color: var(--text-strong); font-weight: 650; letter-spacing: -0.
 .publish-command {
   display: block;
   width: 100%;
+  min-height: 2.75rem;
+  field-sizing: content;
+  resize: vertical;
+  overflow-wrap: anywhere;
   margin-top: 1rem;
   padding: 0.65rem 0.8rem;
   color: var(--text);
@@ -440,6 +444,8 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
 .delete-dialog button:disabled { opacity: 0.65; cursor: default; }
 .delete-dialog[aria-busy="true"] button:disabled { cursor: wait; }
 @media (max-width: 58rem) {
+  /* Reserve the wrapped header until it can be measured, including without JavaScript. */
+  html { --library-bar-height: 6.25rem; }
   .library__bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.25rem 0.5rem; }
   .search { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: 0; }
   .brand { min-height: 2.75rem; }
@@ -459,6 +465,7 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
   .show-frame { min-height: 2.75rem; }
 }
 @media (max-width: 32rem) {
+  html { --library-bar-height: 9.5rem; }
   .search__control { flex-wrap: wrap; }
   .search__control select { flex-basis: 100%; max-width: none; }
 }

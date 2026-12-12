@@ -66,7 +66,7 @@ test("hub reads stopped viewers, namespaces colliding IDs, and preserves origina
   const workOnly = await (await fetch(`${baseUrl}/?inbox=work_notes&q=report`)).text();
   assert.match(workOnly, /1 of 1 documents/);
   assert.match(workOnly, /value="work_notes" selected/);
-  assert.match(workOnly, /href="\/\?inbox=work_notes">Clear/);
+  assert.match(workOnly, /href="\/\?inbox=work_notes#document-search">Clear/);
   assert.equal(workOnly.includes("Personal chart"), false);
   const combinedSearch = await (await fetch(`${baseUrl}/?q=chart`)).text();
   assert.match(combinedSearch, /1 of 2 documents/);
@@ -143,6 +143,13 @@ test("hub isolates unavailable, corrupt, mismatched, and replaced roots without 
   assert(diagnostics.some((message) => message.includes("Hub source replaced unavailable: Source root was replaced")));
   assert(diagnostics.some((message) => message.includes("Hub source missing unavailable: ENOENT:")));
   assert(diagnostics.some((message) => message.startsWith("html-inbox: Hub source corrupt unavailable: ")));
+
+  const partialSearch = await (await fetch(`${baseUrl}/?q=absent`)).text();
+  assert.match(partialSearch, /Results are incomplete/);
+  assert.match(partialSearch, /0 of 1 documents/);
+  assert.match(partialSearch, /No matching documents/);
+  assert.match(partialSearch, /Nothing matches "absent" in the available inboxes/);
+  assert.doesNotMatch(partialSearch, /No readable documents/);
 
   for (const name of ["mismatched", "corrupt", "replaced", "missing"]) {
     for (const suffix of ["", "/content", "/copy.json"]) {
@@ -302,7 +309,7 @@ test("filtered hub empty-state publishing targets the selected source", async (t
   const unavailableSearch = await (await fetch(`${hub.urls[0]}/?inbox=office&q=report`)).text();
   assert.match(unavailableSearch, /Retry when the selected inboxes are available/);
   assert.doesNotMatch(unavailableSearch, /Nothing matches/);
-  assert.match(unavailableSearch, /href="\/\?inbox=office">Clear search/);
+  assert.match(unavailableSearch, /href="\/\?inbox=office#document-search">Clear search/);
 });
 
 test("standalone label is optional and preserves legacy URLs and static export rendering", async (t) => {

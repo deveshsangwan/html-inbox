@@ -303,10 +303,7 @@ for (const mode of ["local", "static"]) {
 
     assert.match(await page.locator(".empty-state:visible").innerText(), /Nothing matches "missing"/);
     await page.getByRole(mode === "local" ? "link" : "button", { name: "Clear search", exact: true }).click();
-    if (mode === "static") {
-      assert.equal(await search.evaluate((element) => element === document.activeElement), true);
-    }
-
+    assert.equal(await search.evaluate((element) => element === document.activeElement), true);
     assert.equal(await search.inputValue(), "");
     assert.equal(await page.locator("[data-search-text]:visible").count(), 2);
 
@@ -384,6 +381,8 @@ for (const mode of ["local", "static"]) {
     const selectedText = () => command.evaluate((element) => element.value.slice(element.selectionStart, element.selectionEnd));
     const expected = 'html-inbox publish ./document.html --title "My document" --type report';
     assert.equal(await command.isEditable(), false);
+    assert(await command.evaluate((element) =>
+      element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight));
     await page.locator(".library__bar summary").focus();
     await page.keyboard.press("Tab");
     assert.equal(await command.evaluate((element) => element === document.activeElement), true);

@@ -180,18 +180,20 @@ export function initializeViewer(): void {
       }).observe(libraryBar);
     }
 
-    const publishCommand = document.querySelector<HTMLInputElement>(".publish-command");
+    const publishCommand = document.querySelector<HTMLTextAreaElement>(".publish-command");
 
     if (publishCommand) {
-      const selectCommand = () => publishCommand.select();
       publishCommand.addEventListener("mousedown", (event) => {
         // A click inside an existing selection otherwise collapses it on mouseup.
         if (event.button === 0) {
           event.preventDefault();
         }
       });
-      publishCommand.addEventListener("focus", selectCommand);
-      publishCommand.addEventListener("click", selectCommand);
+      publishCommand.addEventListener("focus", () => publishCommand.select());
+      publishCommand.addEventListener("click", () => {
+        publishCommand.focus({ preventScroll: true });
+        publishCommand.select();
+      });
     }
 
     input.addEventListener("focus", () => {
