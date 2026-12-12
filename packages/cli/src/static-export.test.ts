@@ -5,14 +5,20 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { LocalDocumentBackend } from "./backend";
 import { formatStaticExportResult } from "./index";
-import { exportStaticSnapshot, hashManifestFiles, type SnapshotDocumentSource } from "./static-export";
+import { exportStaticSnapshot, hashManifestFiles } from "./static-export";
 import { DOCUMENT_CSP } from "./viewer-assets";
 import { temporaryHome } from "./test-fixtures";
+import type { SnapshotDocumentSource } from "./static-export";
 
 test("export preserves a decorator's filtering through both scoped and list/get readers", async (t) => {
   const home = await temporaryHome(t);
   const backend = new LocalDocumentBackend(home);
-  const input = { originalBytes: Buffer.from("<p>Visible</p>"), title: "Visible", type: "report", sourceFileName: "visible.html" };
+  const input = {
+    originalBytes: Buffer.from("<p>Visible</p>"),
+    title: "Visible",
+    type: "report",
+    sourceFileName: "visible.html",
+  };
   const visible = await backend.publish(input);
   const hidden = await backend.publish({ ...input, title: "Hidden", originalBytes: Buffer.from("<p>Hidden</p>") });
 
@@ -23,9 +29,10 @@ test("export preserves a decorator's filtering through both scoped and list/get 
       async listDocuments() {
         return (await reader.listDocuments()).filter((row) => row.id === visible.id);
       },
-      getDocument(id: string) {
+      async getDocument(id: string) {
         reads.push(id);
-        return reader.getDocument(id);
+
+        return id === visible.id ? reader.getDocument(id) : null;
       },
     });
 
