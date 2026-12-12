@@ -69,9 +69,9 @@ export function verifyReleasePolicy({
     throw new Error("0.7.x publication waits for both skills and compatibility package qualification");
   }
 
-  if (tag === "node20" && node20Version !== undefined) {
+  if (tag === "node20") {
     if (!isStableVersion(node20Version) || !node20Version.startsWith("0.7.")) {
-      throw new Error("Existing npm node20 tag must point to a stable 0.7.x release");
+      throw new Error("The npm node20 tag must point to a stable 0.7.x release before maintenance can publish");
     }
 
     if (isVersionOlder(version, node20Version)) {

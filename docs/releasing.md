@@ -63,11 +63,12 @@ The normal release path is the [GitHub publishing workflow](#publish-with-github
 
 Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
-Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Start with Node 24 on your path. Set four inputs first:
-- the reviewed release commit: the full SHA on which every Verify job passed;
-- its release branch;
-- the absolute directory containing the Node 20 and npm executables;
-- the policy tag: `latest`, or `node20` only for 0.7.x maintenance after 1.0.
+Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Start with Node 24 on your path. Supply these five inputs before running the procedure.
+- the full SHA of the reviewed commit on which every Verify job passed
+- the expected stable version from the approved release plan
+- the release branch
+- the absolute directory containing the Node 20 and npm executables
+- the policy tag, `latest` or `node20` only for 0.7.x maintenance after 1.0
 
 The subshell uses `set -e`, and every check whose failure matters runs as its own command. The procedure:
 
@@ -79,6 +80,7 @@ The subshell uses `set -e`, and every check whose failure matters runs as its ow
 
 ```sh
 inbox_release_commit=<reviewed full commit SHA>
+inbox_release_version=<expected stable version>
 inbox_release_branch=main
 inbox_node20_bin=<absolute path to the Node 20 bin directory>
 inbox_release_tag=<latest or node20>
@@ -94,13 +96,13 @@ inbox_release_tag=<latest or node20>
     git fetch --quiet origin "refs/heads/$inbox_release_branch"
     upstream_commit=$(git rev-parse FETCH_HEAD)
     test "$upstream_commit" = "$inbox_release_commit"
-    EXPECTED_VERSION="$version" RELEASE_TAG="$inbox_release_tag" GITHUB_REF="refs/heads/$inbox_release_branch" \
+    EXPECTED_VERSION="$inbox_release_version" RELEASE_TAG="$inbox_release_tag" GITHUB_REF="refs/heads/$inbox_release_branch" \
       GITHUB_OUTPUT=/dev/null node scripts/release-policy.mjs
   }
   archive_digest() {
     node -e 'process.stdout.write(require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "$archive"
   }
-  version=$(node -p "require('./packages/cli/package.json').version")
+  version="$inbox_release_version"
   check_release_source
   without_npm_session() (
     unset NODE_AUTH_TOKEN NPM_TOKEN NPM_CONFIG_USERCONFIG
@@ -141,7 +143,7 @@ inbox_release_tag=<latest or node20>
 )
 ```
 
-The procedure disables the npm user configuration and clears token variables for install, pack, smoke and the dry run. Those commands still run under your account and can access its files. Use the isolated GitHub jobs for stronger separation.
+For install, pack, smoke and the dry run, the procedure redirects npm’s user configuration to `/dev/null` and clears `NODE_AUTH_TOKEN` and `NPM_TOKEN`. pnpm can still use its own `auth.ini`, alternate auth files and registry-specific environment settings. Lifecycle scripts can read files accessible to the publishing account, including `~/.npmrc`. Prefer the separate hosted jobs. Use the local path only when you trust the build and its dependencies with that access.
 
 Keep the printed archive and digest if the upload result is uncertain. From the directory containing that archive, use the printed version and tag to repeat only the verifier command above. Confirm the saved archive still has the printed digest before using it for recovery. After verification and archival, remove the temporary clone and build directory.
 
@@ -222,6 +224,8 @@ inbox_release_integrity=<tested sha512 integrity>
 Record a matching `v<version>` Git tag at the reviewed release commit and attach the tested archive to release notes when creating a GitHub release.
 
 Both upload commands disable npm transport retries with `--fetch-retries=0`. If publication fails, inspect the original npm error first. An identity exchange failure or an authorization denial can occur before any upload. The hosted verifier still checks for the version for up to five minutes because starting npm does not prove whether it sent the package. A timeout cannot resolve that question. The original failed step remains visible.
+
+Cancellation or a job timeout can skip automatic verification entirely. If npm might have started, treat the upload as unresolved and check the exact version, integrity and tag manually.
 
 Avoid **Re-run failed jobs** after a possible upload. Preserve the tested archive and command output and repeat only the read-only verification. Resolve the original upload status before any retry. A published version cannot be overwritten. If the branch has advanced, the tip check blocks the old run. Any new publication requires a reviewed current tip with passing checks.
 

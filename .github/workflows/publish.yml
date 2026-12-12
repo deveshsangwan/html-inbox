@@ -141,11 +141,20 @@ jobs:
           EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}
         run: |
           archive="html-inbox-${RELEASE_VERSION}.tgz"
-          [[ "$EXPECTED_SHA512" =~ ^[0-9a-f]{128}$ ]]
+          if [[ ! "$EXPECTED_SHA512" =~ ^[0-9a-f]{128}$ ]]; then
+            echo "Missing or invalid build SHA-512. Refusing upload." >&2
+            exit 1
+          fi
+
           cp -- "$RUNNER_TEMP/download/$archive" "$archive"
           printf '%s  %s\n' "$EXPECTED_SHA512" "$archive" > "$RUNNER_TEMP/release.sha512"
           git fetch --no-tags --depth=1 origin "$GITHUB_REF"
-          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          tip=$(git rev-parse FETCH_HEAD)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "Branch $GITHUB_REF moved from $GITHUB_SHA to $tip. Refusing upload." >&2
+            exit 1
+          fi
+
           sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
           echo "Archive $archive SHA-512 $EXPECTED_SHA512"
           echo "If upload or verification fails, inspect html-inbox@${RELEASE_VERSION} and ${RELEASE_TAG} on npm before retrying publication."

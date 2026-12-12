@@ -34,12 +34,16 @@ test("compatibility releases retain latest until a modern stable exists", () => 
 });
 
 test("modern latest routes compatibility maintenance exclusively to node20", () => {
-  const release = { ...compatibilityRelease, ref: "refs/heads/release/0.7", latestVersion: "1.0.0", tag: "node20", isReleaseBranchApproved: true };
+  const release = {
+    ...compatibilityRelease, ref: "refs/heads/release/0.7", isReleaseBranchApproved: true,
+    version: "0.7.2", requestedVersion: "0.7.2", latestVersion: "1.0.0", tag: "node20", node20Version: "0.7.1",
+  };
   assert.equal(verifyReleasePolicy(release).tag, "node20");
   assert.equal(verifyReleasePolicy({ ...release, node20Version: release.version }).tag, "node20");
 
   for (const [change, message] of [
     [{ node20Version: "0.7.10" }, /must not move npm node20 backward/],
+    [{ node20Version: undefined }, /node20 tag must point/],
     [{ node20Version: null }, /node20 tag must point/],
     [{ node20Version: "1.0.0" }, /node20 tag must point/],
     [{ tag: "latest" }, /must not move npm latest backward/],
@@ -116,99 +120,82 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   const patchCheckout = checkout(version);
   const compatibilityCheckout = checkout("0.7.0");
 
-  let registryMode = "available";
-  let versionStatus = 404;
-  let versionLookups = 0;
-  const registry = createServer((request, response) => {
-    if (request.url === `/html-inbox/${version}`) {
-      versionLookups += 1;
-      response.writeHead(versionStatus).end();
-      return;
-    }
+  const tagsPath = "/-/package/html-inbox/dist-tags";
+  const versionPath = `/html-inbox/${version}`;
+  const previousTags = JSON.stringify({ latest: "0.6.2" });
 
-    if (registryMode === "unavailable" || request.url !== "/-/package/html-inbox/dist-tags") {
-      response.writeHead(503).end();
-      return;
-    }
+  async function run({
+    tag = "latest", ref = "refs/heads/main", script = policyScript, cwd = patchCheckout, expectedVersion = version,
+    tags = previousTags, tagsStatus = 200, versionStatus = 404,
+  } = {}) {
+    const requests = [];
+    const registry = createServer((request, response) => {
+      requests.push(request.url);
+      if (request.url === versionPath) {
+        response.writeHead(versionStatus).end();
+        return;
+      }
 
-    const bodies = {
-      ahead: JSON.stringify({ latest: "0.6.4" }),
-      published: JSON.stringify({ latest: version }),
-      maintenance: JSON.stringify({ latest: "1.0.0", node20: "0.7.1" }),
-      malformed: "<html>not dist-tags</html>",
-      "wrong-shape": "null",
-    };
-    const body = bodies[registryMode] ?? JSON.stringify({ latest: "0.6.2" });
-    response.writeHead(200, { "content-type": "application/json" }).end(body);
-  });
-  await new Promise((resolve) => registry.listen(0, "127.0.0.1", resolve));
-  const registryUrl = `http://127.0.0.1:${registry.address().port}`;
+      response.writeHead(tagsStatus, { "content-type": "application/json" }).end(tags);
+    });
+    await new Promise(resolve => registry.listen(0, "127.0.0.1", resolve));
 
-  const run = async ({ tag = "latest", ref = "refs/heads/main", script = policyScript, cwd = patchCheckout, expectedVersion = version } = {}) => {
     try {
+      const registryUrl = `http://127.0.0.1:${registry.address().port}`;
       await execFileAsync(process.execPath, ["--import", loopbackRegistryPreload, script], {
         cwd,
         env: { ...process.env, EXPECTED_VERSION: expectedVersion, GITHUB_REF: ref, RELEASE_TAG: tag, GITHUB_OUTPUT: outputPath, RELEASE_POLICY_TEST_REGISTRY: registryUrl },
       });
-      return { isAccepted: true, stderr: "" };
+      return { requests, code: 0 };
     } catch (error) {
-      return { isAccepted: false, stderr: String(error.stderr) };
+      return { requests, code: error.code, stderr: error.stderr };
+    } finally {
+      await new Promise(resolve => registry.close(resolve));
     }
-  };
-  const assertNoOutput = () => assert.throws(() => readFileSync(outputPath), { code: "ENOENT" });
-
-  t.after(() => new Promise(resolve => registry.close(resolve)));
-
-  assert.match((await run({ tag: "node20" })).stderr, /require npm tag latest/);
-  assertNoOutput();
-
-  const mainMinorRun = await run({ cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
-  assert.match(mainMinorRun.stderr, /waits for both skills and compatibility package qualification/);
-  assertNoOutput();
-
-  const releaseBranchRun = await run({ ref: "refs/heads/release/0.7", cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
-  assert.match(releaseBranchRun.stderr, /waits for branch protection/);
-  assertNoOutput();
-
-  registryMode = "unavailable";
-  assert.match((await run()).stderr, /dist-tags failed: HTTP 503/);
-  assertNoOutput();
-
-  registryMode = "malformed";
-  assert.match((await run()).stderr, /SyntaxError: Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/);
-  assertNoOutput();
-
-  registryMode = "wrong-shape";
-  assert.match((await run()).stderr, /not a tag object/);
-  assertNoOutput();
-
-  registryMode = "ahead";
-  assert.match((await run()).stderr, /must not move npm latest backward/);
-  assertNoOutput();
-
-  registryMode = "maintenance";
-  const maintenance = await run({
-    ref: "refs/heads/release/0.7", tag: "node20", cwd: compatibilityCheckout, expectedVersion: "0.7.0",
-  });
-  assert.match(maintenance.stderr, /waits for branch protection/);
-  assertNoOutput();
-
-  registryMode = "published";
-  assert.match((await run()).stderr, /tag already points to html-inbox@0\.6\.3/);
-  assertNoOutput();
-  assert.equal(versionLookups, 0);
-
-  registryMode = "available";
-  for (versionStatus of [200, 302, 403, 503]) {
-    assert.match((await run()).stderr, new RegExp(`Cannot confirm html-inbox@0.6.3 is unpublished .*HTTP ${versionStatus}`));
-    assertNoOutput();
   }
 
-  versionStatus = 404;
-  assert.equal((await run()).isAccepted, true);
-  assert.equal(versionLookups, 5);
-  assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
-  rmSync(outputPath);
+  const minor = { cwd: compatibilityCheckout, expectedVersion: "0.7.0" };
+  const branch = { ...minor, ref: "refs/heads/release/0.7" };
+  const maintenanceTags = JSON.stringify({ latest: "1.0.0", node20: "0.7.1" });
+
+  async function assertRefused(inputs, diagnostic, paths) {
+    const result = await run(inputs);
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, diagnostic);
+    assert.deepEqual(result.requests, paths);
+    assert.throws(() => readFileSync(outputPath), { code: "ENOENT" });
+  }
+
+  for (const [name, inputs, diagnostic] of [
+    ["premature maintenance tag", { tag: "node20" }, /require npm tag latest/],
+    ["wrong expected version", { expectedVersion: "0.6.4" }, /must match the package/],
+    ["unqualified minor", minor, /waits for both skills and compatibility package qualification/],
+    ["unapproved release branch", branch, /waits for branch protection/],
+    ["unavailable registry", { tagsStatus: 503 }, /dist-tags failed: HTTP 503/],
+    ["malformed JSON", { tags: "<html>not dist-tags</html>" }, /SyntaxError: Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/],
+    ["invalid tag object", { tags: "null" }, /not a tag object/],
+    ["later latest", { tags: JSON.stringify({ latest: "0.6.4" }) }, /must not move npm latest backward/],
+    ["unapproved maintenance", { ...branch, tag: "node20", tags: maintenanceTags }, /waits for branch protection/],
+    ["published version", { tags: JSON.stringify({ latest: version }) }, /tag already points to html-inbox@0\.6\.3/],
+  ]) {
+    await t.test(name, () => assertRefused(inputs, diagnostic, [tagsPath]));
+  }
+
+  for (const versionStatus of [200, 302, 403, 503]) {
+    const diagnostic = new RegExp(`Cannot confirm html-inbox@0.6.3 is unpublished .*HTTP ${versionStatus}`);
+    await t.test(`version lookup returned HTTP ${versionStatus}`, () =>
+      assertRefused({ versionStatus }, diagnostic, [tagsPath, versionPath]));
+  }
+
+  async function assertAccepted(script) {
+    const result = await run({ script });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(result.requests, [tagsPath, versionPath]);
+    assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
+    rmSync(outputPath);
+  }
+
+  await assertAccepted(policyScript);
 
   await t.test("a symlinked entry point still enforces policy", async symlinkTest => {
     const linkedScript = path.join(directory, "linked-release-policy.mjs");
@@ -223,8 +210,7 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
       throw error;
     }
 
-    assert.equal((await run({ script: linkedScript })).isAccepted, true);
-    assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
+    await assertAccepted(linkedScript);
   });
 });
 
@@ -260,7 +246,8 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     "EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}",
     'cp -- "$RUNNER_TEMP/download/$archive" "$archive"',
     'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
-    'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"',
+    'tip=$(git rev-parse FETCH_HEAD)',
+    'if [[ "$tip" != "$GITHUB_SHA" ]]',
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
     'echo "attempted=true" >> "$GITHUB_OUTPUT"',
     'npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
@@ -292,6 +279,8 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   // Empty PATH keeps every external operation inside these shell fixtures.
   const fixtures = `
     inbox_release_commit=reviewed
+    inbox_release_version=0.6.3
+    if [ "$scenario" = wrong-version ]; then inbox_release_version=0.6.4; fi
     inbox_release_branch=main
     inbox_node20_bin="$fixture/node20"
     inbox_release_tag=latest
@@ -327,7 +316,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
         -e)
           if [ "$scenario" = changed ] && [ -n "\${confirmation-}" ]; then echo changed; else echo digest; fi ;;
         scripts/release-policy.mjs)
-          test "$EXPECTED_VERSION" = 0.6.3
+          if [ "$EXPECTED_VERSION" != 0.6.3 ]; then return 18; fi
           test "$RELEASE_TAG" = latest
           test "$GITHUB_REF" = refs/heads/main
           if [ "$scenario" = unqualified ]; then return 19; fi
@@ -373,9 +362,9 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   assert.match(stdout, /smoke 24\nsmoke 20\n/);
   assert.match(stdout, /upload .*html-inbox-0\.6\.3\.tgz\nverify 0\.6\.3 latest/);
 
-  for (const scenario of ["stale", "unqualified"]) {
+  for (const [scenario, code] of [["stale", 1], ["wrong-version", 18], ["unqualified", 19]]) {
     await assert.rejects(() => run(scenario), error => {
-      assert.equal(error.code, scenario === "unqualified" ? 19 : 1);
+      assert.equal(error.code, code);
       assert.equal(error.stdout, "");
       return true;
     }, scenario);
@@ -495,15 +484,25 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "attempted=true\n");
   rmSync(env.GITHUB_OUTPUT);
 
+  function assertRefusal(diagnostic, digest) {
+    return assert.rejects(() => run(digest), error => {
+      assert.equal(error.code, 1);
+      assert.match(error.stdout + error.stderr, diagnostic);
+      assert.doesNotMatch(error.stdout, /recorded publish/);
+      assert.throws(() => readFileSync(env.GITHUB_OUTPUT), { code: "ENOENT" });
+      return true;
+    });
+  }
+
   for (const digest of ["", "not-a-digest"]) {
-    await assert.rejects(() => run(digest), error => error.code === 1 && !error.stdout.includes("recorded publish"));
+    await assertRefusal(/Missing or invalid build SHA-512/, digest);
   }
 
   writeFileSync(archive, "changed bytes");
-  await assert.rejects(run, error => error.code === 1 && error.stdout.includes("FAILED") && !error.stdout.includes("recorded publish"));
+  await assertRefusal(/html-inbox-0\.6\.3\.tgz: FAILED/);
 
   writeFileSync(archive, "smoke-tested bytes");
   await advance();
-  await assert.rejects(run, error => error.code === 1 && !error.stdout.includes("recorded publish"));
-  assert.throws(() => readFileSync(env.GITHUB_OUTPUT), { code: "ENOENT" });
+  const tip = (await git("-C", "origin", "rev-parse", "HEAD")).stdout.trim();
+  await assertRefusal(new RegExp(`Branch refs/heads/main moved from ${env.GITHUB_SHA} to ${tip}`));
 });
