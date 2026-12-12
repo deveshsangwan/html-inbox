@@ -3,20 +3,25 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-export async function readResolution() {
-  const reference = await readFile(new URL("../skills/html-inbox/references/cli-resolution.md", import.meta.url), "utf8");
-  const remoteReference = await readFile(new URL("../skills/html-inbox-remote/references/cli-resolution.md", import.meta.url), "utf8");
-  assert.equal(remoteReference, reference, "Individually installed skills must carry the same resolution policy");
-  const runner = await readFile(new URL("../skills/html-inbox/scripts/windows-cli.cjs", import.meta.url), "utf8");
-  const remoteRunner = await readFile(new URL("../skills/html-inbox-remote/scripts/windows-cli.cjs", import.meta.url), "utf8");
-  assert.equal(remoteRunner, runner, "Both skills must carry their own identical Windows dispatcher");
+export async function readResolution(skillName = "html-inbox") {
+  const directory = new URL(`../skills/${skillName}/`, import.meta.url);
+  const otherName = skillName === "html-inbox" ? "html-inbox-remote" : "html-inbox";
+  const otherDirectory = new URL(`../skills/${otherName}/`, import.meta.url);
+
+  const reference = await readFile(new URL("references/cli-resolution.md", directory), "utf8");
+  const otherReference = await readFile(new URL("references/cli-resolution.md", otherDirectory), "utf8");
+  assert.equal(otherReference, reference, "Individually installed skills must carry the same resolution policy");
+
+  const runner = await readFile(new URL("scripts/windows-cli.cjs", directory), "utf8");
+  const otherRunner = await readFile(new URL("scripts/windows-cli.cjs", otherDirectory), "utf8");
+  assert.equal(otherRunner, runner, "Both skills must carry their own identical Windows dispatcher");
 
   const shellExamples = reference.replaceAll("\r\n", "\n");
   const bash = /```bash\n([\s\S]*?)\n```/.exec(shellExamples)?.[1];
   const powershell = /```powershell\n([\s\S]*?)\n```/.exec(shellExamples)?.[1];
   assert(bash && powershell, "Both shell examples must be executable");
 
-  const skillDirectory = fileURLToPath(new URL("../skills/html-inbox/", import.meta.url)).replaceAll("'", "''");
+  const skillDirectory = fileURLToPath(directory).replaceAll("'", "''");
 
   return { bash, powershell: powershell.replace("<installed-skill-directory>", skillDirectory) };
 }

@@ -18,6 +18,7 @@ const compatibilityRelease = {
   ref: "refs/heads/main",
   tag: "latest",
   latestVersion: "0.6.1",
+  isCompatibilityMinorQualified: true,
 };
 
 test("compatibility releases retain latest until a modern stable exists", () => {
@@ -34,8 +35,12 @@ test("compatibility releases retain latest until a modern stable exists", () => 
 test("modern latest routes compatibility maintenance exclusively to node20", () => {
   const release = { ...compatibilityRelease, ref: "refs/heads/release/0.7", latestVersion: "1.0.0", tag: "node20", isReleaseBranchApproved: true };
   assert.equal(verifyReleasePolicy(release).tag, "node20");
+  assert.equal(verifyReleasePolicy({ ...release, node20Version: release.version }).tag, "node20");
 
   for (const [change, message] of [
+    [{ node20Version: "0.7.10" }, /must not move npm node20 backward/],
+    [{ node20Version: null }, /node20 tag must point/],
+    [{ node20Version: "1.0.0" }, /node20 tag must point/],
     [{ tag: "latest" }, /must not move npm latest backward/],
     [{ ref: "refs/heads/main" }, /After 1.0/],
     [{ version: "0.6.2", requestedVersion: "0.6.2" }, /0.6.x releases only from main/],
@@ -131,6 +136,10 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
 
   try {
     assert.match((await run({ tag: "node20" })).stderr, /require npm tag latest/);
+    assertNoOutput();
+
+    const mainMinorRun = await run({ cwd: compatibilityCheckout, expectedVersion: "0.7.0" });
+    assert.match(mainMinorRun.stderr, /waits for both skills and compatibility package qualification/);
     assertNoOutput();
 
     const releaseBranchRun = await run({ ref: "refs/heads/release/0.7", cwd: compatibilityCheckout, expectedVersion: "0.7.0" });

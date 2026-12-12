@@ -11,17 +11,29 @@ export function isStableVersion(value) {
 
 // Node fetch keeps no local npm cache. Keep the signal attached through the body read.
 export async function readNpmRegistryJson(path, signal) {
-  let body;
+  let response;
   try {
-    const response = await fetch(`https://registry.npmjs.org${path}`, { cache: "no-store", signal });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`HTTP ${response.status}`);
-    }
-
-    body = await response.text();
+    response = await fetch(`https://registry.npmjs.org${path}`, { cache: "no-store", redirect: "manual", signal });
   } catch (cause) {
     throw new RegistryUnavailableError(`npm lookup for ${path} failed: ${cause.message}`, { cause });
+  }
+
+  if (!response.ok) {
+    await response.body?.cancel();
+    const { status } = response;
+    const message = `npm lookup for ${path} failed: HTTP ${status}`;
+    if ([404, 408, 429].includes(status) || status >= 500) {
+      throw new RegistryUnavailableError(message);
+    }
+
+    throw new Error(message);
+  }
+
+  let body;
+  try {
+    body = await response.text();
+  } catch (cause) {
+    throw new RegistryUnavailableError(`npm response for ${path} was interrupted`, { cause });
   }
 
   return JSON.parse(body);
@@ -36,10 +48,21 @@ export async function readNpmDistTags(signal = AbortSignal.timeout(30_000)) {
   return tags;
 }
 
+export function isVersionOlder(version, current) {
+  const parts = version.split(".").map(BigInt);
+  const previous = current.split(".").map(BigInt);
+  const index = parts.findIndex((part, i) => part !== previous[i]);
+
+  return index !== -1 && parts[index] < previous[index];
+}
+
 // Release-branch publication stays off until a release administrator protects the release
 // branches and binds npm trusted publishing to an approval-gated environment. Enabling it
 // takes a reviewed change to the entry point below.
-export function verifyReleasePolicy({ version, engines, requestedVersion, ref, tag, latestVersion, isReleaseBranchApproved = false }) {
+export function verifyReleasePolicy({
+  version, engines, requestedVersion, ref, tag, latestVersion, node20Version,
+  isReleaseBranchApproved = false, isCompatibilityMinorQualified = false,
+}) {
   if (!isStableVersion(version) || version !== requestedVersion) {
     throw new Error("Requested version must match the package's stable semantic version");
   }
@@ -48,9 +71,7 @@ export function verifyReleasePolicy({ version, engines, requestedVersion, ref, t
     throw new Error("Read a stable npm latest version before choosing a release tag");
   }
 
-  const versionParts = version.split(".").map(BigInt);
-  const latestParts = latestVersion.split(".").map(BigInt);
-  const [major, minor] = versionParts;
+  const [major, minor] = version.split(".").map(BigInt);
 
   if (major >= 1n) {
     // Modern publication stays blocked until the candidate's driver and package gates exist.
@@ -61,10 +82,9 @@ export function verifyReleasePolicy({ version, engines, requestedVersion, ref, t
     throw new Error("Before 1.x activation, publish only 0.6.x or 0.7.x compatibility releases");
   }
 
-  const hasModernLatest = latestParts[0] >= 1n;
-  const differingPart = versionParts.findIndex((part, index) => part !== latestParts[index]);
+  const hasModernLatest = !latestVersion.startsWith("0.");
 
-  if (tag === "latest" && differingPart !== -1 && versionParts[differingPart] < latestParts[differingPart]) {
+  if (tag === "latest" && isVersionOlder(version, latestVersion)) {
     throw new Error("A release must not move npm latest backward");
   }
 
@@ -95,19 +115,35 @@ export function verifyReleasePolicy({ version, engines, requestedVersion, ref, t
     throw new Error("After 1.0, compatibility maintenance publishes only from release/0.7");
   }
 
+  if (minor === 7n && !isCompatibilityMinorQualified) {
+    throw new Error("0.7.x publication waits for both skills and compatibility package qualification");
+  }
+
+  if (tag === "node20" && node20Version !== undefined) {
+    if (!isStableVersion(node20Version) || !node20Version.startsWith("0.7.")) {
+      throw new Error("Existing npm node20 tag must point to a stable 0.7.x release");
+    }
+
+    if (isVersionOlder(version, node20Version)) {
+      throw new Error("A release must not move npm node20 backward");
+    }
+  }
+
   return { version, tag };
 }
 
 // Compare real paths so a symlinked invocation still runs the check instead of exiting silently.
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const { version, engines } = JSON.parse(readFileSync("packages/cli/package.json", "utf8"));
+  const tags = await readNpmDistTags();
   const release = verifyReleasePolicy({
     version,
     engines,
     requestedVersion: process.env.EXPECTED_VERSION,
     ref: process.env.GITHUB_REF,
     tag: process.env.RELEASE_TAG,
-    latestVersion: (await readNpmDistTags()).latest,
+    latestVersion: tags.latest,
+    node20Version: tags.node20,
   });
 
   appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\ntag=${release.tag}\n`);

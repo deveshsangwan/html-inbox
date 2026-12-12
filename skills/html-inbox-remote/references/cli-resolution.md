@@ -1,6 +1,6 @@
 # Resolve the CLI
 
-Release planning: 0.7.x will retain Node >=20; 1.x will require Node >=24.19.0 after qualification. Neither line is activated here. Keep the published/tested 0.5.0 fallback below. Runtime-and-format-aware modern resolution remains pending; stop on a modern prototype library instead of selecting a legacy writer. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+The planned 0.7.x line keeps Node >=20. Version 0.7.0 is unpublished. If an installed development build reports a stable 0.7.x version, this resolver probes `npx --yes html-inbox@0.5.0 --version` for ordinary library operations. Proceed only if that probe succeeds and returns `0.5.0`. The planned 1.x line requires Node >=24.19.0 after qualification. Stop before using this resolver on a modern prototype library. Runtime and format detection remain pending. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
 
 Resolve once before the first command in an operation. A global CLI installation is optional. Installing or updating this skill changes agent instructions and resources; npm installation changes the executable. Keep those installers independent and run either installer only when the user chooses it.
 
@@ -8,7 +8,7 @@ Check `node --version` first. Use Node.js 20 or newer. The fallback also needs n
 
 Use an installed `html-inbox` only when `--version` succeeds and its trimmed output matches `^0\.(2|3|4|5|6)\.(0|[1-9][0-9]*)$`. This accepts stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, and 0.6.x releases. Missing executables, failed checks, malformed versions, older versions, prereleases, and other minor or major versions select `npx --yes html-inbox@0.5.0`. Check that fallback's `--version` succeeds and prints exactly `0.5.0` before using it. Keep the version pinned; `latest` and unversioned npx are not this fallback.
 
-The fallback uses the published and independently verified 0.5.0 package. It supports named inboxes, the terminal picker, running-only catalog listing, local hubs, revised human/JSON output, reader copying and always-available live-reader deletion. It has no managed-sync commands. Check help before managed work; an unavailable capability requires an authorized CLI upgrade, never another inbox, target or fallback pin. Installed stable 0.6.x is accepted, but its version does not prove that an existing reader or worker has loaded compatible code. Keep the preparation fallback at public 0.5.0, including while 0.6.0 is being prepared.
+The fallback uses the published and independently verified 0.5.0 package. It supports named inboxes, the terminal picker, running-only catalog listing, local hubs, revised human/JSON output, reader copying and always-available live-reader deletion. It has no managed-sync commands. Check help before managed work; an unavailable capability requires an authorized CLI upgrade, never another inbox, target or fallback pin. Installed stable 0.6.x is accepted, but its version does not prove that an existing reader or worker has loaded compatible code.
 
 Check actual help before dispatching a feature-dependent command. For reader features, inspect the running reader or generated snapshot. A CLI version check does not prove that an existing viewer or snapshot has the copy dialog.
 

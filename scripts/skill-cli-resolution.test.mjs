@@ -187,6 +187,29 @@ for (const shell of shells) {
     }
   });
 
+  for (const skillName of ["html-inbox", "html-inbox-remote"]) {
+    test(`${path.basename(shell)} ${skillName} rejects an installed 0.7.0 and verifies the fallback before dispatch`, async (t) => {
+      const skill = await readResolution(skillName);
+      const args = ["viewer", "status", "--inbox", "development"];
+      const probes = [["html-inbox", "--version"], ["npx", "--yes", "html-inbox@0.5.0", "--version"]];
+
+      for (const fallbackVersion of ["0.5.0", "0.7.0"]) {
+        const fixture = await createExecutables(t, { version: "0.7.0", fallbackVersion });
+        const result = await runResolvedCli(skill, args, { ...fixture, shell });
+        const commands = (await fixture.commands()).map(({ executable, args }) => [executable, ...args]);
+
+        if (fallbackVersion === "0.5.0") {
+          assert.equal(result.code, 0, result.stderr);
+          assert.deepEqual(commands, [...probes, ["npx", "--yes", "html-inbox@0.5.0", ...args]]);
+        } else {
+          assert.notEqual(result.code, 0);
+          assert.match(result.stderr, /Unexpected HTML Inbox fallback version: 0\.7\.0/);
+          assert.deepEqual(commands, probes);
+        }
+      }
+    });
+  }
+
   test(`${path.basename(shell)} stops before CLI checks when Node is absent`, async (t) => {
     const fixture = await createExecutables(t, { version: "0.2.0" });
     await rm(path.join(fixture.cwd, "bin", process.platform === "win32" ? "node.exe" : "node"));

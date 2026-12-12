@@ -71,7 +71,11 @@ jobs:
       - name: Verify exact release artifact
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
-        run: node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"
+        run: |
+          archive="html-inbox-${RELEASE_VERSION}.tgz"
+          sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"
+          node scripts/package-smoke.mjs "$archive"
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
 
       - name: Upload verified artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -91,10 +95,16 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: npm publish "./html-inbox-${RELEASE_VERSION}.tgz" --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+          npm publish "./html-inbox-${RELEASE_VERSION}.tgz" --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
 
       - name: Verify published version and tag
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: node scripts/verify-published-release.mjs
+        run: |
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+          node scripts/verify-published-release.mjs

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { isStableVersion, readNpmDistTags, readNpmRegistryJson, RegistryUnavailableError } from "./release-policy.mjs";
+import { isStableVersion, isVersionOlder, readNpmDistTags, readNpmRegistryJson, RegistryUnavailableError } from "./release-policy.mjs";
 
 export async function verifyPublishedRelease({ version, tag, expectedIntegrity, budgetMs = 300_000, retryMs = 15_000 }) {
   if (!isStableVersion(version) || !["latest", "node20"].includes(tag)) {
@@ -22,6 +22,10 @@ export async function verifyPublishedRelease({ version, tag, expectedIntegrity, 
         if (Object.hasOwn(tags, tag)) {
           if (!isStableVersion(tags[tag])) {
             throw new Error(`npm returned an invalid stable version for the ${tag} tag`);
+          }
+
+          if (isVersionOlder(version, tags[tag])) {
+            throw new Error(`npm tag ${tag} already points past ${version}; inspect npm before retrying publication`);
           }
 
           if (tags[tag] === version) {
