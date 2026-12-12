@@ -1,8 +1,7 @@
 import { isRouteDue } from "./sync-ledger-policy";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
-import { lstat, rm } from "node:fs/promises";
-import path from "node:path";
+import { rm } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { createStorageCounters, DurableFiles, acquireSyncOwnership, readSyncOwnership, processStart } from "./sync-files";
 import { assertManagedLifecycle } from "./sync-lifecycle";
@@ -11,7 +10,7 @@ import { reconcileSyncRoutes, routeAuthorization, type RouteReconciliation } fro
 import { assertExactKeys, parseArray, parseInteger, parseObject, parseUuid } from "./sync-model";
 import { defaultRuntimeConfig, readRuntimeFile, resolveRuntimeCredentials } from "./sync-runtime-config";
 import { ManagedSyncStore } from "./sync-store";
-import { nextWorkerRetryAt } from "./sync-worker-schedule";
+import { hasDueWorkerRetry } from "./sync-worker-schedule";
 import { acquireWorkerExclusion, inspectWorkerOwner, matchesWorkerToken, readWorkerRecordOffline, workerPaths, type WorkerRecord } from "./sync-worker-records";
 
 export interface WorkerRunRequest {
@@ -110,17 +109,12 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   let closing: Promise<void> | undefined;
   let backgroundRequested = !options.temporary;
   let observationRequested = false;
-  let backgroundEnabled = !options.temporary;
-  let ledgerStamp = "";
-  let nextRetryAt = Infinity;
-  let nextRefreshAt = 0;
-  let nextReconcileAt = Infinity;
-  let reconcileMs = defaultRuntimeConfig().timings.reconcileMs;
   let controlOrigin = "";
   const wallNow = options.testHooks?.wallNow ?? Date.now;
   const monotonicNow = options.testHooks?.monotonicNow ?? (() => performance.now());
   let lastWall = wallNow();
   let lastMonotonic = monotonicNow();
+  let lastBackgroundPass = lastMonotonic;
   const controlToken = randomBytes(32).toString("base64url");
   const control = http.createServer({ maxHeaderSize: 8192, requestTimeout: 5000, headersTimeout: 5000, keepAliveTimeout: 1 }, (request, response) => {
     void handleControl(request, response);
@@ -254,14 +248,14 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       return { coalesced: true };
     }
 
-    backgroundRequested = true;
+    backgroundRequested = !options.temporary;
     kick();
     return { coalesced: true };
   }
 
   function kick() {
     if (!draining && !closing) {
-      draining = drain().catch(async () => {
+      draining = Promise.resolve().then(drain).catch(async () => {
         backgroundRequested = false;
         observationRequested = false;
         for (const ticket of tickets.values()) {
@@ -273,8 +267,6 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
         try {
           await store.recordWorkerRun(Date.now(), "worker-pass-failed");
-          nextReconcileAt = monotonicNow() + reconcileMs;
-          await refreshSchedule();
         } catch {
           // Shutdown awaits this drain; initiating it here must not await it.
           fatalStop();
@@ -289,27 +281,25 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   }
 
   async function drain() {
+    let lastWasBackground = false;
     while (!closing) {
-      const ticket = [...tickets.values()].find((entry) => entry.state === "queued");
-      if (!ticket && !backgroundRequested) {
-        if (!observationRequested) {
-          return;
-        }
-
+      if (observationRequested) {
         observationRequested = false;
         await observeSchedule();
-
-        if (!closing && backgroundEnabled && (nextRetryAt <= wallNow() || monotonicNow() >= nextReconcileAt)) {
-          backgroundRequested = true;
-        }
-
-        continue;
+        if (closing) return;
       }
 
-      // Consume before awaiting so wakes during this pass retain one follow-up.
-      if (!ticket) {
-        backgroundRequested = false;
+      // Alternate when both kinds of work stay ready.
+      const ticket = !backgroundRequested || lastWasBackground
+        ? [...tickets.values()].find((entry) => entry.state === "queued")
+        : undefined;
+      if (!ticket && !backgroundRequested) {
+        return;
       }
+
+      // Consume this wake before admission. Wakes received during the pass coalesce.
+      lastWasBackground = !ticket;
+      if (!ticket) backgroundRequested = false;
 
       const ledger = await assertManagedLifecycle(home);
       if (closing || ticket?.state === "cancelled") {
@@ -333,7 +323,6 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
           ticket.error = ledger.worker.retryPaused ? "retries-paused" : "worker-disabled";
         }
 
-        await refreshSchedule();
         continue;
       }
 
@@ -410,75 +399,43 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       }
 
       await store.recordWorkerRun(Date.now(), ticket?.error ?? null);
-      nextReconcileAt = monotonicNow() + config.timings.reconcileMs;
+      if (!ticket) {
+        // A route-specific ticket cannot postpone periodic custody checks on other routes.
+        lastBackgroundPass = monotonicNow();
+      }
+
       if (ticket && ticket.state === "running") {
         ticket.state = "complete";
       }
 
       pruneExpiredTickets(Date.now());
-
-      if (!closing) {
-        observationRequested = false;
-        await refreshSchedule();
-      }
     }
-  }
-
-  async function readLedgerStamp() {
-    const info = await lstat(path.join(home, "sync", "ledger.json"), { bigint: true });
-    if (!info.isFile()) {
-      throw new Error("Worker ledger must be a regular file");
-    }
-
-    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs, info.mode, info.uid, info.gid, info.nlink].join(":");
   }
 
   async function observeSchedule() {
     try {
-      const stamp = await readLedgerStamp();
+      const ledger = await store.snapshot();
       if (closing) {
         return;
       }
 
-      if (stamp !== ledgerStamp || monotonicNow() >= nextRefreshAt) {
-        await refreshSchedule();
+      if (ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
+        requestClose();
+        return;
+      }
+
+      if (options.temporary || !ledger.worker.enabled || ledger.worker.retryPaused) {
+        return;
+      }
+
+      const reconcileMs = ledger.runtime?.config.timings.reconcileMs ?? defaultRuntimeConfig().timings.reconcileMs;
+      if (monotonicNow() - lastBackgroundPass >= reconcileMs || hasDueWorkerRetry(ledger, wallNow())) {
+        backgroundRequested = true;
       }
     } catch {
+      // An unsafe snapshot must close the worker without writing failure bookkeeping.
       fatalStop();
     }
-  }
-
-  async function refreshSchedule() {
-    const startedAt = monotonicNow();
-    // Capture before validation so a commit during the read remains observable.
-    const observation = await (async () => {
-      const stamp = await readLedgerStamp();
-      return { stamp, ledger: await store.snapshot() };
-    })().catch(() => {
-      // Unsafe observation failures must not rewrite the ledger to log them.
-      fatalStop();
-      return null;
-    });
-    if (closing || !observation) {
-      return;
-    }
-
-    const { stamp, ledger } = observation;
-    if (ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
-      requestClose();
-      return;
-    }
-
-    ledgerStamp = stamp;
-    backgroundEnabled = !options.temporary && ledger.worker.enabled && !ledger.worker.retryPaused;
-    reconcileMs = ledger.runtime?.config.timings.reconcileMs ?? defaultRuntimeConfig().timings.reconcileMs;
-    nextRetryAt = backgroundEnabled ? nextWorkerRetryAt(ledger) : Infinity;
-    if (backgroundEnabled && nextReconcileAt === Infinity) {
-      nextReconcileAt = monotonicNow() + reconcileMs;
-    }
-
-    // Slow reads must not turn fallback refresh into a continuous catch-up loop.
-    nextRefreshAt = Math.max(startedAt + 5000, monotonicNow() + 250);
   }
 
   function tick() {
@@ -496,7 +453,9 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       backgroundRequested = true;
     }
 
-    if (!draining) {
+    // Slow observations share their current flight. A backlog of foreground tickets
+    // still needs timer service between tickets for retries and periodic repair.
+    if (!draining || [...tickets.values()].some(ticket => ticket.state === "queued")) {
       observationRequested = true;
     }
 

@@ -15,7 +15,7 @@ import { routeAuthorization } from "./sync-reconciliation";
 import { ManagedSyncStore } from "./sync-store";
 import { startOwnedSyncWorker } from "./sync-worker";
 import { readWorkerRecordOffline, workerPaths } from "./sync-worker-records";
-import { nextWorkerRetryAt } from "./sync-worker-schedule";
+import { hasDueWorkerRetry } from "./sync-worker-schedule";
 
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
 
@@ -80,7 +80,7 @@ async function fixture(t: TestContext, temporary = false, options: { realWallClo
   return { home, store, worker, clock, events, advance, route, hold, passes: () => events.filter((event) => event === "pass").length };
 }
 
-test("idle clock observations avoid snapshots and empty outboxes retain periodic passes", async (t) => {
+test("idle observations validate current state and empty outboxes retain periodic passes", async (t) => {
   const f = await fixture(t);
   const snapshot = ManagedSyncStore.prototype.snapshot;
   let reads = 0;
@@ -90,9 +90,9 @@ test("idle clock observations avoid snapshots and empty outboxes retain periodic
   });
   const initialPasses = f.passes();
   await f.advance(4750);
-  assert.equal(reads, 0);
+  assert.equal(reads, 19);
   await f.advance(250);
-  assert.equal(reads, 1, "external-change fallback reads validated state at five seconds");
+  assert.equal(reads, 20, "each idle tick reads validated state");
   assert.equal(f.passes(), initialPasses);
   await f.advance(25_000);
   assert.equal(f.passes(), initialPasses + 1, "periodic reconciliation is independent of outbox contents");
@@ -529,7 +529,7 @@ test("cancellation and ticket expiry during pending admission cannot start a pas
   assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === expired)?.state, "complete");
 });
 
-test("external retry state is discovered by metadata observation and known deadlines wake without fallback", async (t) => {
+test("external retry state is observed on the next tick and durable backoff is respected", async (t) => {
   const f = await fixture(t);
   const route = await f.route();
   // Another store instance commits without using the worker wake/control path.
@@ -550,7 +550,7 @@ test("external retry state is discovered by metadata observation and known deadl
   await f.advance(250);
   assert.equal(f.passes(), waiting);
   await f.advance(250);
-  assert.equal(f.passes(), waiting + 1, "the known 500ms retry does not wait for fallback refresh");
+  assert.equal(f.passes(), waiting + 1, "the 500ms retry is eligible on its first due tick");
 });
 
 test("route removal during queued admission prevents stale route work", async (t) => {
@@ -601,22 +601,23 @@ test("retry hints preserve route backoff, blocked revisions and terminal history
   entry.disposition = "pending";
   ledger.routeRetries[route.id] = { revision: route.revision, attempts: 1, nextAttemptAt: 4000, lastError: "temporary", blocked: false };
   entry.nextAttemptAt = 1000;
-  assert.equal(nextWorkerRetryAt(ledger), 4000);
+  assert.equal(hasDueWorkerRetry(ledger, 3999), false);
+  assert.equal(hasDueWorkerRetry(ledger, 4000), true);
   ledger.routeRetries[route.id].lastError = SYNC_HISTORY_UNAVAILABLE;
-  assert.equal(nextWorkerRetryAt(ledger), 4000, "live work cannot bypass a history wait");
+  assert.equal(hasDueWorkerRetry(ledger, 1000), false, "live work cannot bypass a history wait");
   ledger.records[entry.canonicalKey].state = "deleted";
-  assert.equal(nextWorkerRetryAt(ledger), 1000);
+  assert.equal(hasDueWorkerRetry(ledger, 1000), true);
   ledger.routeRetries[route.id].blocked = true;
-  assert.equal(nextWorkerRetryAt(ledger), Infinity);
+  assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
   ledger.routeRetries[route.id].blocked = false;
   ledger.routeRetries[route.id].nextAttemptAt = 0;
   entry.revision += 1;
-  assert.equal(nextWorkerRetryAt(ledger), Infinity);
+  assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
   entry.revision = route.revision;
   entry.disposition = "confirmed";
-  assert.equal(nextWorkerRetryAt(ledger), Infinity, "healthy caught-up routes wait for periodic repair");
+  assert.equal(hasDueWorkerRetry(ledger, 10_000), false, "healthy caught-up routes wait for periodic repair");
   delete ledger.routeRetries[route.id];
-  assert.equal(nextWorkerRetryAt(ledger), 0, "new external routes need an initial pass without an outbox");
+  assert.equal(hasDueWorkerRetry(ledger, 0), true, "new external routes need an initial pass without an outbox");
   ledger.routes[route.id].state = "detached";
-  assert.equal(nextWorkerRetryAt(ledger), Infinity);
+  assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
 });

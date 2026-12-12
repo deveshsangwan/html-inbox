@@ -1,31 +1,15 @@
 import type { SyncLedger } from "./sync-ledger";
-import { isHistoryWait } from "./sync-failure";
+import { isRouteDue } from "./sync-ledger-policy";
 
-/** Scheduling hints only. Every pass still reads and validates current authority. */
-export function nextWorkerRetryAt(ledger: SyncLedger): number {
-  let next = Infinity;
-  for (const route of Object.values(ledger.routes)) {
+/** A healthy caught-up route waits for its periodic custody check. */
+export function hasDueWorkerRetry(ledger: SyncLedger, now: number): boolean {
+  return Object.values(ledger.routes).some(route => {
+    if ((route.state !== "active" && route.state !== "reconnecting") || !isRouteDue(ledger, route, now)) {
+      return false;
+    }
+
     const retry = ledger.routeRetries[route.id];
-    if (route.state !== "active" && route.state !== "reconnecting" || retry?.blocked) {
-      continue;
-    }
-
-    if (!retry) {
-      next = 0;
-    } else if (retry.nextAttemptAt) {
-      next = Math.min(next, retry.nextAttemptAt);
-    }
-
-    for (const entry of Object.values(ledger.outbox)) {
-      if (entry.routeId !== route.id || entry.revision !== route.revision || entry.disposition !== "pending") {
-        continue;
-      }
-
-      // Terminal work can bypass only a history wait, never transport backoff.
-      const canBypass = retry && isHistoryWait(retry.lastError) && ledger.records[entry.canonicalKey]?.state === "deleted";
-      next = Math.min(next, canBypass ? entry.nextAttemptAt : Math.max(entry.nextAttemptAt, retry?.nextAttemptAt ?? 0));
-    }
-  }
-
-  return next;
+    return !retry || retry.nextAttemptAt !== 0 || Object.values(ledger.outbox).some(entry =>
+      entry.routeId === route.id && entry.revision === route.revision && entry.disposition === "pending" && entry.nextAttemptAt <= now);
+  });
 }
