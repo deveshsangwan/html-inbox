@@ -859,8 +859,12 @@ test("a ticket preserves its earlier credential error when the next route runs o
   assert.equal(ledger.routeRetries[second.id], undefined);
 });
 
-for (const firstReadMs of [55, 100]) {
-  test(`a blocked peer's ${firstReadMs} ms read cannot starve periodic repair`, { timeout: 10_000 }, async (t) => {
+for (const { readMs, credentialMs } of [
+  { readMs: 55, credentialMs: 0 },
+  { readMs: 100, credentialMs: 0 },
+  { readMs: 40, credentialMs: 25 },
+]) {
+  test(`a blocked peer's ${readMs} ms read cannot starve periodic repair with ${credentialMs} ms lookup`, { timeout: 10_000 }, async (t) => {
     const f = await fixture(t, false, { passMs: 100 });
     await f.route();
     await f.route();
@@ -871,7 +875,13 @@ for (const firstReadMs of [55, 100]) {
     assert.equal(original[blocked.id].blocked, true);
     assert.equal(original[healthy.id].nextAttemptAt, 0);
 
-    const credentials = t.mock.method(runtimeConfig, "resolveRuntimeCredentials");
+    const resolve = runtimeConfig.resolveRuntimeCredentials;
+    const credentials = t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof resolve>) => {
+      f.clock.wall += credentialMs;
+      f.clock.monotonic += credentialMs;
+      return resolve(...args);
+    });
+
     const snapshot = ManagedSyncStore.prototype.snapshot;
     for (const period of [1, 2]) {
       const before = f.passes();
@@ -882,7 +892,7 @@ for (const firstReadMs of [55, 100]) {
         const ledger = await snapshot.call(this);
         if (f.passes() > before) {
           reads++;
-          const cost = period === 1 && reads === 1 ? firstReadMs : 55;
+          const cost = readMs === 100 && period === 2 ? 55 : readMs;
           f.clock.wall += cost;
           f.clock.monotonic += cost;
         }
@@ -893,17 +903,19 @@ for (const firstReadMs of [55, 100]) {
       await f.advance(30_000);
       read.mock.restore();
       assert.equal(f.passes(), before + 1);
-      assert.equal(reads, period === 1 && firstReadMs === 100 ? 1 : 2);
+      assert.equal(reads, period === 1 && readMs === 100 ? 1 : 2);
       const ledger = await f.store.snapshot();
       assert.equal(ledger.worker.lastError, "deadline-expired");
       assert.deepEqual(ledger.routeRetries[blocked.id], original[blocked.id]);
       if (period === 1) {
-        assert.equal(credentials.mock.callCount(), 0);
+        assert.equal(credentials.mock.callCount(), credentialMs ? 1 : 0);
         assert.deepEqual(ledger.routeRetries[healthy.id], original[healthy.id]);
       } else {
-        assert.equal(credentials.mock.callCount(), 1, "the healthy peer must receive the second period's first read");
-        assert.equal(credentials.mock.calls[0].arguments[1][0].id, healthy.id);
-        assert.equal(ledger.routeRetries[healthy.id].lastError, "runtime-credential-unavailable");
+        assert.equal(credentials.mock.callCount(), credentialMs ? 2 : 1);
+        assert.ok(credentials.mock.calls.every(call => call.arguments[1][0].id === healthy.id));
+        assert.equal(ledger.routeRetries[healthy.id].lastError, "runtime-credential-unavailable",
+          "the healthy peer must record a disposition in the second period");
+        assert.equal(ledger.routeRetries[healthy.id].attempts, 1);
       }
     }
 

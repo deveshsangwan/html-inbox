@@ -386,21 +386,29 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
     const deadlineAt = Math.min(ticket?.deadlineAt ?? Date.now() + config.timings.passMs, Date.now() + config.timings.passMs);
     let backgroundError: string | null = null;
+    let routeReads = 0;
 
-    function recordFailure(routeId: string, observed: SyncLedger, observedAt: number) {
+    function recordFailure(routeId: string, observed: SyncLedger, observedAt: number, readStartedAt = observedAt) {
       if (closing || ticket?.controller.signal.aborted) return;
 
-      const reason = Date.now() >= deadlineAt ? "deadline-expired" : "worker-pass-failed";
+      const failedAt = Date.now();
+      const reason = failedAt >= deadlineAt ? "deadline-expired" : "worker-pass-failed";
       if (ticket) {
         ticket.error ??= reason;
-      } else {
-        backgroundError ??= reason;
-        deferRetry(routeId, retryWorkKey(observed, routeId, observedAt));
+        return;
+      }
+
+      backgroundError ??= reason;
+      deferRetry(routeId, retryWorkKey(observed, routeId, observedAt));
+
+      // Even a blocked peer's read can leave too little time to finish this
+      // route. Give it a full first turn unless it used a whole pass itself.
+      if (routeReads > 1 && failedAt >= deadlineAt && failedAt - readStartedAt < config.timings.passMs) {
+        nextBackgroundRoute = routeId;
       }
     }
 
     const routeIds = passOrder(ledger, ticket);
-    let hasPriorRouteRead = false;
     options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
     for (const [index, routeId] of routeIds.entries()) {
       if (closing || ticket?.controller.signal.aborted) break;
@@ -422,6 +430,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       // This hint can only defer work. Admission still needs a fresh snapshot.
       if (background?.kind === "retry" && isDeferred(ledger, routeId, beforeRead)) continue;
 
+      routeReads++;
       const latest = await store.snapshot().catch(error => {
         recordFailure(routeId, ledger, beforeRead);
         throw error;
@@ -436,16 +445,11 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
       const attemptedAt = Date.now();
       if (attemptedAt >= deadlineAt) {
-        // Even an ineligible peer's read can use part of the budget. Rotate
-        // past this read only if it exhausted the pass on its own.
-        if (!ticket && hasPriorRouteRead) nextBackgroundRoute = routeId;
-
         // Defer only the work seen before the read, never a concurrent change.
         recordFailure(routeId, ledger, beforeRead);
         break;
       }
 
-      hasPriorRouteRead = true;
       const route = latest.routes[routeId];
       if (!route || latest.worker.retryPaused || !ticket && !latest.worker.enabled || route.state !== "active" && route.state !== "reconnecting") {
         continue;
@@ -461,9 +465,9 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
       try {
         const outcome = await runRoute(latest, routeId, ticket, deadlineAt, config.timings);
-        if (outcome === "failed") recordFailure(routeId, latest, attemptedAt);
+        if (outcome === "failed") recordFailure(routeId, latest, attemptedAt, beforeRead);
       } catch (error) {
-        recordFailure(routeId, latest, attemptedAt);
+        recordFailure(routeId, latest, attemptedAt, beforeRead);
         throw error;
       }
     }
