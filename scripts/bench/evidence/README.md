@@ -1,6 +1,6 @@
 # Issue 89 qualification
 
-The [targeted qualification at 6e5fab1](6e5fab1/README.md) covers the current sender custody and viewer link checks, plus matching and rejecting parser candidates.
+The [targeted qualification at 6e5fab1](6e5fab1/README.md) covers sender custody, the earlier viewer link checks, and matching and rejecting parser candidates. From `26e8c9c` onward the viewer parses the index HTML and compares content bytes outside the timed interval. Re-measure both sides before comparing viewer timings across that change.
 
 The [complete 0/100 baseline and CLI profiles at 9394bb0](9394bb0/README.md) include the raw reports used as verifier test fixtures. Both Node 20 and 24 runs separate first and subsequent viewer requests. They predate the additional checks for the sender’s persisted receipts and outbox, viewer index links and report provenance.
 

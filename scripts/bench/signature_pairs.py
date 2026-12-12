@@ -144,6 +144,9 @@ def block(run):
 def check_environment(run, workload):
     output = run['out']
     environment = json.loads((output / 'environment.json').read_text())
+    if run['implementation'].get('dist_js_format') != bench.DIST_HASH_FORMAT:
+        raise ValueError(f'unsupported signature graph format in paired plan: {output}')
+
     expected = dict(node=run['runtime'], counts=[run['count']], sizes=[run['size']], samples=1,
                     signature_implementation=run['implementation'])
     for field, value in expected.items():
