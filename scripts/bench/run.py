@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Linux resource runner. No third party Python packages; build and bundle first."""
 import argparse
+import base64
 from collections import Counter
+from datetime import datetime
 import filecmp
 import hashlib
 import json
@@ -487,7 +489,8 @@ def check_listing(output, expected_ids):
     for index, document in enumerate(sorted(documents, key=lambda item: item['id'])):
         expected = dict(schemaVersion=1, id=expected_ids[index], title=f'Benchmark {index}', type='report',
                         createdAt='2026-11-07T00:00:00.000Z', sourceFileName='fixture.html')
-        expect(document == expected, f'wrong list metadata for {expected_ids[index]}')
+        expect(type(document.get('schemaVersion')) is int and document == expected,
+               f'wrong list metadata for {expected_ids[index]}')
 
 
 def run_workloads(args, runner, root):
@@ -539,10 +542,24 @@ def check_export_report(result, expected_ids):
     owner = result.get('ownerId')
     expect(isinstance(owner, str) and re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',
                                                   owner, re.IGNORECASE), 'invalid export owner UUID')
-    prefix = 'i/' + result['capability']
+    capability = result.get('capability')
+    expect(isinstance(capability, str) and re.fullmatch(r'[A-Za-z0-9_-]{22}', capability),
+           'invalid export capability')
+    # The last base64url character contains padding bits. Match validation.ts's canonical round trip.
+    decoded = base64.urlsafe_b64decode(capability + '==')
+    expect(base64.urlsafe_b64encode(decoded).decode().rstrip('=') == capability, 'noncanonical export capability')
+    prefix = 'i/' + capability
     expect(result['inboxPath'] == '/' + prefix, 'export capability mismatch')
+
     manifest = result['manifest']
-    expect(manifest['documentCount'] == len(expected_ids), 'wrong manifest document count')
+    expect(type(manifest.get('schemaVersion')) is int and manifest['schemaVersion'] == 1,
+           'invalid export manifest schema')
+    expect(type(manifest.get('documentCount')) is int and manifest['documentCount'] == len(expected_ids),
+           'wrong manifest document count')
+    try:
+        datetime.strptime(manifest.get('generatedAt'), '%Y-%m-%dT%H:%M:%S.%fZ')
+    except (TypeError, ValueError) as error:
+        raise BehaviorCheckError('invalid export timestamp') from error
 
     # Mirror the public export layout in static-export.ts independently of the reported file list.
     expected = {'index.html', '__html-inbox/ownership.json', f'{prefix}/index.html',
@@ -641,8 +658,11 @@ def check_metrics(row, fields, label):
     expect(isinstance(row, dict), f'missing counters for {label}')
     for field in fields:
         value = row.get(field)
-        expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
-               f'invalid {field} for {label}')
+        if field in ('wall_ms', 'cpu_ms'):
+            expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                   f'invalid {field} for {label}')
+        else:
+            expect(type(value) is int and value >= 0, f'invalid {field} for {label}')
 
 
 def check_operation_resources(row, size, legacy):
@@ -650,6 +670,7 @@ def check_operation_resources(row, size, legacy):
     amount = int(label.rsplit('/', 1)[1])
     check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
     if label.startswith(('viewer/idle/', 'worker/')):
+        check_metrics(row, ('interval_ms',), label)
         expect(row.get('interval_ms') == 1000, f'wrong observation interval for {label}')
 
     storage = ('commits', 'htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
@@ -663,7 +684,11 @@ def check_operation_resources(row, size, legacy):
         expect(row['transferred'] == row['receiver']['bodyTransfers'] == transfers, f'wrong transfers for {label}')
         expect(row['wire']['requests'] > 0 and row['wire']['rejected'] == 0, f'invalid requests for {label}')
         expect(row['wire']['requestBytes'] > 0 and row['wire']['responseBytes'] > 0, f'missing payload for {label}')
+        # Each PUT sends the original uncompressed body. Protocol messages add to that lower bound.
+        if transfers:
+            expect(row['wire']['requestBytes'] >= transfers * size, f'payload smaller than bodies for {label}')
         if not legacy or 'deadlineMs' in row:
+            check_metrics(row, ('deadlineMs',), label)
             expect(row.get('deadlineMs') == 300_000, f'wrong reconciliation deadline for {label}')
         if not legacy or 'historyReady' in row:
             expect(row.get('historyReady') is True, f'unconfirmed history for {label}')
@@ -681,6 +706,7 @@ def check_operation_resources(row, size, legacy):
                 expect(row['bodyBytes'] == amount * size, f'wrong publication size for {label}')
                 expect(not amount or row['source']['commits'] > 0, f'missing publication commit for {label}')
     elif label.startswith('parser/'):
+        check_metrics(row, ('bytes',), label)
         expect(row.get('bytes') == amount, f'wrong parser input size for {label}')
     elif label.startswith('viewer/') and not label.startswith('viewer/idle/'):
         check_metrics(row, ('response_bytes',), label)
@@ -702,6 +728,7 @@ def check_operations(output, expected, fixture_size=None, *, legacy=False):
 
         if label.startswith('worker/'):
             expect(label.startswith(('worker/idle/', 'worker/maintenance/')), 'unexpected worker label')
+            check_metrics(row, ('passes',), label)
             state = label.split('/')[1]
             expect(row.get('state') == state and row.get('passes') == int(state == 'maintenance')
                    and type(row.get('completed_run_at')) is int and row['completed_run_at'] > 0,
