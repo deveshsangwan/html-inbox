@@ -75,7 +75,7 @@ def plan_runs(args, nodes):
                 for variant in order:
                     output = args.out / f'{runtime}-{count}-{size}-pair{pair}-{variant}'
                     build = builds['parent' if variant == 'parent' else 'candidate']
-                    runs.append(dict(runtime=runtime, node=node, count=count, size=size, pair=pair, variant=variant,
+                    runs.append(dict(runtime=runtime, node=node, count=count, size=size, pair=pair, variant=variant, timeout=args.timeout,
                                      implementation=dict(build, signature_mode='keys' if variant == 'keys' else 'full'),
                                      out=output, log=output.parent / (output.name + '.log')))
 
@@ -105,15 +105,19 @@ def probe_inputs(args):
     return nodes, dict(commit=commit, dirty=dirty, invocation=sys.argv)
 
 
+def runner_command(run, workload):
+    implementation = run['implementation']
+    return [sys.executable, str(RUNNER), workload, '--node', run['node'], '--counts', str(run['count']),
+            '--sizes', str(run['size']), '--samples', '1', '--timeout', str(run['timeout']),
+            '--implementation-dist', implementation['dist'], '--implementation-ref', implementation['asserted_source_ref'],
+            '--signature-mode', implementation['signature_mode'], '--out', str(run['out'])]
+
+
 def run_pairs(args, nodes):
     planned = plan_runs(args, nodes)
     commands = []
     for run in planned:
-        implementation = run['implementation']
-        command = [sys.executable, str(RUNNER), args.workload, '--node', run['node'], '--counts', str(run['count']),
-                   '--sizes', str(run['size']), '--samples', '1', '--timeout', str(args.timeout),
-                   '--implementation-dist', implementation['dist'], '--implementation-ref', implementation['asserted_source_ref'],
-                   '--signature-mode', implementation['signature_mode'], '--out', str(run['out'])]
+        command = runner_command(run, args.workload)
 
         started = time.time()
         with run['log'].open('x') as log:
@@ -146,8 +150,9 @@ def check_environment(run, workload):
         if environment.get(field) != value:
             raise ValueError(f'{field} differs from the paired plan: {output}')
 
-    if environment.get('invocation', [])[:4] != [str(RUNNER), workload, '--node', run['node']]:
-        raise ValueError(f'workload or runtime differs from the paired plan: {output}')
+    # --out distinguishes otherwise identical invocations in different blocks.
+    if environment.get('invocation') != runner_command(run, workload)[1:]:
+        raise ValueError(f'runner invocation differs from the paired plan: {output}')
 
     return environment['fixture_root']
 
@@ -199,8 +204,10 @@ def summarize(planned, commands, workload):
 
         run = plans[block(entry)]
         output = run['out']
-        if Path(entry['out']) != output:
-            raise ValueError(f'output differs from the paired plan: {output}')
+        if Path(entry['out']) != output or entry.get('command') != runner_command(run, workload):
+            raise ValueError(f'runner command or output differs from the paired plan: {output}')
+        if entry.get('implementation') != run['implementation']:
+            raise ValueError(f'command implementation differs from the paired plan: {output}')
 
         fixture_root = check_environment(run, workload)
         if json.loads((output / 'summary.json').read_text())['success'] is not True:

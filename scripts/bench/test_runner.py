@@ -722,7 +722,7 @@ class InstrumentationTests(unittest.TestCase):
             self.assertEqual(fingerprint(), original)
 
     def pair_arguments(self, out, count, pairs, variants):
-        return argparse.Namespace(out=out, cells=[(count, 10240)], pairs=pairs, variants=variants,
+        return argparse.Namespace(out=out, cells=[(count, 10240)], pairs=pairs, variants=variants, timeout=90,
                                   parent_dist=out / 'parent', parent_ref='parent',
                                   candidate_dist=out / 'candidate', candidate_ref='candidate')
 
@@ -738,9 +738,17 @@ class InstrumentationTests(unittest.TestCase):
         self.assertEqual([run['variant'] for run in runs[:6]], ['parent', 'keys', 'candidate', 'candidate', 'keys', 'parent'])
 
     def pair_environment(self, run):
+        build = run['implementation']
+        invocation = [str(RUNNER.resolve()), 'signatures', '--node', run['node'], '--counts', str(run['count']),
+                      '--sizes', '10240', '--samples', '1', '--timeout', '90', '--implementation-dist', build['dist'],
+                      '--implementation-ref', build['asserted_source_ref'], '--signature-mode', build['signature_mode'],
+                      '--out', str(run['out'])]
         return dict(node=run['runtime'], counts=[run['count']], sizes=[run['size']], samples=1,
-                    invocation=[str(RUNNER.resolve()), 'signatures', '--node', run['node']],
+                    invocation=invocation,
                     fixture_root=str(run['out'] / 'fixture'), signature_implementation=run['implementation'])
+
+    def command_receipt(self, run, exit_code=0):
+        return dict(run, exit_code=exit_code, command=[sys.executable, *self.pair_environment(run)['invocation']])
 
     def test_signature_pairs_reject_mismatched_process_and_changed_graph(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -771,7 +779,7 @@ class InstrumentationTests(unittest.TestCase):
                 implementation = {**run['implementation'], field: value}
                 with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'signature_implementation'):
                     path.write_text(json.dumps(dict(environment, signature_implementation=implementation)))
-                    signature_pairs.summarize(planned, [dict(run, exit_code=0)], 'signatures')
+                    signature_pairs.summarize(planned, [self.command_receipt(run)], 'signatures')
 
     def write_signature_block(self, run, labels):
         output = run['out']
@@ -797,6 +805,32 @@ class InstrumentationTests(unittest.TestCase):
                         exit_code=0, behavior='passed: helper output', stdout='\n'.join(operations))
         (output / 'samples.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in [control, setup, measured, control]))
 
+    def test_signature_pairs_reject_swapped_blocks_of_the_same_variant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.pair_arguments(Path(directory), 0, 2, ['candidate'])
+            planned = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
+            counts = bench.signature_operation_counts('signatures', 0)
+            for run in planned:
+                self.write_signature_block(run, [label for label, n in counts.items() for _ in range(n)])
+
+            commands = [self.command_receipt(run) for run in planned]
+            self.assertTrue(signature_pairs.summarize(planned, commands, 'signatures')['complete'])
+
+            wrong = dict(commands[0], command=commands[1]['command'])
+            with self.assertRaisesRegex(ValueError, 'runner command'):
+                signature_pairs.summarize(planned, [wrong, commands[1]], 'signatures')
+
+            wrong = dict(commands[0], implementation={})
+            with self.assertRaisesRegex(ValueError, 'command implementation'):
+                signature_pairs.summarize(planned, [wrong, commands[1]], 'signatures')
+
+            first, second = [run['out'] for run in planned]
+            temporary = first.rename(Path(directory) / 'temporary')
+            second.rename(first)
+            temporary.rename(second)
+            with self.assertRaisesRegex(ValueError, 'runner invocation'):
+                signature_pairs.summarize(planned, commands, 'signatures')
+
     def test_signature_pairs_bind_observations_to_the_measured_child(self):
         with tempfile.TemporaryDirectory() as directory:
             args = self.pair_arguments(Path(directory), 0, 1, ['parent', 'keys', 'candidate'])
@@ -805,7 +839,7 @@ class InstrumentationTests(unittest.TestCase):
             for run in planned:
                 self.write_signature_block(run, [label for label, n in counts.items() for _ in range(n)])
 
-            commands = [dict(run, exit_code=0) for run in planned]
+            commands = [self.command_receipt(run) for run in planned]
             result = signature_pairs.summarize(planned, commands, 'signatures')
             self.assertTrue(result['complete'])
             self.assertEqual(len(result['paired_vs_keys']), 2 * len(counts))
@@ -858,7 +892,7 @@ class InstrumentationTests(unittest.TestCase):
             self.write_signature_block(planned[0], complete_labels)
             self.write_signature_block(planned[1], truncated_labels)
             self.write_signature_block(planned[2], complete_labels)
-            commands = [dict(planned[0], exit_code=0), dict(planned[1], exit_code=0), dict(planned[2], exit_code=1)]
+            commands = [self.command_receipt(planned[0]), self.command_receipt(planned[1]), self.command_receipt(planned[2], 1)]
             result = signature_pairs.summarize(planned, commands, 'signatures')
 
             empty_args = self.pair_arguments(Path(directory) / 'empty', 100, 1, ['parent', 'candidate'])
@@ -866,7 +900,7 @@ class InstrumentationTests(unittest.TestCase):
             (Path(directory) / 'empty').mkdir()
             for run in empty:
                 self.write_signature_block(run, [])
-            empty_result = signature_pairs.summarize(empty, [dict(run, exit_code=0) for run in empty], 'signatures')
+            empty_result = signature_pairs.summarize(empty, [self.command_receipt(run) for run in empty], 'signatures')
 
         self.assertFalse(result['complete'])
         self.assertEqual([(row['pair'], row['variant'], row['reason']) for row in result['missing_processes']],
@@ -880,19 +914,20 @@ class InstrumentationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             zero = signature_pairs.plan_runs(self.pair_arguments(Path(directory), 0, 1, ['parent']), {'v20.20.2': '/node20'})
             self.write_signature_block(zero[0], [label for label, times in empty_cell.items() for _ in range(times)])
-            zero_result = signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)], 'signatures')
+            command = self.command_receipt(zero[0])
+            zero_result = signature_pairs.summarize(zero, [command], 'signatures')
             with self.assertRaisesRegex(ValueError, 'duplicate'):
-                signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)] * 2, 'signatures')
+                signature_pairs.summarize(zero, [command] * 2, 'signatures')
 
             samples = zero[0]['out'] / 'samples.jsonl'
             samples.write_text(samples.read_text().replace('uncached-parent', 'full'))
             with self.assertRaisesRegex(ValueError, 'operation mode'):
-                signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)], 'signatures')
+                signature_pairs.summarize(zero, [command], 'signatures')
 
             cleanup = dict(CLEAN, process_groups_empty=False, unverified_groups=[{'group': 123, 'survivors': [124]}])
             (zero[0]['out'] / 'cleanup.json').write_text(json.dumps(cleanup))
             with self.assertRaisesRegex(ValueError, 'incomplete cleanup'):
-                signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)], 'signatures')
+                signature_pairs.summarize(zero, [command], 'signatures')
 
         self.assertTrue(zero_result['complete'], zero_result['missing_operations'])
         self.assertFalse(empty_result['complete'])
