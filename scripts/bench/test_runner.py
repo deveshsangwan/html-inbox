@@ -431,8 +431,15 @@ class RunnerTests(unittest.TestCase):
 
         # Keep a single sample per operation from the two-sample archive.
         operations = {row['label']: row for row in map(json.loads, peer['stdout'].splitlines())}
+        # Supply synthetic v3 byte counts so only the missing wire request invalidates this fixture.
+        for operation in operations.values():
+            for side in ('source', 'receiver'):
+                if side in operation:
+                    operation[side]['ledgerReplacementBytes'] = 4096 * operation[side]['commits']
+
         for phase in ('initial', 'noop'):
             operations[f'peer/{phase}/0'].update(historyReady=True, deadlineMs=300_000)
+
         operations['peer/noop/0']['wire']['requests'] = 0
         payload = '\n'.join(map(json.dumps, operations.values()))
         output = self.root / 'no-requests'
