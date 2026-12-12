@@ -239,7 +239,7 @@ for (const fault of ["truncated", "malformed"] as const) {
     if (route.status !== "confirmed") {
       t.diagnostic(JSON.stringify({
         phase: "A to B after first history error", elapsedMs: Math.round(performance.now() - started),
-        route, client: upstream.counters, relay: relay.server.status().counters, downstreamStatuses: upstreamStatuses,
+        route, client: upstream.counters, relay: relay.server.status().counters, bToCProxyStatuses: upstreamStatuses,
       }));
     }
 
