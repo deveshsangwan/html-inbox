@@ -133,7 +133,25 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
 
   try {
     await checkStorageIdentity(storage);
+
+    // On Windows a competing directory scan or metadata handle can prevent quarantine.
+    // Remember the selected directory across the lock wait without opening its contents.
+    const selectedDirectory = process.platform === "win32" ? await lstat(documentDirectory) : undefined;
+
+    if (selectedDirectory) {
+      releaseLock = await acquireDocumentLock(storage, id);
+
+      if (!releaseLock) {
+        return null;
+      }
+    }
+
     entries = await inspectDocumentTree(documentDirectory);
+
+    if (selectedDirectory) {
+      assertSameIdentity(entries[0].info, selectedDirectory, "Document directory changed during deletion");
+    }
+
     const html = entries.find((entry) => entry.name === "index.html" && entry.info.isFile());
     const record = entries.find((entry) => entry.name === "metadata.json" && entry.info.isFile());
 
@@ -168,7 +186,7 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
       }
     }
 
-    releaseLock = await acquireDocumentLock(storage, id);
+    releaseLock ??= await acquireDocumentLock(storage, id);
 
     if (!releaseLock) {
       return null;
