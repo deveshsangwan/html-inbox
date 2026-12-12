@@ -31,13 +31,15 @@ test("a full ticket table accepts duplicates and reclaims only expired terminal 
     let now = Date.now();
     const clock = t.mock.method(Date, "now", () => now);
     try {
-      const queued = ticket();
+      const queued = ticket(deadlineAt + 90_000);
       worker.requestRun(queued);
+      const expiring = ticket();
+      worker.requestRun(expiring);
       const retained = ticket(deadlineAt + 1000);
       worker.requestRun(retained);
       worker.cancel(retained.ticketId);
 
-      for (let i = 0; i < 29; i++) {
+      for (let i = 0; i < 28; i++) {
         const cancelled = ticket();
         worker.requestRun(cancelled);
         worker.cancel(cancelled.ticketId);
@@ -48,6 +50,12 @@ test("a full ticket table accepts duplicates and reclaims only expired terminal 
         assert.deepEqual(worker.requestRun(request), { ticketId: request.ticketId, state });
       }
       assert.throws(() => worker.requestRun({ ...queued, deadlineAt: now }), /deadline expired/);
+
+      now = deadlineAt;
+      const expired = worker.status().tickets.find(entry => entry.ticketId === expiring.ticketId);
+      assert.equal(expired?.state, "complete");
+      assert.equal(expired?.error, "deadline-expired");
+      assert.throws(() => worker.requestRun(expiring), /deadline expired/);
 
       now = deadlineAt + 60_000;
       const next = ticket(now + 5000);

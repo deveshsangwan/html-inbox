@@ -9,13 +9,13 @@ import { setImmediate as turn, setTimeout as delay } from "node:timers/promises"
 import * as lifecycle from "./sync-lifecycle";
 import { maintainSyncIdentity } from "./sync-maintenance";
 import * as runtimeConfig from "./sync-runtime-config";
-import { SYNC_HISTORY_UNAVAILABLE, type SyncRoute } from "./sync-model";
+import { parseAuthorization, SYNC_HISTORY_UNAVAILABLE, type SyncRoute } from "./sync-model";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { routeAuthorization } from "./sync-reconciliation";
 import { ManagedSyncStore } from "./sync-store";
 import { startOwnedSyncWorker } from "./sync-worker";
 import { readWorkerRecordOffline, workerPaths } from "./sync-worker-records";
-import { hasDueWorkerRetry } from "./sync-worker-schedule";
+import { hasDueWorkerRetry, retryWorkKey } from "./sync-worker-schedule";
 
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
 
@@ -339,10 +339,12 @@ test("slow ticks share one read and coalesce pending wakes into one pass", async
   const first = f.worker.tick();
   await entered.promise;
   const before = f.passes();
-  const reactions = t.mock.method(first, "catch");
+  const reactions = [t.mock.method(first, "catch"), t.mock.method(first, "then"), t.mock.method(first, "finally")];
   for (let i = 0; i < 30; i++) t.mock.timers.tick(250);
-  assert.equal(reactions.mock.callCount(), 0, "the interval must not accumulate handlers on a pending flight");
-  reactions.mock.restore();
+  for (const reaction of reactions) {
+    assert.equal(reaction.mock.callCount(), 0, "the interval must not accumulate handlers on a pending flight");
+    reaction.mock.restore();
+  }
   const ticks = Array.from({ length: 30 }, () => f.worker.tick());
   assert.ok(ticks.every((tick) => tick === first));
   for (let wake = 0; wake < 30; wake += 1) f.worker.requestWake();
@@ -567,6 +569,110 @@ test("cancellation and ticket expiry during pending admission cannot start a pas
   assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === expired)?.error, "deadline-expired");
 });
 
+for (const boundary of ["snapshot", "credentials", "cancel"] as const) {
+  test(`ticket expiry during ${boundary} preserves cancellation and starts no request`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t, true);
+    const route = await f.route();
+    const held = f.hold();
+    const entered = gate();
+    const snapshot = ManagedSyncStore.prototype.snapshot;
+    const credentials = runtimeConfig.resolveRuntimeCredentials;
+    const attempts = t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt");
+
+    t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+      if (boundary === "snapshot" && f.worker.status().tickets[0]?.state === "running") {
+        entered.release();
+        await held.promise;
+      }
+
+      return snapshot.call(this);
+    });
+    const resolution = t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof credentials>) => {
+      entered.release();
+      await held.promise;
+      return credentials(...args);
+    });
+
+    const ticketId = randomUUID();
+    const deadlineAt = Date.now() + 1000;
+    f.worker.requestRun({ ticketId, routeIds: [route.id], deadlineAt, requestMs: 100 });
+    await entered.promise;
+    assert.equal(f.worker.status().tickets[0].state, "running");
+    const pending = f.worker.tick();
+    f.clock.wall = deadlineAt;
+    if (boundary === "cancel") f.worker.cancel(ticketId);
+    held.release();
+    await pending;
+
+    const ticket = f.worker.status().tickets[0];
+    assert.equal(ticket.state, boundary === "cancel" ? "cancelled" : "complete");
+    assert.equal(ticket.error, boundary === "cancel" ? null : "deadline-expired");
+    assert.deepEqual(ticket.routes, []);
+    assert.equal(resolution.mock.callCount(), boundary === "snapshot" ? 0 : 1);
+    assert.equal(attempts.mock.callCount(), 0);
+    const ledger = await f.store.snapshot();
+    assert.equal(ledger.worker.lastError, ticket.error);
+    assert.deepEqual(ledger.routeRetries, {});
+  });
+}
+
+test("a failed due retry is paced independently of another route, external resets and wakes", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t);
+  const first = await f.route();
+  const second = await f.route();
+  await f.store.recordRouteRun(routeAuthorization(first), "transient", false, 0);
+  await f.store.recordRouteRun(routeAuthorization(second), "transient", false, 1);
+  const original = (await f.store.snapshot()).routeRetries;
+  const attempts: string[] = [];
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
+    Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
+  t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async (authorization: unknown) => {
+    attempts.push(parseAuthorization(authorization).routeId);
+    throw new Error("synthetic admission failure");
+  });
+
+  const before = f.passes();
+  await f.advance(750);
+  assert.deepEqual(attempts, [first.id]);
+  assert.equal(f.passes(), before + 1);
+  assert.equal((await f.store.snapshot()).worker.lastError, "worker-pass-failed");
+  await f.advance(500);
+  assert.deepEqual(attempts, [first.id, second.id], "a new deadline cannot replay the first failure early");
+  assert.equal(f.passes(), before + 2);
+  await f.advance(250);
+  assert.deepEqual(attempts, [first.id, second.id, first.id]);
+  assert.deepEqual((await f.store.snapshot()).routeRetries, original, "failed admissions cannot invent durable results");
+
+  await f.store.retry(routeAuthorization(first));
+  await f.advance(250);
+  assert.deepEqual(attempts.slice(3), [first.id]);
+  f.worker.requestWake();
+  await f.worker.tick();
+  assert.deepEqual(attempts.slice(4).sort(), [first.id, second.id].sort());
+  assert.equal(f.events.includes("gap"), false);
+});
+
+test("a changed pending deletion bypasses pacing for failed outbox work", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t);
+  const route = await f.route();
+  const doc = await f.store.publish({ originalBytes: Buffer.from("<title>Pending</title>"), title: "Pending", type: "report", sourceFileName: "pending.html" });
+  await f.store.recordRouteRun(routeAuthorization(route), null);
+  const before = f.passes();
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
+    Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
+  const admission = t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async () => {
+    throw new Error("synthetic admission failure");
+  });
+
+  await f.advance(500);
+  assert.equal(admission.mock.callCount(), 1);
+  assert.equal(f.passes(), before + 1);
+  assert.ok(await f.store.deleteDocument(doc.id));
+  await f.advance(250);
+  assert.equal(admission.mock.callCount(), 2);
+  assert.equal(f.passes(), before + 2);
+});
+
 test("external retry state is observed on the next tick and durable backoff is respected", async (t) => {
   const f = await fixture(t);
   const route = await f.route();
@@ -589,6 +695,43 @@ test("external retry state is observed on the next tick and durable backoff is r
   assert.equal(f.passes(), waiting);
   await f.advance(250);
   assert.equal(f.passes(), waiting + 1, "the 500ms retry is eligible on its first due tick");
+});
+
+test("one running ticket retains periodic repair without a queued sibling or another tick", { timeout: 15_000 }, async (t) => {
+  const f = await fixture(t);
+  const selected = await f.route();
+  const unrelated = await f.route();
+  for (const route of [selected, unrelated]) {
+    await f.store.recordRouteRun(routeAuthorization(route), null, false);
+  }
+
+  await f.advance(29_500);
+  const before = f.passes();
+  const held = f.hold();
+  const entered = gate();
+  const credentials = runtimeConfig.resolveRuntimeCredentials;
+  const visits: string[] = [];
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof credentials>) => {
+    visits.push(args[1][0].id);
+    entered.release();
+    await held.promise;
+    return credentials(...args);
+  });
+
+  f.worker.requestRun({ ticketId: randomUUID(), routeIds: [selected.id], deadlineAt: Date.now() + 5000, requestMs: 100 });
+  await entered.promise;
+  assert.deepEqual(f.worker.status().tickets.map(ticket => ticket.state), ["running"]);
+  const observations = [1, 2].map(() => {
+    f.clock.wall += 250;
+    f.clock.monotonic += 250;
+    return f.worker.tick();
+  });
+  held.release();
+  await Promise.all(observations);
+
+  assert.deepEqual(visits, [selected.id, unrelated.id]);
+  assert.equal(f.passes() - before, 2);
+  assert.equal(f.events.includes("gap"), false);
 });
 
 test("periodic repair reaches an unrelated caught-up route while foreground tickets are still queued", { timeout: 15_000 }, async (t) => {
@@ -698,8 +841,12 @@ test("retry hints preserve route backoff, blocked revisions and terminal history
   assert.equal(hasDueWorkerRetry(ledger, 4000), true);
   ledger.routeRetries[route.id].lastError = SYNC_HISTORY_UNAVAILABLE;
   assert.equal(hasDueWorkerRetry(ledger, 1000), false, "live work cannot bypass a history wait");
+  const live = retryWorkKey(ledger, route.id, 1000);
   ledger.records[entry.canonicalKey].state = "deleted";
   assert.equal(hasDueWorkerRetry(ledger, 1000), true);
+  const deletion = retryWorkKey(ledger, route.id, 1000);
+  assert.notEqual(deletion, live, "a deletion is new work even during a history wait");
+  assert.notEqual(retryWorkKey(ledger, route.id, 4000), deletion, "the history deadline is independently observable");
   ledger.routeRetries[route.id].blocked = true;
   assert.equal(hasDueWorkerRetry(ledger, 10_000), false);
   ledger.routeRetries[route.id].blocked = false;
