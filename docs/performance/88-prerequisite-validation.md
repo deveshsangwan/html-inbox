@@ -63,6 +63,6 @@ Final dispositions:
 - Quality suggestion 4: retain existing diagnostic order; a 0.6 release after modern latest is rejected either way. Guard-specific tests now make the rejection clear.
 - Quality suggestion 5: keep draft pending package CI. Source/package/browser/runtime matrix execution has not run locally.
 - Quality suggestion 6: retain intentional self-contained skill copies and coordinated activation documentation.
-- Functionality suggestion: maintenance-tag rollback protection remains an explicit activation gate. Before enabling modern publication, read the current `node20` tag as well as `latest` and reject a lower maintenance version, including numeric patch ordering regression tests. The current prerequisite only guards `latest`; no modern release is enabled here.
+- Functionality suggestion: maintenance-tag rollback protection remains an explicit activation gate. Before enabling modern publication, read the current `node20` tag as well as `latest` and reject a lower maintenance version, including numeric patch ordering regression tests. That revision guarded only `latest`. On 12 December, [`bef11db`](https://github.com/deveshsangwan/html-inbox/commit/bef11db95c5c8fd02be01a6f2126a3b741568001) added the `node20` rollback guard and tests. Modern publication still requires separate activation.
 
 Final lightweight rerun: 4 policy tests passed and `git diff --check` passed. GitHub Verify was in progress when inspected on the reviewed revision; that is not a package-pass claim. The PR remains draft until required CI finishes successfully.

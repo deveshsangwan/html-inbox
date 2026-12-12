@@ -63,7 +63,7 @@ The normal release path is the [GitHub publishing workflow](#publish-with-github
 
 Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
-Build, test and publish the same archive in one fail-stop procedure. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Set three inputs first:
+Build, smoke-test and publish the same archive in one fail-stop procedure. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Set three inputs first:
 - the reviewed release commit: the full SHA whose required checks passed;
 - its release branch;
 - the policy tag: `latest`, or `node20` only for 0.7.x maintenance after 1.0.
@@ -74,7 +74,7 @@ The subshell uses `set -e`, and every check whose failure matters runs as its ow
 2. Runs that commit's policy, which reads the current npm `latest` itself.
 3. Installs the locked dependencies, packs, and records the archive's SHA-512.
 4. Runs smoke and a dry run, then shows the commit, version and tag and waits for your confirmation.
-5. Repeats the tip and policy checks, confirms the archive still has its recorded digest, and only then publishes.
+5. Repeats the tip and policy checks, confirms the archive still has its recorded digest, and prints the release details before uploading. It verifies the public package from the same build directory.
 
 ```sh
 inbox_release_commit=<reviewed full commit SHA>
@@ -112,12 +112,18 @@ inbox_release_tag=<latest or node20>
   check_release_source
   publish_digest=$(archive_digest)
   test "$publish_digest" = "$tested_digest"
+  printf 'Commit %s, html-inbox@%s, tag %s\nArchive %s\nIntegrity sha512-%s\n' \
+    "$inbox_release_commit" "$version" "$inbox_release_tag" "$archive" "$tested_digest"
+  echo 'If upload or verification fails, inspect this version on npm before retrying publication.'
   npm publish "$archive" --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
-  echo "Published $archive (sha512-$tested_digest)"
+  cd "$build_directory"
+  publish_digest=$(archive_digest)
+  test "$publish_digest" = "$tested_digest"
+  RELEASE_VERSION="$version" RELEASE_TAG="$inbox_release_tag" node source/scripts/verify-published-release.mjs
 )
 ```
 
-The digest check means only the archive that passed smoke can be published. Keep the printed build directory until you have compared the public `dist.integrity` with the printed digest.
+Keep the printed archive and digest if the upload result is uncertain. From the directory containing that archive, use the printed version and tag to repeat only the verifier command above. Confirm the saved archive still has the printed digest before using it for recovery.
 
 Complete any npm authentication or 2FA challenge. Local publication does not claim GitHub provenance. A dry run validates the archive; it does not prove that npm will authorize the real publish.
 
@@ -150,16 +156,16 @@ Complete the browser 2FA challenge. Inspect existing relationships first; preser
 
 Complete the first successful publish within two days of creating the connection. Otherwise npm marks it expired and disables editing; delete that expired connection, recreate it with the values above, and publish before the new deadline.
 
-For each release, merge the reviewed version change into `main` and verify that merge commit's required checks. Both skills and the compatibility package must qualify before a reviewed change enables 0.7.x publication on either branch. The policy refuses publication from `release/0.7` until its release-control gate is complete and a reviewed change enables that branch in the policy's entry point. Open Actions, choose **Publish npm release**, select **Run workflow** on `main`, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection. The policy script reads the current npm `latest` from the registry's dist-tags endpoint, without npm's local cache, and refuses a mismatched or non-stable version, a wrong branch, engine or tag, or a release that would move `latest` backward. It rereads the registry tags, checks that the branch tip still matches the workflow commit, verifies the SHA-512 recorded before package smoke, and confirms the selected tag afterward; these checks cover the registry state it observes, not a concurrent publication elsewhere. It has a manual trigger so merging code or pushing an artifact tag does not publish unexpectedly. Successful trusted publishing from this public repository produces npm provenance automatically.
+For each release, merge the reviewed version change into `main` and verify that merge commit's required checks. Both skills and the compatibility package must qualify before a reviewed change enables 0.7.x publication on either branch. The policy refuses publication from `release/0.7` until its release-control gate is complete and a reviewed change enables that branch in the policy's entry point. Open Actions, choose **Publish npm release**, select **Run workflow** on `main`, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection. The policy script reads the current npm `latest` from the registry's dist-tags endpoint, without npm's local cache, and refuses a mismatched or non-stable version, a wrong branch, engine or tag, or a release that would move the selected tag backward. It rereads the registry tags, checks that the branch tip still matches the workflow commit, verifies the SHA-512 recorded before package smoke, and confirms the selected tag afterward; these checks cover the registry state it observes, not a concurrent publication elsewhere. It has a manual trigger so merging code or pushing an artifact tag does not publish unexpectedly. Successful trusted publishing from this public repository produces npm provenance automatically.
 
 The existing [Package release artifact workflow](../.github/workflows/package.yml) still creates verified archives on `v<version>` tags or manual runs and never publishes to npm. Website deployment, package artifact generation, and npm publication are separate workflows.
 
 ## Verify the public release
 
-After publishing, inspect npm's version, tag, and integrity and exercise the public package:
+Use the exact version from the pre-upload receipt or the workflow input for these checks. Inspect the registry response and confirm integrity before exercising the public package.
 
 ```sh
-inbox_release_version=$(node -p "require('./packages/cli/package.json').version")
+inbox_release_version=<version from the release receipt>
 npm view "html-inbox@${inbox_release_version}" version dist.integrity --registry=https://registry.npmjs.org/
 npm view html-inbox dist-tags --json --registry=https://registry.npmjs.org/
 npm exec --yes --registry=https://registry.npmjs.org/ --package="html-inbox@${inbox_release_version}" -- html-inbox --version

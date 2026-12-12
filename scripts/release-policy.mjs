@@ -9,6 +9,20 @@ export function isStableVersion(value) {
   return typeof value === "string" && stableVersionPattern.test(value);
 }
 
+// Unrelated tags may point to prereleases or builds. The selected release must still be stable.
+function isRegistryVersion(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  const match = /^([0-9.]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(value);
+  if (!match || !isStableVersion(match[1])) {
+    return false;
+  }
+
+  return !match[2]?.split(".").some(part => /^0[0-9]+$/.test(part));
+}
+
 // Node fetch keeps no local npm cache. Keep the signal attached through the body read.
 export async function readNpmRegistryJson(path, signal) {
   let response;
@@ -43,6 +57,10 @@ export async function readNpmDistTags(signal = AbortSignal.timeout(30_000)) {
   const tags = await readNpmRegistryJson("/-/package/html-inbox/dist-tags", signal);
   if (typeof tags !== "object" || tags === null || Array.isArray(tags)) {
     throw new Error("npm dist-tag lookup returned a value that is not a tag object");
+  }
+
+  if (Object.entries(tags).some(([name, value]) => !name.trim() || !isRegistryVersion(value))) {
+    throw new Error("npm dist-tag lookup returned a malformed tag map");
   }
 
   return tags;

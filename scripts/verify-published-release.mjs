@@ -52,9 +52,13 @@ export async function verifyPublishedRelease({ version, tag, expectedIntegrity, 
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const { RELEASE_VERSION: version, RELEASE_TAG: tag } = process.env;
-  const archive = readFileSync(`html-inbox-${version}.tgz`);
-  const expectedIntegrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+  try {
+    const archive = readFileSync(`html-inbox-${version}.tgz`);
+    const expectedIntegrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
 
-  await verifyPublishedRelease({ version, tag, expectedIntegrity });
-  console.log(`Verified html-inbox@${version} as ${tag}: ${expectedIntegrity}`);
+    await verifyPublishedRelease({ version, tag, expectedIntegrity });
+    console.log(`Verified html-inbox@${version} as ${tag}: ${expectedIntegrity}`);
+  } catch (cause) {
+    throw new Error(`Upload may have completed. Inspect html-inbox@${version} and ${tag} on npm before retrying publication.`, { cause });
+  }
 }

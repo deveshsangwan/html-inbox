@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -165,4 +165,88 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
     await new Promise((resolve) => registry.close(resolve));
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("the publish workflow checks the tested archive, tip and tag in order", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
+  const checks = [
+    "node scripts/release-policy.mjs",
+    "npm pack --pack-destination ../..",
+    'archive="html-inbox-${RELEASE_VERSION}.tgz"',
+    'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
+    'node scripts/package-smoke.mjs "$archive"',
+    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
+    "actions/upload-artifact@",
+    "node scripts/release-policy.mjs",
+    "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
+    "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
+    'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
+    'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"',
+    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
+    'npm publish "./html-inbox-${RELEASE_VERSION}.tgz" --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
+    "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
+    "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
+    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
+    "node scripts/verify-published-release.mjs",
+  ];
+
+  let offset = 0;
+  for (const check of checks) {
+    const index = workflow.indexOf(check, offset);
+    assert.notEqual(index, -1, `Missing or out of order: ${check}`);
+    offset = index + check.length;
+  }
+  assert.equal(workflow.match(/\bnpm publish /g)?.length, 1);
+});
+
+test("the local release recipe keeps the reviewed version and prints recovery details before upload", {
+  skip: process.platform === "win32",
+}, async t => {
+  const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
+  const recipe = /inbox_release_tag=<latest or node20>\n([\s\S]+?)\n```/.exec(docs.replaceAll("\r\n", "\n"))[1];
+  const directory = mkdtempSync(path.join(tmpdir(), "html-inbox-release-recipe-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(path.join(directory, "source"));
+
+  // Empty PATH keeps every external operation inside these shell fixtures.
+  const fixtures = `
+    inbox_release_commit=reviewed
+    inbox_release_branch=main
+    inbox_release_tag=latest
+    mktemp() { echo "$fixture"; }
+    git() { if [ "$1" = rev-parse ]; then echo reviewed; fi; }
+    corepack() { :; }
+    node() {
+      case "$1" in
+        -p) test "$PWD" = "$fixture/source" && echo 0.6.3 ;;
+        -e) echo digest ;;
+        scripts/release-policy.mjs) test "$EXPECTED_VERSION" = 0.6.3 ;;
+        scripts/package-smoke.mjs) test "$2" = "$fixture/html-inbox-0.6.3.tgz" ;;
+        source/scripts/verify-published-release.mjs)
+          test "$PWD" = "$fixture"
+          echo "verify $RELEASE_VERSION $RELEASE_TAG" ;;
+        *) exit 2 ;;
+      esac
+    }
+    npm() {
+      if [ "$1" = publish ] && [ "$3" != --dry-run ]; then
+        echo "upload $2"
+        return "$upload_status"
+      fi
+    }
+  `;
+  const run = uploadStatus => execFileAsync("/bin/bash", ["-c", `${fixtures}\n${recipe} <<<publish`], {
+    cwd: directory,
+    env: { PATH: directory, fixture: realpathSync(directory), upload_status: String(uploadStatus) },
+    timeout: 10_000,
+  });
+
+  const { stdout } = await run(0);
+  assert.match(stdout, /upload .*html-inbox-0\.6\.3\.tgz\nverify 0\.6\.3 latest/);
+  await assert.rejects(() => run(17), error => {
+    assert.equal(error.code, 17);
+    assert.match(error.stdout, /Commit reviewed, html-inbox@0\.6\.3, tag latest\nArchive .*\.tgz\nIntegrity sha512-digest\n.*inspect this version.*\nupload /);
+    assert.doesNotMatch(error.stdout, /verify 0\.6\.3/);
+    return true;
+  });
 });

@@ -4,7 +4,7 @@ Current 0.6.x releases require Node >=20. The planned lines are 0.7.x for compat
 
 ## Branches and publication
 
-- `release/0.7` is maintained from this policy's reviewed integration with `main`. Reconcile it with `main` after the policy merges, and advance it to include the current publish safeguards before any publication from it. The staged entry point permits only 0.6.x from `main`. Publishing 0.7.x from either branch requires a reviewed change after both skills and the compatibility package qualify. Publishing from `release/0.7` also requires the branch and environment controls below. Each branch uses its own copy of the workflow.
+- `release/0.7` is maintained from this policy's reviewed integration with `main`. Coordinate integration of this policy with an update of the workflow on `release/0.7`. Hold publication until both branches carry the reviewed safeguards. The staged entry point permits only 0.6.x from `main`. Publishing 0.7.x from either branch requires a reviewed change after both skills and the compatibility package qualify. Publishing from `release/0.7` also requires the branch and environment controls below. Each branch uses its own copy of the workflow.
 - Compatible performance changes target `release/0.7`. The 0.7.x package keeps Node >=20 and current storage, wire, validation, permissions and durability behavior.
 - Forward-port shared fixes to `main` with separate tests against its implementation. Storage divergence makes an untested cherry-pick unsafe.
 - A separate reviewed activation PR changes `main` to 1.0.0, Node >=24.19.0, modern CI and pre-storage runtime rejection together, after driver/minimum qualification. Modern production changes wait for activation; isolated design/prototype PRs may proceed earlier.

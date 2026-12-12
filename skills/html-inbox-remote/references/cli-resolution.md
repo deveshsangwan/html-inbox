@@ -1,6 +1,6 @@
 # Resolve the CLI
 
-The planned 0.7.x line keeps Node >=20. Version 0.7.0 is unpublished. If an installed development build reports a stable 0.7.x version, this resolver probes `npx --yes html-inbox@0.5.0 --version` for ordinary library operations. Proceed only if that probe succeeds and returns `0.5.0`. The planned 1.x line requires Node >=24.19.0 after qualification. Stop before using this resolver on a modern prototype library. Runtime and format detection remain pending. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+The planned 0.7.x line keeps Node >=20. Version 0.7.0 is unpublished. If an installed development build reports a stable 0.7.x version, this resolver probes `npx --yes html-inbox@0.5.0 --version` for ordinary library operations. Proceed only if that probe succeeds and returns `0.5.0`. If the selected library is enrolled in managed sync, stop before using the fallback. The planned 1.x line requires Node >=24.19.0 after qualification. Stop before using this resolver on a modern prototype library. Runtime and format detection remain pending. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
 
 Resolve once before the first command in an operation. A global CLI installation is optional. Installing or updating this skill changes agent instructions and resources; npm installation changes the executable. Keep those installers independent and run either installer only when the user chooses it.
 

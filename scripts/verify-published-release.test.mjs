@@ -37,11 +37,13 @@ async function serveRegistry(t, handler) {
 
 test("confirmation waits for the public version and selected tag, then accepts an exact match", async t => {
   const paths = [];
+  const maintenance = { ...manifest, version: "0.7.1" };
+  const maintenancePath = "/html-inbox/0.7.1";
   const replies = [
     [404, {}], [503, {}],
-    [200, manifest], [200, {}],
-    [200, manifest], [200, { node20: "0.6.2" }],
-    [200, manifest], [200, { node20: release.version, latest: "1.0.0" }],
+    [200, maintenance], [200, {}],
+    [200, maintenance], [200, { node20: "0.7.0" }],
+    [200, maintenance], [200, { node20: maintenance.version, latest: "1.0.0", next: "1.1.0-rc.1+ci" }],
   ];
 
   const { signals } = await serveRegistry(t, (request, response) => {
@@ -50,9 +52,9 @@ test("confirmation waits for the public version and selected tag, then accepts a
     response.writeHead(status).end(JSON.stringify(value));
   });
 
-  await verifyPublishedRelease({ ...release, tag: "node20", budgetMs: 10_000, retryMs: 5 });
+  await verifyPublishedRelease({ ...release, version: maintenance.version, tag: "node20", budgetMs: 10_000, retryMs: 5 });
   assert.equal(signals.size, 1);
-  assert.deepEqual(paths, [manifestPath, manifestPath, manifestPath, tagsPath, manifestPath, tagsPath, manifestPath, tagsPath]);
+  assert.deepEqual(paths, [maintenancePath, maintenancePath, maintenancePath, tagsPath, maintenancePath, tagsPath, maintenancePath, tagsPath]);
 });
 
 test("confirmation rejects a mismatched archive and malformed tag values without retrying", async t => {
@@ -70,8 +72,11 @@ test("confirmation rejects a mismatched archive and malformed tag values without
 
   packageMetadata = manifest;
   for (const [body, error] of [
-    [JSON.stringify({ latest: "0.6.3\n" }), /invalid stable version/],
-    [JSON.stringify({ latest: ["0.6.3"] }), /invalid stable version/],
+    [JSON.stringify({ error: "registry unavailable" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", next: "1.0.0-01" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3\n" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3-rc.1" }), /invalid stable version/],
+    [JSON.stringify({ latest: ["0.6.3"] }), /malformed tag map/],
     [JSON.stringify({ latest: "0.6.10" }), /already points past/],
     ["null", /not a tag object/],
     ["{", SyntaxError],
@@ -124,7 +129,12 @@ test("the workflow verifier hashes the named archive and rejects changed bytes",
 
   assert.match((await run()).stdout, /Verified html-inbox@0\.6\.3 as latest/);
   await writeFile(archive, "different bytes");
-  await assert.rejects(run, error => error.code === 1 && /integrity differs/.test(error.stderr));
+  await assert.rejects(run, error => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /integrity differs/);
+    assert.match(error.stderr, /Upload may have completed.*html-inbox@0\.6\.3/);
+    return true;
+  });
 });
 
 for (const slowPath of [manifestPath, tagsPath]) {
