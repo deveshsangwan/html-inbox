@@ -11,7 +11,7 @@ import { inspectInboxHome } from "./inbox-home";
 import { LocalDocumentSource } from "./local-document-source";
 import { exportStaticSnapshot } from "./static-export";
 import { createOneShotStorageFault, type StorageEvent } from "./sync-files";
-import { outboxKey, type DurableReceipt } from "./sync-ledger";
+import { outboxKey, receiptKey, type DurableReceipt } from "./sync-ledger";
 import { MANIFEST_DOMAIN, SYNC_LIMITS, canonicalKey, inventoryDigest, metadataEncoding, parseOriginState, parseRoute, sha256, signOriginState, stateEncoding, stateFingerprint, verifyOriginState,
   type CompleteInventory, type OriginState, type RouteAuthorization, type SyncRoute } from "./sync-model";
 import { MANAGED_FORMAT_BARRIER, ManagedSyncStore, isOvertakenReceipt, toOriginState } from "./sync-store";
@@ -403,6 +403,32 @@ test("acknowledgement batches replace once and exact retries preserve ledger byt
   const repairsBefore = restarted.counters.events["ledger-renamed"] ?? 0;
   await restarted.acknowledgeBatch(f.auth, f.receipts);
   assert.equal((restarted.counters.events["ledger-renamed"] ?? 0) - repairsBefore, 1);
+});
+
+test("a receipt left pending by the old two-commit writer still needs one confirmation after restart", async (t) => {
+  const f = await acknowledgementFixture(t, 1);
+  const [receipt] = f.receipts;
+  const { originInboxId, originDocumentId } = receipt.originState;
+  const ledger = await f.source.store.snapshot();
+  const key = outboxKey(f.route.id, f.route.revision, canonicalKey(originInboxId, originDocumentId));
+
+  // Recreate the first durable cut of the old writer, before it retired the obligation.
+  ledger.outbox[key].receiverStorageIncarnation = receipt.storageIncarnation;
+  ledger.receipts[receiptKey(receipt)] = receipt;
+  ledger.generation += 1;
+  await writeFile(path.join(f.source.home, "sync", "ledger.json"), JSON.stringify(ledger));
+
+  const restarted = new ManagedSyncStore(f.source.home);
+  const status = () => restarted.deliveryStatus(f.route.id, originInboxId, originDocumentId);
+  assert.equal((await status()).status, "pending");
+
+  const before = restarted.counters.events["ledger-renamed"] ?? 0;
+  await restarted.acknowledge(f.auth, receipt);
+  assert.equal((await status()).isCommitted, true);
+  assert.equal((restarted.counters.events["ledger-renamed"] ?? 0) - before, 1);
+
+  await restarted.acknowledge(f.auth, receipt);
+  assert.equal((restarted.counters.events["ledger-renamed"] ?? 0) - before, 1);
 });
 
 test("acknowledgement batches reject invalid bindings without partially retiring valid siblings", async (t) => {
