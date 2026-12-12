@@ -61,4 +61,4 @@ jobs:
         run: |
           unzip -q artifacts/report.zip -d artifacts/downloaded
           diff -r artifacts/resources artifacts/downloaded
-          python3 scripts/bench/verify_report.py artifacts/downloaded "$GITHUB_SHA" "${{ matrix.node }}" "$GITHUB_EVENT_NAME"
+          python3 scripts/bench/verify_report.py artifacts/downloaded "$GITHUB_SHA" "${{ matrix.node }}" "$GITHUB_EVENT_NAME" --workspace
