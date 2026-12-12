@@ -59,6 +59,14 @@ node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern='^actua
 
 At that pin, [Ubuntu Node 20](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195699) and [Ubuntu Node 24](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195697) passed TAP 128–131 and 136–138 under normal hosted source sharding, including all three post-custody HTTPS controls. The [Windows Node 24 source job](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195672) failed TAP 74 with EPERM during the document-to-trash rename by independent deleters. That failure is under separate investigation.
 
+## Shared Windows deletion correction
+
+Commit `83af5130ea2f0ddb54472686ed6100c07e603683` moves Windows document scans and metadata opens inside the existing per-document lock. It compares the selected directory's device and inode across the wait and still checks the document snapshot and storage identity before rename. The replacement test copies identical bytes into a new directory while lock acquisition is pending. A separate injected EPERM checks a single rename attempt and the original error.
+
+The coordinator compared the old and revised policies on Linux at `460c6a2` using the same worker input blobs as `6132356`. Selecting the Windows branches in the worker and test guard exposed two scans and one metadata open by a contender while rename was gated. The revised branch observed zero of each. Both Node 20.20.2 and 24.19.0 passed ten selected checks in that simulation and all 74 deletion tests on native Linux. The first window was blocked before execution. The admitted comparison exited 0. Patch SHA-256 `16acbb482a3b537d64c19c3256d06a75980b6014ded12849d7dfb0bd9aab5a95`, log SHA-256 `041db54637eb18c81d8d3ddf6ff167eaa702a3294d843293d71be4785fe52fa2`.
+
+The comparison establishes the overlap. The handle responsible for either historical Windows rename failure remains unknown. The native Windows checks include the gated contender, directory replacement, single-attempt EPERM and four independent child processes.
+
 ## Review boundaries
 
 - A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock, so a stranded lock remains outside its coverage.
