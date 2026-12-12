@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import type { DocumentBackend } from "./documents";
 import {
   CloudflarePagesAdapter,
   receiptFromDeployment,
@@ -19,7 +18,7 @@ import {
   type CloudflareProjectRef,
 } from "./validation";
 import { ensurePrivateDirectory, writeAtomicPrivateJson } from "./private-storage";
-import { exportStaticSnapshot, generateInboxCapability } from "./static-export";
+import { exportStaticSnapshot, generateInboxCapability, type SnapshotDocumentSource, type SnapshotInput } from "./static-export";
 import { readPreferences } from "./preferences";
 import { acquireRemoteLock } from "./remote-lock";
 import {
@@ -86,7 +85,7 @@ export interface RemoteRevokeResult {
   warning: string;
 }
 
-const EMPTY_SOURCE: Pick<DocumentBackend, "listDocuments" | "getDocument"> = {
+const EMPTY_SOURCE: SnapshotDocumentSource = {
   async listDocuments() {
     return [];
   },
@@ -103,7 +102,7 @@ export class RemoteWorkflow {
   private readonly lockPath: string;
 
   constructor(
-    private readonly backend: DocumentBackend,
+    private readonly source: SnapshotInput,
     private readonly home: string,
     private readonly deployment: RemoteDeploymentPort = new CloudflarePagesAdapter(),
     private readonly now: () => string = () => new Date().toISOString(),
@@ -324,7 +323,7 @@ export class RemoteWorkflow {
     const capability =
       kind === "revoke" ? generateInboxCapability() : state.capability;
     const snapshot = await exportStaticSnapshot(
-      kind === "revoke" ? EMPTY_SOURCE : this.backend,
+      kind === "revoke" ? EMPTY_SOURCE : this.source,
       {
         outputDir: this.snapshotDir(id),
         capability,

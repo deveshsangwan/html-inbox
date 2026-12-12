@@ -13,7 +13,7 @@ import { CloudflarePagesAdapter } from "./cloudflare-pages";
 import { type CommandInvocation } from "./command-runner";
 import { parseDocumentMetadata, type DocumentSource } from "./documents";
 import { LocalDocumentSource } from "./local-document-source";
-import { exportStaticSnapshot, type SnapshotDocumentSource, type StaticSnapshotResult } from "./static-export";
+import { exportStaticSnapshot, type SnapshotInput, type StaticSnapshotResult } from "./static-export";
 import { createSyncIngestionServer } from "./sync-http-server";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 import { canonicalKey, inventoryDigest, MANIFEST_DOMAIN, sha256, verifyOriginState, type RouteAuthorization, type SyncRoute } from "./sync-model";
@@ -409,20 +409,12 @@ for (const route of ["view", "fallback"] as const) {
 
         return fetched;
       };
-      const source: SnapshotDocumentSource = route === "view" ? {
-        async listDocuments() { throw new Error("Export bypassed the scoped reader"); },
-        async getDocument() { throw new Error("Export bypassed the scoped reader"); },
-        withReadView(operation) {
-          return fixture.source.withReadView(async (view) => {
+      const source: SnapshotInput = route === "view"
+        ? (write) => fixture.source.withReadView((view) => {
             callbackEntries += 1;
-
-            return operation({
-              listDocuments: () => listDocuments(view),
-              getDocument,
-            });
-          });
-        },
-      } : { listDocuments: () => listDocuments(fixture.source), getDocument };
+            return write({ listDocuments: () => listDocuments(view), getDocument });
+          })
+        : { listDocuments: () => listDocuments(fixture.source), getDocument };
 
       await assert.rejects(exportStaticSnapshot(source, { outputDir }), /changed while exporting/);
       assert.equal(callbackEntries, route === "view" ? 1 : 0);

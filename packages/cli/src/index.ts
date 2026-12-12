@@ -240,8 +240,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     const options = parsed.options;
     await ensurePrivateDirectory(home);
     assertExportOutsideHome(options.outputDir, home);
+    const backend = new LocalDocumentBackend(home);
     const result = await exportStaticSnapshot(
-      new LocalDocumentBackend(home),
+      (write) => backend.withReadView(write),
       { ...options, appearance: (await readPreferences(home)).appearance },
     );
     console.log(formatStaticExportResult(result, options.json));
@@ -469,7 +470,8 @@ async function deleteCommand({ id, force, json }: Extract<CliCommand, { command:
 
 async function remoteCommand(parsed: Extract<CliCommand, { command: `remote ${string}` }>, home: string): Promise<void> {
   const action = parsed.command;
-  const workflow = new RemoteWorkflow(new LocalDocumentBackend(home), home);
+  const backend = new LocalDocumentBackend(home);
+  const workflow = new RemoteWorkflow((write) => backend.withReadView(write), home);
 
   if (action === "remote init") {
     const options = parsed.options;

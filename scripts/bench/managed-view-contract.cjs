@@ -50,41 +50,31 @@ async function fixture(t, sourceKind) {
     ? new LocalDocumentBackend(home)
     : new LocalDocumentSource({ home, instanceId: ledger.inboxId });
   const outputDir = path.join(root, 'export');
-  const before = await exportStaticSnapshot(source, { ...options, outputDir });
+  const before = await exportStaticSnapshot((write) => source.withReadView(write), { ...options, outputDir });
 
   return { root, home, store, metadata, ledger, source, outputDir, before };
 }
 
-function afterList(source, mutate) {
-  return {
-    listDocuments() { throw new Error('Export bypassed the actual view'); },
-    getDocument() { throw new Error('Export bypassed the actual view'); },
-    async withReadView(operation) {
-      let entered = 0;
-      let cuts = 0;
-      try {
-        return await source.withReadView(async (view) => {
-          entered += 1;
-          return operation({
-            async listDocuments() {
-              const documents = await view.listDocuments();
-              cuts += 1;
-              await mutate(documents);
-              return documents;
-            },
-            getDocument: (id) => view.getDocument(id),
-          });
-        });
-      } finally {
-        assert.equal(entered, 1, 'actual callback view entered exactly once');
-        assert.equal(cuts, 1, 'mutation injected inside the view after its list');
-      }
-    },
-  };
-}
-
 async function exportAfterCut(f, mutate) {
-  return exportStaticSnapshot(afterList(f.source, mutate), { ...options, outputDir: f.outputDir });
+  let entries = 0;
+  let cuts = 0;
+  try {
+    return await exportStaticSnapshot((write) => f.source.withReadView((view) => {
+      entries += 1;
+      return write({
+        async listDocuments() {
+          const documents = await view.listDocuments();
+          cuts += 1;
+          await mutate(documents);
+          return documents;
+        },
+        getDocument: (id) => view.getDocument(id),
+      });
+    }), { ...options, outputDir: f.outputDir });
+  } finally {
+    assert.equal(entries, 1, 'actual callback view entered exactly once');
+    assert.equal(cuts, 1, 'mutation injected inside the view after its list');
+  }
 }
 
 async function assertPreservedOutput(f) {
@@ -164,7 +154,7 @@ for (const sourceKind of ['backend', 'read-only source']) {
     const record = f.ledger.records[canonicalKey(f.ledger.inboxId, 'original')];
     assert(record.bodyFile);
     await rm(path.join(f.home, 'sync', 'bodies', record.bodyFile));
-    const result = await exportStaticSnapshot(f.source, { ...options, outputDir: f.outputDir });
+    const result = await exportStaticSnapshot((write) => f.source.withReadView(write), { ...options, outputDir: f.outputDir });
 
     assert.equal(result.manifest.documentCount, 0);
     assert.equal((await f.store.snapshot()).records[canonicalKey(f.ledger.inboxId, 'original')].state, 'live');
@@ -240,22 +230,16 @@ for (const sourceKind of ['backend', 'read-only source']) {
 
     const fetched = [];
     let entered = 0;
-    const result = await exportStaticSnapshot({
-      listDocuments() { throw new Error('Export bypassed the actual view'); },
-      getDocument() { throw new Error('Export bypassed the actual view'); },
-      withReadView(operation) {
-        return f.source.withReadView(async (view) => {
-          entered += 1;
-          return operation({
-            listDocuments: () => view.listDocuments(),
-            getDocument(id) {
-              fetched.push(id);
-              return view.getDocument(id);
-            },
-          });
-        });
-      },
-    }, { ...options, outputDir: f.outputDir });
+    const result = await exportStaticSnapshot((write) => f.source.withReadView((view) => {
+      entered += 1;
+      return write({
+        listDocuments: () => view.listDocuments(),
+        getDocument(id) {
+          fetched.push(id);
+          return view.getDocument(id);
+        },
+      });
+    }), { ...options, outputDir: f.outputDir });
 
     assert.equal(entered, 1);
     assert.deepEqual(fetched, ['original']);
@@ -945,7 +929,7 @@ test('legacy callback reads preserve export output and switch safely when enroll
   await backend.publish(input('original'));
   const direct = { listDocuments: () => backend.listDocuments(), getDocument: (id) => backend.getDocument(id) };
   const fallback = await exportStaticSnapshot(direct, { ...options, outputDir: path.join(root, 'fallback') });
-  const scoped = await exportStaticSnapshot(backend, { ...options, outputDir: path.join(root, 'scoped') });
+  const scoped = await exportStaticSnapshot((write) => backend.withReadView(write), { ...options, outputDir: path.join(root, 'scoped') });
   assert.deepEqual(scoped.manifest, fallback.manifest);
   await backend.withReadView(async (view) => {
     assert.equal((await view.listDocuments()).length, 1);

@@ -21,13 +21,11 @@ import type { Appearance } from "./preferences";
 const SNAPSHOT_SCHEMA_VERSION = 1;
 const OWNERSHIP_MARKER_PATH = "__html-inbox/ownership.json";
 
-type SnapshotReader = Pick<DocumentSource, "listDocuments" | "getDocument">;
+export type SnapshotDocumentSource = Pick<DocumentSource, "listDocuments" | "getDocument">;
 
-export interface SnapshotDocumentSource extends SnapshotReader {
-  // Export uses this reader exclusively when offered. A filtering decorator must
-  // wrap it too, or expose only list/get so its filter cannot be bypassed.
-  withReadView?<T>(operation: (reader: SnapshotReader) => Promise<T>): Promise<T>;
-}
+// An object always uses its own list/get methods, including subclass filters.
+// Scoped callers opt in by passing the operation runner itself.
+export type SnapshotInput = SnapshotDocumentSource | (<T>(write: (reader: SnapshotDocumentSource) => Promise<T>) => Promise<T>);
 
 export interface StaticSnapshotOptions {
   outputDir: string;
@@ -68,7 +66,7 @@ export interface StaticSecurityHeaders {
 }
 
 export async function exportStaticSnapshot(
-  source: SnapshotDocumentSource,
+  source: SnapshotInput,
   options: StaticSnapshotOptions,
 ): Promise<StaticSnapshotResult> {
   const outputDir = path.resolve(options.outputDir);
@@ -89,7 +87,7 @@ export async function exportStaticSnapshot(
     throw new Error("Static export generatedAt must be a valid date");
   }
 
-  const writeSnapshot = async (reader: SnapshotReader) => {
+  const writeSnapshot = async (reader: SnapshotDocumentSource) => {
     const documents = (await reader.listDocuments()).map(parseDocumentMetadata).filter((metadata) => !metadata.origin);
     documents.sort(compareDocuments);
     const inboxPath = `/i/${capability}`;
@@ -145,7 +143,7 @@ export async function exportStaticSnapshot(
     return { outputDir, capability, inboxPath, ownerId, manifest };
   };
 
-  return source.withReadView ? source.withReadView(writeSnapshot) : writeSnapshot(source);
+  return typeof source === "function" ? source(writeSnapshot) : writeSnapshot(source);
 }
 
 export function generateInboxCapability(): string {
@@ -154,7 +152,7 @@ export function generateInboxCapability(): string {
 
 async function addDocumentFiles(
   writeFile: (filePath: string, contents: string | Buffer) => Promise<void>,
-  source: SnapshotReader,
+  source: SnapshotDocumentSource,
   metadata: DocumentMetadata,
   inboxPath: string,
   appearance?: Appearance,

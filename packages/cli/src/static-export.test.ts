@@ -8,7 +8,7 @@ import { formatStaticExportResult } from "./index";
 import { exportStaticSnapshot, hashManifestFiles } from "./static-export";
 import { DOCUMENT_CSP } from "./viewer-assets";
 import { temporaryHome } from "./test-fixtures";
-import type { SnapshotDocumentSource } from "./static-export";
+import type { SnapshotDocumentSource, SnapshotInput } from "./static-export";
 
 test("export preserves a decorator's filtering through both scoped and list/get readers", async (t) => {
   const home = await temporaryHome(t);
@@ -36,15 +36,12 @@ test("export preserves a decorator's filtering through both scoped and list/get 
       },
     });
 
-    const source: SnapshotDocumentSource = route === "view" ? {
-      ...filter(backend),
-      withReadView(operation) {
-        return backend.withReadView((view) => {
+    const source: SnapshotInput = route === "view"
+      ? (write) => backend.withReadView((reader) => {
           entries += 1;
-          return operation(filter(view));
-        });
-      },
-    } : filter(backend);
+          return write(filter(reader));
+        })
+      : Object.assign(new LocalDocumentBackend(home), filter(backend));
     const snapshot = await exportStaticSnapshot(source, { outputDir: path.join(home, route) });
 
     assert.equal(entries, route === "view" ? 1 : 0);

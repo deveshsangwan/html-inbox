@@ -130,7 +130,8 @@ async function main() {
 
   if (mode === 'api-export') {
     const { exportStaticSnapshot } = require(path.join(dist, 'static-export.js'));
-    const result = await exportStaticSnapshot(source, { outputDir: option, capability: CAPABILITY,
+    const reader = usesView ? (write) => source.withReadView(write) : source;
+    const result = await exportStaticSnapshot(reader, { outputDir: option, capability: CAPABILITY,
       ownerId: OWNER, generatedAt: CREATED_AT, appearance: 'system' });
     console.log(JSON.stringify(result));
     return;
