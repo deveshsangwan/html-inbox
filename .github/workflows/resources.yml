@@ -26,10 +26,13 @@ jobs:
           node-version: 24
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm build && pnpm --filter html-inbox bundle
-      - run: pnpm test:bench
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: ${{ matrix.node }}
+      - name: Test benchmark helpers on the measured runtime
+        run: node --test scripts/bench/*.test.cjs
+      - name: Test resource collection and report verification
+        run: python3 -m unittest discover -s scripts/bench -p 'test_*.py'
       - name: Measure the bundled CLI on harness changes
         if: github.event_name == 'pull_request'
         run: python3 scripts/bench/run.py cli --samples 1 --counts 0,100 --timeout 120 --out artifacts/resources

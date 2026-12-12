@@ -5,6 +5,7 @@ const path = require("node:path");
 const { createSyncHttpsCredentials } = require("../../packages/cli/dist/sync-https-fixtures.js");
 const { createSyncIngestionServer } = require("../../packages/cli/dist/sync-http-server.js");
 const { reconcileSyncRoutes } = require("../../packages/cli/dist/sync-reconciliation.js");
+const { outboxKey, receiptKey } = require("../../packages/cli/dist/sync-ledger.js");
 const { canonicalKey, stateFingerprint } = require("../../packages/cli/dist/sync-model.js");
 const { ManagedSyncStore } = require("../../packages/cli/dist/sync-store.js");
 const { opaqueToken } = require("../../packages/cli/dist/sync-wire.js");
@@ -50,15 +51,18 @@ async function assertDocuments(store, inputs) {
 // revision that carry the sender's canonical identities and body/metadata hashes.
 async function assertReceived(source, destination, route, inputs) {
   await assertDocuments(destination, inputs);
-  const sent = (await source.snapshot()).records;
+  const sourceLedger = await source.snapshot();
+  const sent = sourceLedger.records;
   const received = await destination.snapshot();
   const expectedKeys = Object.keys(sent).sort();
+  assert.equal(expectedKeys.length, inputs.length);
   assert.deepEqual(Object.keys(received.records).sort(), expectedKeys);
   for (const [key, record] of Object.entries(sent)) {
     assert.equal(received.records[key].sha256, record.sha256, key);
     assert.equal(received.records[key].metadataSha256, record.metadataSha256, key);
   }
 
+  assert.equal(Object.keys(sourceLedger.receipts).length, expectedKeys.length);
   const receiptKeys = [];
   for (const receipt of Object.values(received.receipts)) {
     const { originState } = receipt;
@@ -74,6 +78,18 @@ async function assertReceived(source, destination, route, inputs) {
     assert.equal(receipt.disposition, "committed", key);
     assert.equal(originState.sha256, sent[key]?.sha256, key);
     assert.equal(originState.metadataSha256, sent[key]?.metadataSha256, key);
+
+    const record = sent[key];
+    assert.equal(originState.signature, record.signature, key);
+    assert.deepEqual(received.records[key].metadata, record.metadata, key);
+    assert.equal(received.records[key].signature, record.signature, key);
+    assert.deepEqual(sourceLedger.receipts[receiptKey(receipt)], receipt, key);
+
+    const obligation = sourceLedger.outbox[outboxKey(route.id, route.revision, key)];
+    assert.equal(obligation?.disposition, "confirmed", key);
+    assert.equal(obligation.fingerprint, receipt.fingerprint, key);
+    assert.equal(obligation.receiverStorageIncarnation, receipt.storageIncarnation, key);
+    assert.equal(obligation.receiptDisposition, receipt.disposition, key);
     receiptKeys.push(key);
   }
   assert.deepEqual(receiptKeys.sort(), expectedKeys);
