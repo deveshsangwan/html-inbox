@@ -298,6 +298,11 @@ test("filtered hub empty-state publishing targets the selected source", async (t
   const selectedUnavailable = await (await fetch(`${hub.urls[0]}/?inbox=office`)).text();
   assert.match(selectedUnavailable, /No readable documents/);
   assert.doesNotMatch(selectedUnavailable, /No documents in office\./);
+
+  const unavailableSearch = await (await fetch(`${hub.urls[0]}/?inbox=office&q=report`)).text();
+  assert.match(unavailableSearch, /Retry when the selected inboxes are available/);
+  assert.doesNotMatch(unavailableSearch, /Nothing matches/);
+  assert.match(unavailableSearch, /href="\/\?inbox=office">Clear search/);
 });
 
 test("standalone label is optional and preserves legacy URLs and static export rendering", async (t) => {

@@ -284,7 +284,16 @@ for (const mode of ["local", "static"]) {
 
     await search.press("/");
     assert.equal(await search.inputValue(), "/", "typing in search must not trigger its shortcut");
+    await search.press("Shift+ArrowDown");
+    assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+    await search.press("Escape");
+    assert.equal(await search.inputValue(), "");
+    assert.equal(page.url(), inboxUrl, "clearing a draft must not submit a new query");
 
+    await page.locator(".library__bar summary").click();
+    await page.keyboard.press("/");
+    assert.equal(await page.locator(".library__bar details[open]").count(), 0);
+    assert.equal(await search.evaluate((element) => element === document.activeElement), true);
     await search.fill("missing");
 
     if (mode === "local") {
@@ -294,6 +303,10 @@ for (const mode of ["local", "static"]) {
 
     assert.match(await page.locator(".empty-state:visible").innerText(), /Nothing matches "missing"/);
     await page.getByRole(mode === "local" ? "link" : "button", { name: "Clear search", exact: true }).click();
+    if (mode === "static") {
+      assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+    }
+
     assert.equal(await search.inputValue(), "");
     assert.equal(await page.locator("[data-search-text]:visible").count(), 2);
 
@@ -302,6 +315,7 @@ for (const mode of ["local", "static"]) {
     if (mode === "local") {
       await search.press("Enter");
       await page.waitForURL((url) => url.searchParams.get("q") === "report");
+      await search.fill("");
     }
 
     await search.press("Escape");
@@ -311,6 +325,7 @@ for (const mode of ["local", "static"]) {
     }
 
     assert.equal(await search.inputValue(), "");
+    assert.equal(await search.evaluate((element) => element === document.activeElement), true);
     assert.equal(await page.locator("[data-search-text]:visible").count(), 2);
 
     for (const query of ["report", "operations.html"]) {
@@ -367,9 +382,24 @@ for (const mode of ["local", "static"]) {
 
     const command = page.locator(".empty-state code");
     assert.equal(await command.getAttribute("tabindex"), "0");
+    await command.focus();
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), await command.textContent());
     await command.click();
     assert.equal(await page.evaluate(() => window.getSelection().toString()), await command.textContent());
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+    await search.fill("missing");
+
+    if (mode === "local") {
+      await Promise.all([page.waitForEvent("load"), search.press("Enter")]);
+    }
+
+    assert.equal(await command.isVisible(), false);
+    assert.equal(await page.locator(".empty-state:visible").count(), 1);
+    assert.match(await page.locator(".empty-state:visible").innerText(), /Nothing matches "missing"/);
+    await page.getByRole(mode === "local" ? "link" : "button", { name: "Clear search", exact: true }).click();
+    assert.equal(await command.isVisible(), true);
+    assert.equal(await page.locator("[data-document-count]").textContent(), "0 documents");
   });
 }
 

@@ -100,6 +100,13 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
   await page.goto(`${origin}/?inbox=home&q=report`);
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
 
+  for (const width of [320, 685, 768, 930, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    const inputWidth = await search.evaluate((element) => element.getBoundingClientRect().width);
+    assert(inputWidth >= 120, `Search field is only ${inputWidth}px wide at ${width}px`);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+
   await page.keyboard.press("/");
   assert.equal(await search.evaluate((element) => element === document.activeElement), true);
   assert.deepEqual(await search.evaluate((element) => [element.selectionStart, element.selectionEnd]), [0, 6]);
@@ -113,6 +120,7 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
 
   await waitForReload(page, () => search.press("Escape"));
   await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
+  assert.equal(await search.evaluate((element) => element === document.activeElement), true);
   await inbox.focus();
   await inbox.press("/");
   assert.equal(await inbox.evaluate((element) => element === document.activeElement), true, "search shortcuts must not steal combobox focus");

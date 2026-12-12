@@ -164,19 +164,32 @@ export function initializeViewer(): void {
         }
       });
 
+    const input = document.querySelector<HTMLInputElement>("#document-search");
+
+    if (!input?.form) {
+      return;
+    }
+
+    const searchForm = input.form;
     const libraryBar = document.querySelector(".library__bar");
 
-    if (libraryBar) {
+    if (libraryBar && typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
-        root.style.setProperty("--library-bar-height", `${libraryBar.getBoundingClientRect().height + 8}px`);
+        const padding = libraryBar.getBoundingClientRect().height + 8;
+        root.style.setProperty("--library-bar-height", `${padding}px`);
       }).observe(libraryBar);
     }
 
-    const searchInput = document.querySelector<HTMLInputElement>("#document-search");
-    const getVisibleRowLinks = () =>
-      Array.from(
-        document.querySelectorAll<HTMLAnchorElement>(".doc:not([hidden]) > .doc__title"),
-      );
+    const publishCommand = document.querySelector(".empty-state code");
+    publishCommand?.addEventListener("focus", () => {
+      window.getSelection()?.selectAllChildren(publishCommand);
+    });
+
+    input.addEventListener("focus", () => {
+      menus.forEach((menu) => {
+        menu.open = false;
+      });
+    });
 
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
@@ -184,85 +197,83 @@ export function initializeViewer(): void {
       }
 
       const target = event.target;
-      const isTyping =
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target instanceof HTMLInputElement ||
-          target instanceof HTMLTextAreaElement ||
-          target instanceof HTMLSelectElement);
 
-      if (
-        event.key === "/" &&
-        searchInput &&
-        !isTyping &&
-        !document.querySelector("dialog[open]")
-      ) {
-        event.preventDefault();
-        searchInput.focus();
-        searchInput.select();
-
-        return;
-      }
-
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
-        return;
-      }
-
-      const links = getVisibleRowLinks();
-      const index = target instanceof HTMLAnchorElement ? links.indexOf(target) : -1;
-      const isInSearch = target === searchInput;
-
-      if (isInSearch && event.key === "ArrowDown" && links.length > 0) {
-        event.preventDefault();
-        links[0].focus();
-
-        return;
-      }
-
-      if (index === -1) {
-        return;
-      }
-
-      event.preventDefault();
-
-      if (event.key === "ArrowDown") {
-        links[Math.min(index + 1, links.length - 1)].focus();
-      } else if (index === 0) {
-        searchInput?.focus();
-      } else {
-        links[index - 1].focus();
-      }
-    });
-
-    if (searchInput && !searchInput.form?.hasAttribute("data-client-search")) {
-      searchInput.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || event.isComposing || !searchInput.value) {
+      if (event.key === "/") {
+        if (
+          !(target instanceof HTMLElement) || target.isContentEditable ||
+          target.matches("input, textarea, select") || document.querySelector("dialog[open]")
+        ) {
           return;
         }
 
         event.preventDefault();
-        searchInput.value = "";
-        searchInput.form?.requestSubmit();
-      });
-    }
+        input.focus();
+        input.select();
+
+        return;
+      }
+
+      if (event.shiftKey || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) {
+        return;
+      }
+
+      if (target === input && event.key === "ArrowUp") {
+        return;
+      }
+
+      if (target !== input && !(target instanceof HTMLAnchorElement && target.matches(".doc__title"))) {
+        return;
+      }
+
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".doc:not([hidden]) > .doc__title"));
+      if (links.length === 0) {
+        return;
+      }
+
+      const index = target instanceof HTMLAnchorElement ? links.indexOf(target) : -1;
+      const next = event.key === "ArrowDown" ? links[index + 1] : links[index - 1] ?? input;
+
+      event.preventDefault();
+      next?.focus();
+    });
+
+    const isStatic = searchForm.hasAttribute("data-client-search");
+    const submitAndRefocus = (control: HTMLElement) => {
+      // A fragment restores keyboard focus to the initiating control after the GET.
+      const action = new URL(searchForm.action);
+      action.hash = control.id;
+      searchForm.action = action.href;
+      searchForm.requestSubmit();
+    };
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
+        return;
+      }
+
+      if (!input.value && !input.defaultValue) {
+        return;
+      }
+
+      event.preventDefault();
+      input.value = "";
+
+      if (isStatic) {
+        searchForm.requestSubmit();
+      } else if (input.defaultValue) {
+        // A draft can be cleared in place. Applied filters require a new GET.
+        submitAndRefocus(input);
+      }
+    });
 
     const inboxFilter = document.querySelector("#inbox-filter");
 
-    if (inboxFilter instanceof HTMLSelectElement && inboxFilter.form) {
-      const form = inboxFilter.form;
-
-      inboxFilter.addEventListener("change", () => {
-        // Native fragment navigation keeps keyboard focus on the filter after the GET.
-        const action = new URL(form.action);
-        action.hash = inboxFilter.id;
-        form.action = action.href;
-        form.requestSubmit();
-      });
+    if (inboxFilter instanceof HTMLSelectElement) {
+      inboxFilter.addEventListener("change", () => submitAndRefocus(inboxFilter));
     }
 
-    const searchForm = document.querySelector("[data-client-search]");
-    if (searchForm instanceof HTMLFormElement) {
-      const input = searchForm.querySelector('input[name="q"]');
+    if (isStatic) {
+      const publishState = publishCommand?.closest<HTMLElement>(".empty-state");
       const rows = Array.from(
         document.querySelectorAll<HTMLElement>("[data-search-text]"),
       );
@@ -293,6 +304,7 @@ export function initializeViewer(): void {
             ? visible + " of " + total + " documents"
             : total + (total === 1 ? " document" : " documents");
         }
+        if (publishState) publishState.hidden = Boolean(query);
         if (empty) empty.hidden = !query || visible > 0;
         if (emptyQuery) emptyQuery.textContent = value.trim().slice(0, 200);
         if (clear) clear.hidden = !query;
@@ -300,7 +312,7 @@ export function initializeViewer(): void {
 
       const initialQuery =
         new URL(window.location.href).searchParams.get("q") || "";
-      if (input instanceof HTMLInputElement) input.value = initialQuery;
+      input.value = initialQuery;
       applySearch(initialQuery);
 
       const commit = (value: string) => {
@@ -314,37 +326,19 @@ export function initializeViewer(): void {
 
       searchForm.addEventListener("submit", (event) => {
         event.preventDefault();
-        commit(input instanceof HTMLInputElement ? input.value : "");
+        commit(input.value);
       });
-      if (input instanceof HTMLInputElement) {
-        input.addEventListener("input", () => commit(input.value));
-        input.addEventListener("keydown", (event) => {
-          if (event.key !== "Escape" || event.isComposing || !input.value) {
-            return;
-          }
+      input.addEventListener("input", () => commit(input.value));
 
-          event.preventDefault();
-          input.value = "";
-          commit("");
-        });
-      }
-      if (emptyClear) {
-        emptyClear.addEventListener("click", () => {
-          if (input instanceof HTMLInputElement) {
-            input.value = "";
-            input.focus();
-          }
-          commit("");
-        });
-      }
-      if (clear) {
-        clear.addEventListener("click", (event) => {
-          event.preventDefault();
-          if (input instanceof HTMLInputElement) input.value = "";
-          commit("");
-          if (input instanceof HTMLInputElement) input.focus();
-        });
-      }
+      const clearSearch = (event: Event) => {
+        event.preventDefault();
+        input.value = "";
+        input.focus();
+        commit("");
+      };
+
+      clear?.addEventListener("click", clearSearch);
+      emptyClear?.addEventListener("click", clearSearch);
     }
   };
 
