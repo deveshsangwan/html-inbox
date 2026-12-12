@@ -1,4 +1,4 @@
-"""Exercise both verifier profiles against real reports and change one observation at a time."""
+"""Exercise verifier profiles against real reports and change one observation at a time."""
 import json
 from pathlib import Path
 import shutil
@@ -56,6 +56,38 @@ class ReportTests(unittest.TestCase):
                     with self.assertRaisesRegex(BehaviorCheckError, 'report version'):
                         verify(self.directory, V2_COMMIT, major, event)
 
+                    del environment['fingerprints']['dist_js_format']
+                    path.write_text(json.dumps(environment))
+                    with self.assertRaisesRegex(BehaviorCheckError, 'report version'):
+                        verify(self.directory, V2_COMMIT, major, event)
+
+    def test_offline_commands_use_one_checkout_runtime_and_fixture(self):
+        rows = self.load_report('full24', V2_ARCHIVE)
+        sync = next(row for row in rows if row['label'] == 'sync/100')
+        for index, value in [(0, '/other/node'), (1, '/other/scripts/bench/workload.cjs'),
+                             (3, '/other/sync-100'), (5, '1048576')]:
+            with self.subTest(index=index):
+                original = sync['command'][index]
+                sync['command'][index] = value
+                self.write_samples(rows)
+                with self.assertRaisesRegex(BehaviorCheckError, 'wrong command'):
+                    verify(self.directory, V2_COMMIT, 24, 'workflow_dispatch')
+                sync['command'][index] = original
+
+    def test_disk_bytes_and_export_pairing(self):
+        rows = self.load_report('cli20', V2_ARCHIVE)
+        index = next(i for i, row in enumerate(rows) if row['label'] == 'disk/export/100')
+        for change in (-1, 1):
+            altered = dict(rows[index], logical_bytes=rows[index]['logical_bytes'] + change)
+            self.write_samples([*rows[:index], altered, *rows[index + 1:]])
+            with self.assertRaisesRegex(BehaviorCheckError, 'disk row disagrees'):
+                verify(self.directory, V2_COMMIT, 20, 'pull_request')
+
+        rows[index - 1], rows[index] = rows[index], rows[index - 1]
+        self.write_samples(rows)
+        with self.assertRaisesRegex(BehaviorCheckError, 'disk row disagrees'):
+            verify(self.directory, V2_COMMIT, 20, 'pull_request')
+
     def test_success_requires_consistent_outcome_and_cleanup(self):
         self.load_report('cli20', V2_ARCHIVE)
         cases = {'summary': [('success', 'false'), ('failure', 'error'), ('interrupted_by', 15)],
@@ -81,13 +113,13 @@ class ReportTests(unittest.TestCase):
             # Only the checkout prefix changes on a different machine.
             command = row['command']
             command[1] = str(REPO / 'scripts/bench/workload.cjs')
-            check_command(row, command[0], root, 2)
+            check_command(row, command[0], REPO, root, 2, 10240)
             for index in range(len(command)):
                 with self.subTest(label=row['label'], index=index):
                     changed = command.copy()
                     changed[index] += '-wrong'
                     with self.assertRaisesRegex(BehaviorCheckError, 'wrong command'):
-                        check_command({**row, 'command': changed}, command[0], root, 2)
+                        check_command({**row, 'command': changed}, command[0], REPO, root, 2, 10240)
 
     def test_process_metrics_behavior_and_summary(self):
         rows = self.load_report('cli20')

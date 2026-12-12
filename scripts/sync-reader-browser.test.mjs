@@ -92,11 +92,11 @@ for (const kind of ["backend", "source"]) {
     await page.locator(`a.doc__title[href="/documents/${original.id}"]`).click();
     await page.frameLocator("iframe").getByRole("heading", { name: "Existing destination original", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/documents/Shared_ID");
-    await page.getByRole("link", { name: "Back to inbox" }).click();
+    await returnToInbox(page, origin);
     await page.locator(`a.doc__title[href="/documents/${otherImport.id}"]`).click();
     await page.frameLocator("iframe").getByRole("heading", { name: "Second origin with same bare ID", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/documents/${otherImport.id}`);
-    await page.getByRole("link", { name: "Back to inbox" }).click();
+    await returnToInbox(page, origin);
 
     const contentResponse = page.waitForResponse(`${origin}/documents/${imported.id}/content`);
     await page.locator(`a.doc__title[href="/documents/${imported.id}"]`).click();
@@ -132,7 +132,7 @@ for (const kind of ["backend", "source"]) {
     await frame.locator("#isolation").getByText("isolated", { exact: true }).waitFor();
     assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts");
     await assertRendererEscaped(page);
-    await page.getByRole("link", { name: "Back to inbox" }).click();
+    await returnToInbox(page, origin);
     assert.equal(await page.locator("[data-search-text]").count(), 3);
     assert.equal(await page.locator(`a[href="/documents/${imported.id}"] .inbox-badge`).textContent(), `${route.sourceInboxId} · detached`);
     await page.getByRole("searchbox", { name: "Search documents" }).fill("detached");
@@ -271,6 +271,14 @@ async function importOrigin(origin, destination) {
   assert.equal((await destination.apply(auth, toOriginState(record), document.originalBytes)).status, "committed");
 
   return route;
+}
+
+async function returnToInbox(page, origin) {
+  await Promise.all([
+    page.waitForURL(`${origin}/`),
+    page.getByRole("link", { name: "Back to inbox" }).click(),
+  ]);
+  await page.getByRole("searchbox", { name: "Search documents" }).waitFor();
 }
 
 async function assertRendererEscaped(page) {

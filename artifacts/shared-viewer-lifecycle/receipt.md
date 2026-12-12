@@ -159,6 +159,41 @@ After restoring each candidate worker byte for byte, Node 24 typecheck and build
 
 The ordinary merge at `66c41f69c56f354bc4b32972ec4f19bdc96cde94` included PR114 at `ddf7b79ae71f08f530d8be35c736e0296485662a`. Its changes are confined to the benchmark directory. The tested product and test inputs match `e0714a9`.
 
+## Foreground record observation
+
+[PR113 macOS Node 20 job 150656058646](https://github.com/deveshsangwan/html-inbox/pull/113/checks?check_run_id=150656058646) recorded one successful hardlink guard and a successful second stop, followed by foreground exit 1 at TAP 557. The preserved job log has SHA-256 `5bc4e40227eae4b9fa04788d493083326380f1918eddc1e436177b7fc059876c`. It omits foreground stderr. The actual native failure remains unexplained.
+
+The observer test, fixture and CLI entry matched PR113 at `6474b896cc09b03eae3257082fbe6efe6d8ed71a` before this test change. The foreground viewer publishes readiness before the CLI finishes its own status read. Both tests at `add7e3dca26c79c7cc17286daa1a002615b401e8` require the loopback listening prefix from the fixture's existing stderr buffer and an independent running status with the correct PID. The 8-second readiness and 30-second test limits, hardlink, privacy, stop, foreground exit and listener assertions are unchanged. New failure diagnostics expose only three booleans.
+
+In the disposable Linux build, a gate armed before viewer startup held the foreground CLI immediately before the final status read. The old test released the gate after creating the alias. The candidate released it when the readiness predicate first rejected a running status without the listening message. Only the fixture-owned child received the signal. A separate missing-marker control injected a private stderr canary. No gate or canary ships in the CLI.
+
+Node 20.20.2 reproduced exit 1 at the old final assertion, after the foreground private-file failure, strict alias checks and successful second stop. Both gated candidate cases passed. Removing the marker made readiness time out as intended with `listening=false`, `privateFileGuard=true`, `shutdownFailed=false` and no canary. On restored input, Node 24 typecheck and build passed, and both runtimes passed all 37 viewer checks. The waiting terminal exited 143 in the queue. The same supervised run later exited 1 because the runner immediately signalled two adopted children during drain. The original receipt did not identify their commands. The runner reaped all children, and the temporary inventory was empty.
+
+| Observer evidence | SHA-256 |
+| --- | --- |
+| Old guard | `33eb7c4aca221911d88e3976774062977cb34bc877f58457311252d08026df90` |
+| Both revised cases | `01ebb35aafeb62d5fec71f831d7a2675a0775858da9279b06658b0c766f762d1` |
+| Missing marker | `d72040ae7de86d9dd1586bf02e20c8d57e681c176378bc672a722a6fe8baced8` |
+| Original supervisory result | `6e415e8a38994c92519ff8d4b6ea3e895a49020011a7c82d66c8e41ea7ff54cc` |
+
+## Managed reader navigation
+
+The `4f1a7f4` merge of PR114 at `3a0fa96` changed only benchmark files. In [Ubuntu Node 24 Browser](https://github.com/deveshsangwan/html-inbox/actions/runs/48982854834/job/150659673504), the managed source test saw zero rows instead of three immediately after Back to inbox following revocation. The backend variant passed, and both fixtures reported cleanup. [Verify](https://github.com/deveshsangwan/html-inbox/actions/runs/48982854834/job/150662556059) only aggregated that failure. The job log, SHA-256 `f246582a59a1837ec6ca31166d0ba0627634221b21cbd579f7e9d3b0b88836fd`, does not establish the navigation state or response status.
+
+Commit `02807b509ca3d0d08377b3e989ea701927b89f28` applies only [PR81's reader test change](https://github.com/deveshsangwan/html-inbox/commit/8d97237d58d46f07586202159e53d949fe8d3c74). Both variants require the exact root URL and visible search box after every return. The three-row count, detached identity, search and isolation assertions stay strict.
+
+The integrated Linux run used a bounded grace period before forced cleanup. Node 24.19.0 typecheck and build passed. The six viewer suites passed all 37 tests on each runtime. Both managed variants passed on Node 20.20.2 and in the full Node 24 browser suite (97 passed, one opt-in skip).
+
+```sh
+node --test --test-reporter=tap packages/cli/dist/viewer-{record-observation,owned-lifecycle,mutation-shutdown,record-shutdown-race,shutdown,lifecycle}.test.js
+node --test --test-reporter=tap scripts/sync-reader-browser.test.mjs
+node scripts/run-browser-tests.mjs
+```
+
+All six commands exited zero and all children joined without runner intervention. The wrapper exited 1 for one zero-byte Chromium temporary file. A separate cleanup moved it into private evidence storage, verified the same inode and confirmed an empty temporary directory. Original receipt SHA-256 `8b5ff8c0848cd2236d76ab81f8d06d51224b444ec80ba7d685373f92b977510c`, cleanup SHA-256 `a5cb8d7bca64eca231bb90440c5cb90780ff7481faccce7b0a45bdb51a2b8fb9`.
+
+The `06465fc` merge incorporated PR114 at `75b89136347093481a190b946cf02acb9bf5d355`. Only benchmark files and the Verify workflow changed from the tested `02807b5`.
+
 ## Review boundaries
 
 - A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock. In that window a concurrent `ensureViewer` could see a healthy viewer just before rollback stops it. A stranded lock remains outside this test's coverage.
