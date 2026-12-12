@@ -1,0 +1,85 @@
+"""Check #91 build isolation without compiling or measuring a workload."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import listing
+
+
+class ListingBuildTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.out = self.repo / 'results'
+        self.out.mkdir()
+
+        cli = self.repo / 'packages/cli'
+        self.source = cli / 'src/backend.ts'
+        self.source.parent.mkdir(parents=True)
+        self.source.write_bytes(b'const LISTING_READ_LIMIT = 8;\n')
+        self.live = cli / 'dist/backend.js'
+        self.live.parent.mkdir()
+        self.live.write_bytes(b'maintained build')
+        for path in [self.repo / 'tsconfig.base.json', cli / 'package.json', cli / 'tsconfig.json']:
+            path.write_text('{}')
+
+        repo = patch.object(listing, 'REPO', self.repo)
+        repo.start()
+        self.addCleanup(repo.stop)
+
+    def check_checkout(self):
+        self.assertEqual(self.source.read_bytes(), b'const LISTING_READ_LIMIT = 8;\n')
+        self.assertEqual(self.live.read_bytes(), b'maintained build')
+
+    def exercise_build(self, failure=None):
+        def compile_variant(command, *, cwd, **options):
+            self.check_checkout()
+            self.assertIn(self.out, cwd.parents)
+            content = (cwd / 'src/backend.ts').read_bytes()
+            (cwd / 'dist').mkdir()
+            (cwd / 'dist/backend.js').write_bytes(content)
+
+            if failure and content == self.source.read_bytes():
+                raise failure
+
+        with patch.object(subprocess, 'check_output', return_value=b'parent'), \
+                patch.object(subprocess, 'run', side_effect=compile_variant):
+            return listing.build_variants(self.out)
+
+    def test_separate_builds(self):
+        builds = self.exercise_build()
+        self.check_checkout()
+        self.assertFalse(list(self.out.glob('listing-build-*')))
+
+        expected = {'base': b'parent', '8': self.source.read_bytes(), '32': b'const LISTING_READ_LIMIT = 32;\n'}
+        for variant, content in expected.items():
+            backend = self.out / f'dist-{variant}/backend.js'
+            self.assertEqual(backend.read_bytes(), content)
+            self.assertEqual(builds[variant]['files']['backend.js'], listing.digest(backend))
+
+    def check_partial_build_cleanup(self, failure):
+        with self.assertRaises(type(failure)):
+            self.exercise_build(failure)
+
+        self.check_checkout()
+        self.assertFalse(list(self.out.glob('listing-build-*')))
+        self.assertFalse((self.out / 'dist-8').exists())
+
+    def test_compiler_failure(self):
+        self.check_partial_build_cleanup(subprocess.CalledProcessError(1, 'tsc-rs'))
+
+    def test_interrupted_build(self):
+        self.check_partial_build_cleanup(KeyboardInterrupt())
+
+    def test_seeder_resolves_isolated_dist(self):
+        workload = self.repo / 'scripts/bench/workload.cjs'
+        workload.parent.mkdir(parents=True)
+        workload.write_text('// seed')
+        self.exercise_build()
+
+        seeder = listing.prepare_seeder(self.out / 'fixtures', self.out)
+        self.assertEqual(seeder.read_bytes(), workload.read_bytes())
+        self.assertTrue((seeder.parent / '../../packages/cli/dist').samefile(self.out / 'dist-32'))
