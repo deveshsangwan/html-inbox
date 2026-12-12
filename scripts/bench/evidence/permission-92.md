@@ -16,9 +16,12 @@ change a private fixture after the real `lstat` and before the helper resumes.
 | Replace the file with a `0777` file | Repairs to `0600` | Leaves `0777` |
 | Replace the directory with a `0777` directory | Repairs to `0700` | Leaves `0777` |
 
-Issue #92 requires preserving path replacement and error behavior. These cases
-pin what the helpers observe at a specific point. A change after `chmod` can
-still undo the repair. In [listing](../../../packages/cli/src/backend.ts),
+Issue #92 requires preserving path replacement and error behavior. These
+tests characterize one interval. A later change can undo the repair. The
+tests do not cover symlink swaps. Path-based `chmod` can follow a symlink
+inserted after inspection.
+
+During [listing](https://github.com/deveshsangwan/html-inbox/blob/74a843d6425ab50fd95ad926fd9a3d318946ce82/packages/cli/src/backend.ts#L267-L298),
 losing the directory's `ENOENT` can turn a silent missing document into an
 incomplete-document warning when the subsequent file checks fail.
 
@@ -29,8 +32,9 @@ the skipped call. We did not run a foreign-owner experiment.
 
 The POSIX replacement tests skip Windows, where `chmod` does not enforce
 owner-only ACLs. Carry the tests forward while the path contract applies.
-Descriptor-based hardening needs separate review of which object to change
-after a rename or unlink.
+Neither 0.7.x nor 1.x gets this shortcut. Changing the contract would require
+separate approval and a measured benefit. Descriptor-based hardening also
+needs a decision about which object to change after a rename or unlink.
 
 ## Evidence and reproduction
 
@@ -45,19 +49,34 @@ After the tests began sharing fixture setup, the December 12 comparison at
 `9214c98e49d940ccd260f64de032e29a90ebea65` reproduced all four outcomes on
 both runtimes and restored all 398 files. [December TAP, candidate diff and verification](https://github.com/deveshsangwan/html-inbox/tree/4972b23f82282700b5836fef06810a2a5388a9f2/scripts/bench/evidence/permission-92/december-12)
 
-To repeat the November comparison, use a fresh disposable POSIX checkout at
-`39549d7` with its frozen dependencies, Node 24.19.0 and pnpm 11.7.0
-on PATH. Supply the absolute paths to both Node binaries and a fresh output
-directory. The runner temporarily edits the fixture checkout's source and
-rebuilds its dist directory. Keep concurrent builds and Git writes out of that
-checkout. [Pinned runner and operating limits](https://github.com/deveshsangwan/html-inbox/blob/39549d75a6ae6ffc2777fad083c851a24bb99119/scripts/bench/permissions.py)
+To run the current tests, use a clean disposable Linux checkout with full
+history and matching dependencies already installed. Put Python 3.11 or
+later, Node 24.19.0 and pnpm 11.7.0 on PATH. Set `NODE20` and `NODE24` to
+the absolute paths of the two Node versions above. The [pinned runner](https://github.com/deveshsangwan/html-inbox/blob/39549d75a6ae6ffc2777fad083c851a24bb99119/scripts/bench/permissions.py)
+temporarily edits the source and replaces `packages/cli/dist`. Keep other
+builds and Git writes out of that checkout. Discard it after a timeout.
 
 ```sh
-python3 scripts/bench/permissions.py --out "$OUT" --node20 "$NODE20" --node24 "$NODE24"
+set -eu
+scratch=$(mktemp -d)
+git show 39549d75a6ae6ffc2777fad083c851a24bb99119:scripts/bench/permissions.py > "$scratch/permissions.py"
+python3 - "$scratch" "$NODE20" "$NODE24" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+out = Path(sys.argv[1])
+compare = runpy.run_path(str(out / "permissions.py"))["compare"]
+compare(Path.cwd(), out / "comparison", sys.argv[2], sys.argv[3])
+PY
+git show f2865f20668429462a8888a175fe866cd922bb1a:scripts/bench/evidence/permission-92/november-24/qualification.tar.gz |
+  tar -xzOf - comparison-39549d7-astra/verify.py > "$scratch/verify.py"
+python3 "$scratch/verify.py" "$scratch"
+sha256sum "$scratch/comparison/fingerprints.json"
 ```
 
-The November offline install lacked an NCC tarball. The successful runs used
-private copies of installed dependencies with a matching lockfile. pnpm warned
-about the relocated workspace. The archive includes both attempts, earlier
-reviews and raw evidence. Preserve the archive commits in the ancestry of
+The successful runs used private copies of installed dependencies after
+checking the lockfile, workspace and compiler. pnpm warned about relocation
+with `pnpm_config_verify_deps_before_run=warn`. The archive includes the
+failed offline install. Preserve the archive commits in the ancestry of
 each integration merge so these links remain usable. [Historical report](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92.md) · [Raw evidence](https://github.com/deveshsangwan/html-inbox/tree/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92)
