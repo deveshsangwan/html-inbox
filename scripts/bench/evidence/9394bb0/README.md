@@ -12,13 +12,15 @@
 | 100-record first index request | 92.40 ms | 106.94 ms |
 | 100-record subsequent index requests | 24.96, 29.44 ms | 26.50, 26.35 ms |
 
-Both full runs used 0 and 100 records, 10 KiB documents and all six parser fixtures. The first viewer requests are separate from subsequent samples. Each of eight worker windows started after committed bookkeeping and observed zero additional passes. At 100 records both peer repeats on both runtimes transferred 100 bodies initially, zero on reconciliation and one on repair. All four reports passed the verifier for their respective workflow profile.
+Both full runs used 0 and 100 records, 10 KiB documents and all six parser fixtures. The first index request includes the client’s first use of fetch, connection setup, the server and response decoding. It cannot isolate server latency. Each of eight worker windows started after committed bookkeeping and observed zero additional passes. At 100 records both peer repeats on both runtimes transferred 100 bodies initially, zero on reconciliation and one on repair. All four reports passed the verifier for their respective workflow profile.
+
+At 100 records the two one-second idle windows used 166.663 and 139.693 ms of CPU on Node 24 and 210.060 and 239.808 ms on Node 20. The production timer still reads the ledger every 250 ms with zero routes. The serial lock excluded other program measurements, while unrelated host activity remained possible. The short windows and tmpfs results cannot establish long-term idle behavior or physical disk traffic.
 
 The 32 Python tests and six Node tests per runtime passed. All 13 supervised steps exited successfully with no strays, survivors or unproved processes. All four temporary fixture roots were absent after cleanup. The original generated directories were restored and the worktree was clean.
 
 ## Reproduce
 
-Use a clean checkout of the measured commit with dependencies installed. Build on Node 24.19.0 and set NODE24 and NODE20 to the absolute runtime paths. Qualification used installed tsc-rs 0.7.0 and a private copy of ncc 0.44.1 with the package scripts' arguments. The single bundle file was 1,284,624 bytes with SHA-256 `050c7075bd0d95c5d98c7ebd4b37650dbcd5d81d48ab19ebcb0c661e4262919f`.
+Use a clean checkout of the measured commit with dependencies installed. Build on Node 24.19.0 and set NODE24 and NODE20 to the absolute runtime paths. Qualification moved both generated trees aside, then ran installed tsc-rs 0.7.0 and a private copy of ncc 0.44.1 with the package scripts' arguments from packages/cli. The commands below use the normal package scripts. The archive contains the exact local commands in build.receipt and bundle.receipt. The single bundle file was 1,284,624 bytes with SHA-256 `050c7075bd0d95c5d98c7ebd4b37650dbcd5d81d48ab19ebcb0c661e4262919f`.
 
 ```sh
 pnpm build && pnpm --filter html-inbox bundle
