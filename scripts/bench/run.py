@@ -293,10 +293,16 @@ class Interrupts:
 
     def __init__(self):
         self.signum = None
-        self.reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-        signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
-        for signum in DEFERRED_SIGNALS:
-            signal.signal(signum, self.handle)
+        self.reader, self.writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        self.previous_fd = signal.set_wakeup_fd(self.writer, warn_on_full_buffer=False)
+        self.previous_handlers = {signum: signal.signal(signum, self.handle) for signum in DEFERRED_SIGNALS}
+
+    def close(self):
+        signal.set_wakeup_fd(self.previous_fd)
+        for signum, handler in self.previous_handlers.items():
+            signal.signal(signum, handler)
+        os.close(self.reader)
+        os.close(self.writer)
 
     def handle(self, signum, frame):
         self.signum = signum
@@ -594,15 +600,18 @@ def cleanup_receipt(root, runner):
                 unverified_groups=[dict(group=group, survivors=members) for group, members in runner.unverified_groups.items()])
 
 
+def fixture_environment(root):
+    return {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
+            'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
+            'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
+
+
 def main():
     args = parse_arguments()
     args.out.mkdir(parents=True, exist_ok=False)
     interrupts = Interrupts()
     root = Path(tempfile.mkdtemp(prefix='html-inbox-bench-'))
-    env = {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
-           'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
-           'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
-    runner = ProcessRunner(args.out, env, args.timeout, interrupts)
+    runner = ProcessRunner(args.out, fixture_environment(root), args.timeout, interrupts)
     failure = None
     try:
         (args.out / 'environment.json').write_text(json.dumps(collect_metadata(args, runner, root), indent=2))

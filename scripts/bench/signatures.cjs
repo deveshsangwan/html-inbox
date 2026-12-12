@@ -237,6 +237,7 @@ async function churnWorkload({ root, count, measure }) {
   const home = path.join(root, 'churn');
   const ledgerPath = path.join(home, 'sync', 'ledger.json');
   const ledger = parseLedger(JSON.parse(await fs.readFile(ledgerPath, 'utf8')));
+  assert.equal(Object.keys(ledger.records).length, count, 'churn fixture record count');
   const privateKey = await fs.readFile(path.join(home, 'sync', `owner-${ledger.inboxId}.pem`), 'utf8');
   const store = new ManagedSyncStore(home);
   const rounds = count >= 1000 ? Math.ceil(18_000 / count) : 3;
@@ -304,6 +305,7 @@ async function runSignatures({ root, count, size, record, seed, html, setup, his
   const source = new ManagedSyncStore(sourceHome);
   const expected = JSON.parse(await fs.readFile(path.join(sourceHome, 'sync', 'ledger.json'), 'utf8'));
   const expectedRecords = Object.values(expected.records);
+  assert.equal(expectedRecords.length, count, 'source fixture record count');
   const bytes = Buffer.from(html(size));
   const measure = async (label, operation) => {
     const memoryBeforeGc = process.memoryUsage();

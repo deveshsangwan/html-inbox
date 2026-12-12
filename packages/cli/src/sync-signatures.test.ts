@@ -210,7 +210,7 @@ test("byte-limited FIFO scans miss above capacity, hit on the retained suffix an
   assert.ok(retained > 0 && retained < recordCount);
   assert.equal(verify.mock.callCount(), recordCount);
 
-  // A hit on the oldest resident must leave it first in line for eviction.
+  // Characterize the current FIFO policy. A hit leaves the oldest resident first in line for eviction.
   const firstRetained = recordCount - retained;
   verifyRecord(firstRetained);
   assert.equal(verify.mock.callCount(), recordCount);

@@ -338,7 +338,11 @@ for (const outcome of ["unavailable", "confirmed", "suppressed"] as const) {
         return f.holdLookup(() => lookup.apply(this, args));
       }
 
-      const result = await lookup.apply(this, args);
+      const result = await lookup.apply(this, args).catch((error: unknown) => {
+        t.diagnostic(JSON.stringify({ kind: "intended-custody-lookup", eligibleLookups, error: String(error),
+          remainingMs: args[3] === undefined ? null : args[3] - Date.now() }));
+        throw error;
+      });
       if (eligibleLookups === 1) {
         assert.equal(result.isCommitted, false);
         // Establish real custody before the later lookup exercises its short deadline.

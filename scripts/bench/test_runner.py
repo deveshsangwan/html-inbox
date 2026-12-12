@@ -331,6 +331,24 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(failure['label'], 'probe/node-version')
         self.assertIn('TimeoutError', failure['error'])
 
+    def test_signature_pair_probe_times_out_and_reaps_the_group_before_any_block(self):
+        output = self.root / 'pairs'
+        header = '#!/usr/bin/env python3\nimport json, os, sys, time\n'
+        self.executable.write_text(header + f'PIDS = {str(self.pids)!r}\nHANG_PROBE = True\n' + FAKE_NODE)
+        self.executable.chmod(0o700)
+        result = subprocess.run([sys.executable, str(RUNNER.with_name('signature_pairs.py')),
+                                 '--parent-dist', 'parent', '--parent-ref', 'parent',
+                                 '--candidate-dist', 'candidate', '--candidate-ref', 'candidate',
+                                 '--node', str(self.executable), '--timeout', '1', '--out', str(output)],
+                                capture_output=True, timeout=15, env={**os.environ, 'TMPDIR': str(self.root)})
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_processes_gone()
+        failure = self.failures(output)[0]
+        self.assertEqual(failure['label'], 'probe/node-version')
+        self.assertIn('TimeoutError', failure['error'])
+        self.assertFalse((output / 'commands.jsonl').exists())
+
     def test_signal_from_a_workload_cancels_run(self):
         output = self.root / 'results'
         runner = self.start(SUCCEEDING, 10, output, signal_runner=True)
@@ -532,6 +550,18 @@ class InstrumentationTests(unittest.TestCase):
                 ledger = json.loads((fixture / store / 'sync/ledger.json').read_text())
                 hashes = [record['sha256'] for record in ledger['records'].values()]
                 self.assertEqual(hashes, ['c74131ed556bec6b02af2922797d49d0a1850163aa7da04efb7d043a1a308524'] * 2)
+
+            # An enrolled but smaller store must never be timed under a larger count.
+            for store in ('churn', 'source'):
+                ledger_file = fixture / store / 'sync/ledger.json'
+                ledger = json.loads(ledger_file.read_text())
+                ledger['records'].popitem()
+                ledger_file.write_text(json.dumps(ledger))
+                result = subprocess.run(['node', str(RUNNER.with_name('workload.cjs')), 'signature-history',
+                                         str(fixture), '2', '10240', '1', 'full'],
+                                        env={**env, 'PATH': os.environ['PATH']}, timeout=30, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'{store} fixture record count', result.stderr.decode())
 
     def test_companion_arguments_stay_opt_in_and_require_complete_build_identity(self):
         cases = [(['cli', '--signature-mode', 'keys'], '--signature-mode requires'),

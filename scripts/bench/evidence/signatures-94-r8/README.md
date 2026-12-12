@@ -2,11 +2,11 @@
 
 ## R8 full operations
 
-[Download the R8 transcripts and raw measurements](raw.tar.gz). The archive contains 30 successful processes × 19 nested observations. Its SHA-256 is `27a8aa89c136cabb5fb5d693a30cac9210d1dc60f5c050d06e7bd8f829d937d6`. All 166 original file digests were checked before packaging. The 167th file, `file-hashes.json`, is their original manifest (SHA-256 `2b8b5786b9bf315aa9fd6b011586524283a7eb5f15a62b24d9d020e66d2b7808`). Paths to the checkout, runtimes and temporary directory, plus the host name, are replaced by placeholders in the public copy. Digests in the original manifest refer to the original bytes. Numeric results, commands' arguments apart from those paths, runtime versions, exit codes and code fingerprints are preserved.
+[Download the R8 transcripts and raw measurements](raw.tar.gz). The archive contains 30 successful processes × 19 nested observations. Its SHA-256 is `27a8aa89c136cabb5fb5d693a30cac9210d1dc60f5c050d06e7bd8f829d937d6`. All 166 original file digests were checked before packaging. The 167th file, `file-hashes.json`, is their original manifest (SHA-256 `2b8b5786b9bf315aa9fd6b011586524283a7eb5f15a62b24d9d020e66d2b7808`). Paths to the checkout, runtimes and temporary directory, plus the host name, are replaced by placeholders in the public copy. Of those 166 files, 102 still match the original hashes. The [64 replacement digests](scrubbed-sha256.txt) cover the two argv files, harness, commands, 30 environments and 30 sample files. After extraction, check each member against its replacement digest where listed and its original digest otherwise. Numeric results, commands' arguments apart from those paths, runtime versions, exit codes and code fingerprints are preserved.
 
-The comparator was [08d5b2b](https://github.com/deveshsangwan/html-inbox/commit/08d5b2b056515ad876ac8aec2a164eea82050fa0). The full and key-only variants used the candidate dist from [a97f965](https://github.com/deveshsangwan/html-inbox/commit/a97f9657b9f625034a1a0055876b9e4c172565c9). Their respective JS graph digests were `5a1510ff1f4d2bbc7d6de0927ea2d959d86bf4b37c1f5223ee78fe992f47b8c2` and `efc7bdbfde50de4cfbe324abec45f61950c09b6e43e08c4d65ad5c28c638482b`. R7 built the private dists. Its supervisor stopped after detecting adopted children at the bench-test step. R8 independently checked the graphs, ran only the measurement and count checker, and recorded successful joins and exits.
+The comparator was [08d5b2b](https://github.com/deveshsangwan/html-inbox/commit/08d5b2b056515ad876ac8aec2a164eea82050fa0). The full and key-only variants used the candidate dist from [a97f965](https://github.com/deveshsangwan/html-inbox/commit/a97f9657b9f625034a1a0055876b9e4c172565c9). The parent JS graph digest was `5a1510ff1f4d2bbc7d6de0927ea2d959d86bf4b37c1f5223ee78fe992f47b8c2`. Both full and key-only loaded `efc7bdbfde50de4cfbe324abec45f61950c09b6e43e08c4d65ad5c28c638482b`. R7 built the private dists. Its supervisor stopped after detecting adopted children at the bench-test step. R8 independently checked the graphs, ran only the measurement and count checker, and recorded successful joins and exits.
 
-Each fresh process used 100 synthetic records with 10,240-byte bodies. List/get occur after the first snapshot. Worker startup follows reads, public custody preparation and a confirmed TLS reconciliation. Sender and receiver share the process and cache. Five paired blocks per runtime alternate execution order. CPU is process user + system time around the nested operation. Explicit GC occurs outside that window. The OS filesystem cache was uncontrolled on tmpfs.
+Each fresh process used 100 synthetic records with 10,240-byte bodies. List/get occur after the first snapshot. Worker startup follows reads, public custody preparation and a confirmed TLS reconciliation. Sender and receiver share the process and cache. Node 20 ran first, followed by Node 24. Each runtime used five blocks. Parent and full swapped ends each block, with keys always in the middle. This leaves a possible position effect for comparisons with keys. CPU is process user + system time around the nested operation. Explicit GC occurs outside that window. The OS filesystem cache was uncontrolled on tmpfs.
 
 | Median of five within-block CPU ratios | Node 20.20.2 full/parent | Full/keys | Node 24.19.0 full/parent | Full/keys |
 | --- | ---: | ---: | ---: | ---: |
@@ -17,6 +17,17 @@ Each fresh process used 100 synthetic records with 10,240-byte bodies. List/get 
 | Newly signed records | 0.554 | 1.046 | 0.765 | 1.064 |
 
 To audit a cell, unpack the archive in an empty directory. Each `pairs/<runtime>-100-10240-pair<block>-<variant>/samples.jsonl` has the setup and measured child rows. Decode the measured row's `stdout` as JSON Lines. Group `cpu_ms` by operation label and take the median within each process. Divide the full median by the parent or keys median in the same block, then take the median of those five ratios. `paired-cpu-analysis.json` lists every block value and ratio (SHA-256 `14487fa61b61805a8b7730ef602ca11a907a01d700e725140dac2280ee773577`). `pairs/pairs-summary.json` retains the spreads, wall times, crypto counts and retained heap (SHA-256 `7c961fab9709f55053d12b316ef719c239ee129223f9c2593a6d582d1340c04e`). Per-operation and process peak RSS remain in the raw samples.
+
+The following medians across five processes per variant capture memory at the end of the prepared TLS no-op. Peak RSS is the Node process high-water mark through that point, including prior reads, custody setup and both peers. It is neither an operation delta nor a sum across the process tree. On Node 20 the full variant used about 21 MiB more peak RSS than the parent. Heap after forced GC was similar. The verification input budget does not cap process RSS.
+
+| Runtime | Variant | Peak RSS MiB | Resident MiB | Heap after GC MiB |
+| --- | --- | ---: | ---: | ---: |
+| Node 20.20.2 | Parent | 120.23 | 116.46 | 8.43 |
+| Node 20.20.2 | Keys | 120.30 | 116.87 | 8.44 |
+| Node 20.20.2 | Full | 141.35 | 125.82 | 8.43 |
+| Node 24.19.0 | Parent | 174.78 | 161.41 | 9.27 |
+| Node 24.19.0 | Keys | 171.95 | 159.27 | 9.32 |
+| Node 24.19.0 | Full | 170.74 | 157.38 | 9.37 |
 
 The full-operation comparisons apply only to those pins and that cell. Initial sync, a cold daemon, remote peers, 1,000-record workers and 10,000-record full reads remain unqualified. The later PR114 integration changes outer process supervision, RSS controls and the cleanup receipt. The nested signature timer and exact fixture body carry forward.
 
@@ -34,3 +45,16 @@ A separate verifier-only probe signs 300 distinct 32 KiB messages with one ephem
 The full cache cost more CPU in **all ten pairs**. In this access pattern key reuse still helps avoid reparsing, while the success cache pays to encode, look up, retain and evict each tuple. The charge covers retained inputs. Allocation overhead and process RSS can exceed it. The implementation keeps a fixed bound and benefits long-lived processes with repeated reads that fit. No speedup is claimed for scans larger than capacity.
 
 [Probe source](fifo.cjs) and [all 20 scan results](fifo-results.jsonl). To reproduce after building the CLI, run `node --expose-gc scripts/bench/evidence/signatures-94-r8/fifo.cjs packages/cli/dist/sync-signatures.js` once with each runtime. The production verifier JS SHA-256 was `47fab9f2f2bcad71bd75b2aef336aa0d109ecf169302516f2f70ca3fa4d725d6`, identical to the preserved R8 candidate module. Each runtime used one process, five alternating full/keys blocks, fresh verifier instances and the same pre-signed inputs within that process. Key generation, signing, priming, forced GC and receipt serialization occur outside the CPU window. This isolates native verification and cache overhead on synthetic long messages. It does not estimate full ledger-read or TLS worker latency at capacity.
+
+## Capacity with signed document descriptors
+
+R8's first snapshot charged 139,364 bytes for 100 tuples. At that average the byte budget would hold approximately 12,000 entries, shared across inboxes. The signed bytes encode metadata and hashes. Longer UTF-8 metadata can exhaust the budget within one inbox under the 10,000-record limit.
+
+A separate [descriptor scan](descriptor-scan.cjs) used 8,500 distinct origin states with 160-character Japanese titles and one Ed25519 public key. Both production encoders agreed on every signed message. The candidate's schema parser accepted each signed descriptor. At 865–868 signed bytes each, only 6,978 fit in the FIFO (16,775,112 charged bytes). All 8,500 required native verification again on the next scan. The extra cache work cost about 10% on Node 20 and 12% on Node 24 relative to key reuse alone. On Node 24 at least one block also exceeded the uncached parent's CPU.
+
+| Runtime | Full/parent median [min, max] | Full/keys median [min, max] |
+| --- | ---: | ---: |
+| Node 20.20.2 | 0.516 [0.489, 0.556] | 1.098 [1.067, 1.119] |
+| Node 24.19.0 | 0.957 [0.934, 1.023] | 1.117 [1.067, 1.165] |
+
+[All 36 scans](descriptor-results.jsonl) use the same compiled R8 modules as the earlier comparison. Build the two pinned sources into separate directories and run `node --expose-gc scripts/bench/evidence/signatures-94-r8/descriptor-scan.cjs <parent-dist> <candidate-dist>` once per runtime. Each process cycles through all six orders of parent, keys and full. Every variant primes on the same inputs before timing, with a fresh verifier for each keys/full block. The timed scan includes canonical encoding and signature verification. Signing, input parsing, forced GC, ledger I/O and TLS fall outside this measurement. These ratios describe this access pattern only.

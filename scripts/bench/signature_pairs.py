@@ -6,11 +6,14 @@ run.py hashes every dist it loads, so the per-process environment.json records b
 """
 import argparse
 import json
+import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -37,6 +40,8 @@ def parse_args():
         parser.error('--variants must be a duplicate-free subset of parent,keys,candidate')
     if not 1 <= args.pairs <= 20:
         parser.error('--pairs must be between 1 and 20')
+    if not 1 <= args.timeout <= 3600:
+        parser.error('--timeout must be between 1 and 3600 seconds')
     if args.out.exists():
         parser.error('--out must not exist; every qualification uses a fresh directory')
 
@@ -65,11 +70,29 @@ def plan_runs(args, runtimes):
     return runs
 
 
-def run_pairs(args):
+def probe_inputs(args):
+    from run import Interrupts, ProcessRunner, PROBE_TIMEOUT_SECONDS, fixture_environment
+
+    timeout = min(args.timeout, PROBE_TIMEOUT_SECONDS)
+    with closing(Interrupts()) as interrupts, tempfile.TemporaryDirectory() as directory:
+        runner = ProcessRunner(args.out, fixture_environment(Path(directory)), timeout, interrupts)
+        commit = runner.capture('probe/commit', ['git', 'rev-parse', 'HEAD'], timeout).strip()
+        dirty = runner.capture('probe/dirty', ['git', 'status', '--porcelain'], timeout)
+        nodes = {}
+        for node in args.node:
+            version = runner.capture('probe/node-version', [node, '--version'], timeout).strip()
+            if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?', version):
+                raise ValueError('unexpected Node version')
+            if version in nodes:
+                raise ValueError('each --node must be a distinct runtime version')
+            nodes[version] = node
+        interrupts.check()
+
+    return nodes, dict(commit=commit, dirty=dirty, invocation=sys.argv)
+
+
+def run_pairs(args, nodes):
     builds = {'parent': (args.parent_dist, args.parent_ref), 'candidate': (args.candidate_dist, args.candidate_ref)}
-    nodes = {subprocess.check_output([node, '--version'], text=True).strip(): node for node in args.node}
-    if len(nodes) != len(args.node):
-        raise ValueError('each --node must be a distinct runtime version')
 
     planned = plan_runs(args, list(nodes))
     commands = []
@@ -194,12 +217,10 @@ def paired_comparisons(per_pair):
 def main():
     args = parse_args()
     args.out.mkdir(parents=True)
-    harness = dict(commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
-                   dirty=subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO, text=True),
-                   invocation=sys.argv)
+    nodes, harness = probe_inputs(args)
     (args.out / 'harness.json').write_text(json.dumps(harness, indent=2) + '\n')
 
-    result = summarize(*run_pairs(args), args.workload)
+    result = summarize(*run_pairs(args, nodes), args.workload)
     (args.out / 'pairs-summary.json').write_text(json.dumps(result, indent=2) + '\n')
     for row in result['marginal']:
         print(f"{row['runtime']} {row['count']}:{row['body_bytes']} {row['operation']} {row['variant']}: "
