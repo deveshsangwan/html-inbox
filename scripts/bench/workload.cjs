@@ -95,10 +95,26 @@ function ioDifference(before, after) {
 }
 
 function assertViewerIndex(body, count) {
-  const links = Array.from(body.matchAll(/href="\/documents\/([^"]+)"/g), match => match[1]);
+  const pending = [require('parse5').parse(body)];
+  const links = [];
+  let emptyTitles = 0;
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.childNodes) pending.push(...node.childNodes);
+
+    if (node.tagName === 'a') {
+      const href = node.attrs.find(attr => attr.name === 'href')?.value;
+      if (href?.startsWith('/documents/')) links.push(href.slice('/documents/'.length));
+    }
+    if (node.tagName === 'h2' && node.attrs.some(attr => attr.name === 'id' && attr.value === 'empty-title')) {
+      assert.deepEqual(node.childNodes.map(child => child.value), ['No documents yet']);
+      emptyTitles++;
+    }
+  }
+
   const expected = Array.from({ length: count }, (_, i) => `bench-${String(i).padStart(5, '0')}`);
   assert.deepEqual(links.sort(), expected, 'viewer document links differ from fixture');
-  assert.equal(body.includes('id="empty-title">No documents yet</h2>'), count === 0);
+  assert.equal(emptyTitles, count === 0 ? 1 : 0);
 }
 
 async function main() {
@@ -177,12 +193,14 @@ async function main() {
         // Rotate documents across samples; expected bytes are built before timing starts.
         const id = `bench-${String(i % count).padStart(5, '0')}`;
         const expected = Buffer.from(html(size, 'text', id));
+        let content;
         await record(i === 0 ? 'viewer/first-content' : 'viewer/content', async () => {
           const response = await fetch(`${server.urls[0]}/documents/${id}/content`);
           assert.equal(response.status, 200);
-          assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);
-          return { response_bytes: size, document: id, behavior: 'exact source bytes' };
+          content = Buffer.from(await response.arrayBuffer());
+          return { response_bytes: content.length, document: id, behavior: 'exact source bytes' };
         });
+        assert.deepEqual(content, expected);
       }
     }, () => server.close());
     return;

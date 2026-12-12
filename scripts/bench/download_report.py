@@ -1,7 +1,7 @@
 """Fetch the exact Actions archive produced by the resource report job."""
 from contextlib import closing
 import hashlib
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 import os
 from pathlib import Path
 import re
@@ -39,7 +39,7 @@ def download(repository, artifact_id, digest, token, destination):
     try:
         with urlopen(location, timeout=45) as response:
             data = response.read()
-    except (OSError, ValueError):
+    except (HTTPException, OSError, ValueError):
         raise RuntimeError('archive storage download failed') from None
 
     if hashlib.sha256(data).hexdigest() != digest:
