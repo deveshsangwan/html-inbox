@@ -14,7 +14,9 @@ if the only ticket has been cancelled or is persisting a failure.
   the ticket deadline. A valid duplicate can query a retained ticket at
   capacity. An expired request is invalid even for an existing ticket ID.
   Expiry during admission, route reads or credential resolution reports
-  `deadline-expired`. Cancellation takes precedence.
+  `deadline-expired` unless the ticket already has an earlier error.
+  A rejected admission still records a worker failure. Polling cannot
+  change the ticket outcome. Cancellation takes precedence.
 - **Discovery.** An idle tick reads the validated ledger. An eligible new
   revision with no retry record stays discoverable until a background
   attempt reaches it. A scan that stops earlier leaves the opportunity
@@ -30,11 +32,12 @@ if the only ticket has been cancelled or is persisting a failure.
   healthy peers. Each attempt requires fresh validation before communication.
 - **Periodic repair.** Only background passes move the periodic clock,
   including recoverable failures. The default interval is 30 seconds.
-  Empty outboxes remain eligible. A pass interrupted by a slow route leaves
-  its successor first, wrapping within the rotated order. When a successful
-  route uses up the budget before another route, the partial pass reports
-  `deadline-expired`. An unsuccessful background attempt that fails to
-  record a result reports `worker-pass-failed`.
+  Empty outboxes remain eligible. If a route runs out of time after a
+  peer's read, it goes first in the next background scan unless it spent
+  an entire pass budget itself. A blocked peer's read counts. A route
+  skipped before the read does not. A route consuming a whole pass leaves
+  its successor first, wrapping in scan order. Exhaustion reports
+  `deadline-expired` unless an earlier error took precedence.
 - **Clock gaps.** A gap over two seconds on either clock or a difference
   over one second between elapsed times requests one catch-up pass on a
   persistent worker. Gaps, explicit wakes and periodic checks bypass local
@@ -46,8 +49,8 @@ passes (default budget 60 seconds) can postpone observation.
 ## Focused validation
 
 Node 24.19.0 compiled a clean Linux archive of
-`11ce8760fcdd74dff3bd2876c67813d18bbc8972`. Node 20.20.2 and 24.19.0
-each passed 245/245 with zero skips in a private PID and loopback namespace.
+`d086d1afd01c7f5033c54af62cb17d7f3bec7a35`. Node 20.20.2 and 24.19.0
+each passed 253/253 with zero skips in a private PID and loopback namespace.
 
 ```bash
 node --test --test-concurrency=1 packages/cli/dist/{sync-acquisition-deadline,sync-finalization-lifecycle,sync-review-regressions,sync-protocol-faults,sync-worker-ticket-capacity,sync-worker-schedule,sync-worker-startup-schedule,sync-worker-runtime,sync-worker-fatal,sync-worker-credentials,sync-ledger-read-race,sync-pause-admission,sync-revocation-order,sync-shutdown-ownership,sync-shutdown-ingestion,sync-attempt-lifetime}.test.js
@@ -59,24 +62,45 @@ cancellation and the original nine-session recovery. A physical repair test
 removes the confirmed outbox entry and the receiver body after delivery.
 Periodic reconciliation restores the bytes without receiver pull or a wake.
 
-Seven checks failed against the `af0ff36` scheduler in a disposable Node 24
-copy. They exposed repeated reads after two kinds of failure, lost discovery
-after an overrun or failed admission, a misreported partial pass and missed
-ticks during cancellation or failure persistence. In another copy, resetting
-the periodic clock on foreground work broke the queued-ticket ordering check.
+### Regression sensitivity
 
-On the same build, each runtime completed one zero-record outbound TLS
+The prior builds below ran in disposable Node 24 copies with the relevant
+new assertions.
+
+| Prior build | What failed |
+| --- | --- |
+| [bd52ce0](https://github.com/deveshsangwan/html-inbox/tree/bd52ce04e173d9ceb06cdb2b909c6ae2713da2e2) | A late admission rejection without a poll, a partial route read and a later deadline overwriting an earlier credential error. |
+| `e63cf95` | A blocked peer spent 55 ms of a 100 ms budget on a read. Another 55 ms read left the healthy peer without a turn in either period. |
+| `2b15a89` | Both 40 ms reads fit. A 25 ms credential lookup ran out of time in both periods. |
+
+On the current scheduler, the second period gives the healthy peer enough
+time to persist the fixture's expected credential-unavailable result. The
+control with a 100 ms first read still rotates past that route.
+
+After restart the first retry still had 897 ms and 914 ms of real backoff
+left at the join on Node 20 and 24 respectively. Both wake checks at the
+retry limit stayed at 20 queue hits and 40 admissions. A disposable Node 24
+mutation bypassed that first retry deadline. The check failed at two hits
+instead of one, with 973 ms and 966 ms left at the two admissions and
+766 ms left at the join. Resetting the periodic clock on foreground work
+in another copy broke the queued-ticket ordering check.
+
+On the unmodified build, each runtime completed one zero-record outbound TLS
 control. Both rejected stale work, joined the held read at shutdown,
 reaped two children and rebound both recorded ports. The retry column
 measures client invocation. These unpaired checks exercise behavior only.
 
 | Node | Idle | Worker bookkeeping completions | Retry after deadline | External commit to custody | No-wake body repair |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 20.20.2 | 65.003 s | 2 | 92 ms | 331 ms | 30.502 s |
-| 24.19.0 | 65.002 s | 2 | 63 ms | 510 ms | 30.194 s |
+| 20.20.2 | 65.008 s | 2 | 190 ms | 325 ms | 30.432 s |
+| 24.19.0 | 65.003 s | 2 | 21 ms | 260 ms | 30.300 s |
 
-The subsequent integration of `ddf7b79` changed only benchmark files.
-The tested package sources are byte-identical.
+Both runtimes also passed all 250 selected tests at `e63cf95` and 252
+at `2b15a89`. The outer waiters exited 143 during these three validation
+windows. Each original supervised session continued under the shared lock
+and recorded exit 0, matching its gate. Integrating `32bbbf2` after
+`d086d1a` changed only the benchmark and CI files. The package tree
+matches the tested archive.
 
 ## Measurement scope
 
@@ -92,7 +116,8 @@ records remains an open problem.
 
 The Linux checks used an isolated archive of `606df5ca2f54e49497f98d1286bf3868d640d10b`.
 Its CLI sources match `55b492f`, `069a024`, `460c6a2`, `7e07aae`,
-`cba620e`, `4fdaedd` and `ddf7b79ae71f08f530d8be35c736e0296485662a`.
+`cba620e`, `4fdaedd`, `ddf7b79`, `3a0fa96`, `75b8913` and
+`32bbbf2d72b23c10921231e0a501c2c2cb0ca5e0`.
 Node 24.19.0 compiled the archive. Node 20.20.2 ran each case once in a
 private PID and loopback namespace with the [pinned workload](https://github.com/deveshsangwan/html-inbox/blob/3e36882113869771183053420430f970cfb7e27b/scripts/bench/scheduler-workload.cjs)
 and [worker observer](https://github.com/deveshsangwan/html-inbox/blob/da21f4ee0f3a37a52f1692ef32b9fb83840f0fa8/scripts/bench/scheduler-process.cjs).
@@ -112,6 +137,17 @@ These failed controls prevent a comparable high-count evaluation. Issue
 [#95](https://github.com/deveshsangwan/html-inbox/issues/95) remains open.
 
 ## Evidence from earlier revisions
+
+On [bd52ce0](https://github.com/deveshsangwan/html-inbox/actions/runs/48981180731/job/150654169562)
+the post-restart check saw two queue hits instead of one before any idle
+advance. The guard passed, but the remaining backoff at admission was
+unobserved. The fixture now selects the upper end of the ordinary first
+jitter range only for the first local acquisition deadline. The store
+samples its own clock under lock. Subsequent draws, all deadlines and the
+20-attempt limit are unchanged. All four suppression checks join the wake
+and ticket before checking hits, closing or resetting the retry.
+[Earlier focused checks and controls](https://github.com/deveshsangwan/html-inbox/blob/bd52ce04e173d9ceb06cdb2b909c6ae2713da2e2/docs/performance/95-worker-scheduling.md#focused-validation)
+remain specific to their pins.
 
 On [2c74242](https://github.com/deveshsangwan/html-inbox/actions/runs/48975792328/job/150636827765)
 the queue child returned an empty route list on the first idle-clock advance
