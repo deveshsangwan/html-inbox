@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import fs, { readFile, readdir, writeFile } from "node:fs/promises";
 import https from "node:https";
 import http from "node:http";
@@ -131,6 +131,7 @@ for (const signal of [false, true]) {
 }
 
 async function launchHeldPublication(f: WorkerFixture, boundary: string, action: string, args: string[]) {
+  const launchedAt = Date.now();
   const cli = f.launch([boundary, action, ...args], {
     entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000, ipc: true,
   });
@@ -139,8 +140,14 @@ async function launchHeldPublication(f: WorkerFixture, boundary: string, action:
   // started before Node loads the child can expire before that deadline.
   const [message] = await Promise.race([
     once(cli.child, "message"),
-    cli.completion.then(({ code, signal }) => {
-      throw new Error(`CLI exited before the ${boundary} hold (code=${code}, signal=${signal})`);
+    cli.completion.then(({ code, signal, stderr }) => {
+      // Only report phase timings. The CLI can include private paths in stderr.
+      const pattern = /^finalization-phase (starting|rejected|ready|submitted|confirmed|held) (\d+) (\d+)$/gm;
+      const phases = Array.from(stderr.matchAll(pattern), ([, phase, at, deadline]) => ({
+        phase, sinceLaunchMs: Number(at) - launchedAt, remainingMs: Number(deadline) - Number(at),
+      }));
+
+      throw new Error(`CLI exited before the ${boundary} hold: ${JSON.stringify({ code, signal, phases })}`);
     }),
   ]);
   const observation = parseObject(message, "finalization hold");

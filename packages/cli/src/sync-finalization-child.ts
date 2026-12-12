@@ -17,10 +17,15 @@ const shouldSignal = action !== "continue";
 const stats = { lookupFaults: 0, staleObservations: 0, confirmations: 0, redundantLookups: 0, holds: 0, signals: 0, finalStatus: 0 };
 const cancellation: { submitted: string[]; requests: { ticketId: string; budgetMs: number }[]; failures: number } = { submitted: [], requests: [], failures: 0 };
 const attemptedTickets: string[] = [];
-let releaseViewer = () => {};
-const viewerGate = new Promise<void>((resolve) => { releaseViewer = resolve; });
-let markViewerHeld = () => {};
-const viewerHeld = new Promise<void>((resolve) => { markViewerHeld = resolve; });
+let confirmDelivery = () => {};
+const confirmed = new Promise<void>((resolve) => { confirmDelivery = resolve; });
+let viewerDeadline: number | undefined;
+
+function recordPhase(phase: string) {
+  if ((boundary === "viewer" || boundary === "status") && viewerDeadline !== undefined) {
+    console.error(`finalization-phase ${phase} ${Date.now()} ${viewerDeadline}`);
+  }
+}
 
 async function holdFinalization() {
   stats.holds += 1;
@@ -32,6 +37,7 @@ async function holdFinalization() {
   channel.ref();
   try {
     const released = once(process, shouldSignal ? "SIGINT" : "message");
+    recordPhase("held");
     process.send({ boundary, stats });
 
     const [command] = await released;
@@ -59,17 +65,27 @@ mock.method(workerClient, "contactWorker", async (...parameters: Parameters<type
   const result = await contact(...parameters);
   if (parameters[1] === "run") {
     cancellation.submitted.push(parseString(parseObject(parameters[2], "submitted run").ticketId));
+    recordPhase("submitted");
     if (boundary === "early") await holdFinalization();
   }
   return result;
 });
 const ensureViewer = viewerServer.ensureViewer;
 mock.method(viewerServer, "ensureViewer", async (...parameters: Parameters<typeof ensureViewer>) => {
-  const ready = await ensureViewer(...parameters);
+  viewerDeadline = parameters[3]?.deadlineAt;
+  recordPhase("starting");
+  const ready = await ensureViewer(...parameters).catch((error: unknown) => {
+    recordPhase("rejected");
+    throw error;
+  });
+  recordPhase("ready");
+
   if (boundary === "viewer") {
-    markViewerHeld();
-    await viewerGate;
+    // Keep the hold inside the actual viewer await. A rejected startup has no polling task to drain.
+    await confirmed;
+    await holdFinalization();
   }
+
   return ready;
 });
 
@@ -91,15 +107,10 @@ ManagedSyncStore.prototype.deliveryStatus = async function (...parameters: Param
   }
   if (result.isCommitted) {
     stats.confirmations += 1;
+    recordPhase("confirmed");
     if (boundary === "viewer") {
-      // Run only after inspectDelivery has returned and publication awaits viewer.
-      setImmediate(() => {
-        void (async () => {
-          await viewerHeld;
-          await holdFinalization();
-          releaseViewer();
-        })().catch((error: unknown) => { console.error(error); process.exitCode = 1; releaseViewer(); });
-      });
+      // Let inspectDelivery return before making the viewer hold observable.
+      setImmediate(confirmDelivery);
     }
   }
   return result;
