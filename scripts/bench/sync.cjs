@@ -5,7 +5,7 @@ const path = require("node:path");
 const { createSyncHttpsCredentials } = require("../../packages/cli/dist/sync-https-fixtures.js");
 const { createSyncIngestionServer } = require("../../packages/cli/dist/sync-http-server.js");
 const { reconcileSyncRoutes } = require("../../packages/cli/dist/sync-reconciliation.js");
-const { canonicalKey } = require("../../packages/cli/dist/sync-model.js");
+const { canonicalKey, stateFingerprint } = require("../../packages/cli/dist/sync-model.js");
 const { ManagedSyncStore } = require("../../packages/cli/dist/sync-store.js");
 const { opaqueToken } = require("../../packages/cli/dist/sync-wire.js");
 
@@ -63,6 +63,12 @@ async function assertReceived(source, destination, route, inputs) {
   for (const receipt of Object.values(received.receipts)) {
     const { originState } = receipt;
     const key = canonicalKey(originState.originInboxId, originState.originDocumentId);
+    assert.equal(receipt.receiverInboxId, received.inboxId);
+    assert.equal(receipt.destinationInboxId, route.destinationInboxId);
+    assert.equal(receipt.storageIncarnation, received.storageIncarnation);
+    assert.ok(sent[key], key);
+    assert.equal(receipt.fingerprint, stateFingerprint(sent[key]), key);
+    assert.equal(stateFingerprint(received.records[key]), receipt.fingerprint, key);
     assert.equal(receipt.routeId, route.id);
     assert.equal(receipt.revision, route.revision);
     assert.equal(receipt.disposition, "committed", key);
