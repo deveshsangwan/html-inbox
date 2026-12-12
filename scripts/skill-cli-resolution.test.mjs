@@ -3,7 +3,7 @@ import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { readRegistryResolution, readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
+import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
 const preservedEnvironmentNames = [
@@ -18,6 +18,7 @@ const shells = process.platform === "win32"
   : ["/bin/bash", ...await access("/bin/zsh").then(() => ["/bin/zsh"]).catch(() => [])];
 
 test("Windows registry smoke preserves a failed native status even when stdout reports running", { skip: !powershellPath }, async (t) => {
+  const { readRegistryResolution } = await import("./skill-cli-fixtures.mjs");
   const fixture = await createExecutables(t, { version: "0.5.0" });
   const registryResolution = await readRegistryResolution(fixture.cwd);
   await writeFile(path.join(fixture.cwd, "recording", "html-inbox.cjs"), `
