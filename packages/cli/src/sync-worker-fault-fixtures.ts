@@ -69,6 +69,23 @@ export async function writePrivateJson(file: string, value: unknown) {
   return file;
 }
 
+export async function reportWorkerFailure(t: TestContext, selected: { home: string; name: string }) {
+  try {
+    const log = await readPrivateFile(path.join(selected.home, "sync", "worker", "worker.log"), 16 * 1024);
+    const messages = log.toString("utf8").split("\n").filter((line) =>
+      (line.startsWith("html-inbox: ") && !line.startsWith("html-inbox: Inbox ")) || line.startsWith('{"type":"credential-startup-failure",'));
+
+    // Worker logs can contain private paths and error text. Emit only fingerprints and fixed errno hints.
+    const failures = messages.slice(-4).map((line) => ({
+      messageSHA256: createHash("sha256").update(line.replace(/^html-inbox: /, "")).digest("hex"),
+      errnoHints: ["EADDRINUSE", "EADDRNOTAVAIL", "EACCES", "EPERM", "ENOENT", "EIO", "ENOSPC", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ABORT_ERR"].filter((code) => line.includes(code)),
+    }));
+    t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logBytes: log.length, failures }));
+  } catch {
+    t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logAvailable: false }));
+  }
+}
+
 export async function createWorkerFixture(t: TestContext, options: { observeViewerStop?: boolean } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-worker-fault-")));
   let portScope: Awaited<ReturnType<typeof createFixturePortScope>> | undefined;
@@ -197,20 +214,7 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
     if (expectedCode !== undefined && result.code !== expectedCode && args[0] === "sync" && args[1] === "worker" && args.filter((arg) => arg === "--inbox").length === 1) {
       const selected = inboxes.find((inbox) => inbox.name === args[args.indexOf("--inbox") + 1]);
       if (selected) {
-        try {
-          const log = await readPrivateFile(path.join(selected.home, "sync", "worker", "worker.log"), 16 * 1024);
-          const messages = log.toString("utf8").split("\n").filter((line) =>
-            (line.startsWith("html-inbox: ") && !line.startsWith("html-inbox: Inbox ")) || line.startsWith('{"type":"credential-startup-failure",'));
-
-          // Worker logs can contain private paths and error text. Emit only fingerprints and fixed errno hints.
-          const failures = messages.slice(-4).map((line) => ({
-            messageSHA256: createHash("sha256").update(line.replace(/^html-inbox: /, "")).digest("hex"),
-            errnoHints: ["EADDRINUSE", "EADDRNOTAVAIL", "EACCES", "EPERM", "ENOENT", "EIO", "ENOSPC", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ABORT_ERR"].filter((code) => line.includes(code)),
-          }));
-          t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logBytes: log.length, failures }));
-        } catch {
-          t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logAvailable: false }));
-        }
+        await reportWorkerFailure(t, selected);
       }
     }
 

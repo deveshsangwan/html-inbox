@@ -148,7 +148,10 @@ for (const owner of ["client", "pass", "pass-cancel", "final-snapshot-cancel"] a
     const nativeServer = https.createServer;
     t.mock.method(https, "createServer", (options: https.ServerOptions, handler: (request: IncomingMessage, response: ServerResponse) => void) =>
       nativeServer(options, (request, response) => { void requestGate.promise.then(() => handler(request, response)); }));
-    const endpoint = await f.listen(f.receiver);
+    // The pass owns several requests. Keep its original deadline as the limit
+    // while the fixture deliberately stalls the watcher and the first request.
+    const requestMs = owner === "client" ? 1000 : passMs;
+    const endpoint = await f.listen(f.receiver, requestMs);
     const route = (await f.connect(endpoint.url)).outbound;
     if (owner !== "client") await f.source.publish(input, "owned");
     const observer = observeWatchers(t, f);
@@ -188,9 +191,9 @@ for (const owner of ["client", "pass", "pass-cancel", "final-snapshot-cancel"] a
     const client = new SyncClient(f.source, f.a.inboxId, () => ({ token: f.token, ca: endpoint.ca }));
     const startedAt = performance.now();
     const running = owner === "client"
-      ? client.json(routeAuthorization(route), "identity", { nonce: opaqueToken() }, parseIdentityResponse, WIRE_LIMITS.identity, { requestMs: 1000 })
+      ? client.json(routeAuthorization(route), "identity", { nonce: opaqueToken() }, parseIdentityResponse, WIRE_LIMITS.identity, { requestMs })
       : reconcileSyncRoutes({ store: f.source, peerId: f.a.inboxId, routeIds: [route.id], credentials: () => ({ token: f.token, ca: endpoint.ca }),
-        signal: controller.signal, requestMs: 1000, deadlineMs: passMs });
+        signal: controller.signal, requestMs, deadlineMs: passMs });
     let returned = false;
     const observed = running.then((value) => { returned = true; return value; });
     void observed.catch(() => {});
