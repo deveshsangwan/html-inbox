@@ -40,7 +40,7 @@ test('peer verification rejects mismatched receipts, pending obligations and inc
   };
 
   await assertReceived(source, destination, route, inputs);
-  for (const property of ['storageIncarnation', 'fingerprint']) {
+  for (const property of ['receiverInboxId', 'destinationInboxId', 'storageIncarnation', 'fingerprint', 'routeId', 'revision']) {
     const original = receipts.first[property];
     receipts.first[property] = 'wrong';
     await assert.rejects(assertReceived(source, destination, route, inputs), {

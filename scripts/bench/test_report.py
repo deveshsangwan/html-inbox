@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from run import BUNDLE, REPO, BehaviorCheckError
+from run import BUNDLE, REPO, REPORT_VERSION, BehaviorCheckError, check_operations
 from verify_report import verify
 
 ARCHIVE = Path(__file__).parent / 'evidence/9394bb0/qualification.tar.gz'
@@ -82,25 +82,32 @@ class ReportTests(unittest.TestCase):
 
     def test_workspace_checks_harness_digest_cli_command_and_version(self):
         rows = self.load_report('cli20')
+        node = str(Path(shutil.which('node')).resolve())
         for row in rows:
             if row['label'].startswith('cli/'):
-                row['command'][:2] = [str(Path(shutil.which('node')).resolve()), str(BUNDLE)]
+                row['command'][:2] = [node, str(BUNDLE)]
+            if row['label'].startswith('setup/'):
+                row['command'][:2] = [node, str(REPO / 'scripts/bench/workload.cjs')]
         version = next(row for row in rows if row['label'] == 'cli/version')
         version['stdout'] = json.loads((REPO / 'packages/cli/package.json').read_text())['version'] + '\n'
         self.write_samples(rows)
 
         path = self.directory / 'environment.json'
         environment = json.loads(path.read_text())
+        environment['report_version'] = REPORT_VERSION
+        path.write_text(json.dumps(environment))
         with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']):
             verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
-            for field, value in [('stdout', 'wrong\n'), ('command', ['/wrong/node', str(BUNDLE)])]:
-                with self.subTest(field=field):
-                    original = version[field]
-                    version[field] = value
+            setup = next(row for row in rows if row['label'] == 'setup/100')
+            for row, field, value in [(version, 'stdout', 'wrong\n'), (version, 'command', ['/wrong/node', str(BUNDLE)]),
+                                      (setup, 'command', [*setup['command'][:-1], '2'])]:
+                with self.subTest(field=field, label=row['label']):
+                    original = row[field]
+                    row[field] = value
                     self.write_samples(rows)
-                    with self.assertRaisesRegex(BehaviorCheckError, 'package version|wrong CLI executable'):
+                    with self.assertRaisesRegex(BehaviorCheckError, 'package version|wrong command'):
                         verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
-                    version[field] = original
+                    row[field] = original
             self.write_samples(rows)
 
             changed = json.loads(path.read_text())
@@ -134,16 +141,37 @@ class ReportTests(unittest.TestCase):
                     verify(self.directory, COMMIT, 20, 'pull_request')
                 container[key] = original
 
+    def test_new_peer_samples_require_history_and_the_api_deadline(self):
+        rows = self.load_report('full20')
+        peer = next(row for row in rows if row['label'] == 'sync/100')
+        noop = next(row for row in map(json.loads, peer['stdout'].splitlines()) if row['label'] == 'peer/noop/100')
+        expected = {noop['label']: 1}
+        check_operations(json.dumps(noop), expected, legacy=True)
+        noop.update(historyReady=True, deadlineMs=300_000)
+        check_operations(json.dumps(noop), expected)
+        for key, value in [('historyReady', False), ('deadlineMs', 30_000)]:
+            with self.subTest(key=key):
+                missing = noop.copy()
+                del missing[key]
+                for changed in (missing, {**noop, key: value}):
+                    with self.assertRaises(BehaviorCheckError):
+                        check_operations(json.dumps(changed), expected)
+
     def test_resource_fields_must_agree_with_the_fixture_even_when_timings_match(self):
         rows = self.load_report('full20')
         cases = [
             ('sync/100', 'peer/initial/100', 'io.wchar', None),
             ('sync/100', 'peer/initial/100', 'wire.responseBytes', None),
             ('sync/100', 'peer/initial/100', 'wire.requests', 0),
+            ('sync/100', 'peer/noop/100', 'wire.requestBytes', 0),
+            ('sync/100', 'peer/noop/100', 'wire.responseBytes', 0),
             ('sync/100', 'peer/initial/100', 'receiver.commits', 0),
             ('sync/100', 'peer/initial/100', 'transferred', None),
             ('managed/100', 'managed/status/100', 'records', 0),
             ('managed/100', 'managed/publish/100', 'bodyBytes', 0),
+            ('managed/100', 'managed/publish/100', 'source.commits', 0),
+            ('viewer/0', 'viewer/idle/0', 'interval_ms', 0),
+            ('worker/0', 'worker/idle/0', 'interval_ms', None),
             ('viewer/100', 'viewer/content/100', 'response_bytes', 1),
             ('viewer/0', 'viewer/index/0', 'response_bytes', 0),
             ('parser/text/10240', 'parser/text/10240', 'bytes', 1),

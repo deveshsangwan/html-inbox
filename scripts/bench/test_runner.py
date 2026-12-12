@@ -68,13 +68,15 @@ if command == 'export':
     import hashlib
     from pathlib import Path
     files = []
+    owner = '12345678-1234-4321-8123-123456789abc'
+    marker = json.dumps(dict(schemaVersion=1, ownerId=owner)).encode()
     digest = hashlib.sha256()
     for name in sorted(['index.html', '__html-inbox/ownership.json', 'i/capability/index.html',
                         'i/capability/assets/viewer.js', 'i/capability/assets/viewer.css',
                         'i/capability/security-headers.json']):
         path = Path(out, name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        content = b'file'
+        content = marker if name == '__html-inbox/ownership.json' else b'file'
         sha = hashlib.sha256(content).hexdigest()
         files.append(dict(path=name, size=len(content), sha256=sha))
         digest.update(f'{name}\\0{sha}\\0{len(content)}\\0'.encode())
@@ -82,7 +84,7 @@ if command == 'export':
             path.write_bytes(content)
     manifest = dict(documentCount=0, files=files, snapshotHash=digest.hexdigest())
     Path(out, 'i/capability/snapshot-manifest.json').write_text(json.dumps(manifest))
-    print(json.dumps(dict(outputDir=out, inboxPath='/i/capability', capability='capability', manifest=manifest)))
+    print(json.dumps(dict(outputDir=out, inboxPath='/i/capability', capability='capability', ownerId=owner, manifest=manifest)))
     if SIGNAL_RUNNER:
         os.kill(os.getppid(), signal.SIGTERM)
     if FAIL_THEN_SIGNAL:
@@ -390,9 +392,31 @@ class RunnerTests(unittest.TestCase):
                 self.assertIn('BehaviorCheckError', failure['error'])
                 self.assertIn(expected_error, failure['error'])
 
+    def test_ownership_marker_must_support_replacement_even_with_matching_hashes(self):
+        cases = [
+            ('malformed', "b'file'", 'invalid ownership marker JSON'),
+            ('boolean', "json.dumps(dict(schemaVersion=True, ownerId=owner)).encode()", 'invalid ownership marker schema'),
+            ('other', "json.dumps(dict(schemaVersion=1, ownerId='23456789-1234-4321-8123-123456789abc')).encode()",
+             'ownership marker mismatch'),
+        ]
+        for name, content, message in cases:
+            with self.subTest(name=name):
+                scenario = SUCCEEDING.replace('content = marker if', f'content = {content} if')
+                output = self.root / name
+                self.assert_failed_cleanly(self.start(scenario, 10, output), output)
+                self.assertIn(message, self.failures(output)[0]['error'])
+
+    def test_matching_but_invalid_owner_cannot_authorize_replacement(self):
+        output = self.root / 'invalid-owner'
+        scenario = SUCCEEDING.replace('12345678-1234-4321-8123-123456789abc', 'not-a-uuid')
+        self.assert_failed_cleanly(self.start(scenario, 10, output), output)
+        self.assertIn('invalid export owner UUID', self.failures(output)[0]['error'])
+
     def test_inconsistent_manifest_and_modified_file_fail(self):
         cases = [('stored', "Path(out, 'i/capability/snapshot-manifest.json').write_text('{}')",
                   'stored manifest mismatch'),
+                 ('linked', "p = Path(out, '__html-inbox/ownership.json'); p.rename(p.with_name('target')); p.symlink_to('target')",
+                  'linked export ownership marker'),
                  ('digest', "Path(out, 'i/capability/assets/viewer.js').write_bytes(b'edit')",
                   'size or hash mismatch')]
         for name, mutation, message in cases:
@@ -413,6 +437,8 @@ class RunnerTests(unittest.TestCase):
 
         # Keep a single sample per operation from the two-sample archive.
         operations = {row['label']: row for row in map(json.loads, peer['stdout'].splitlines())}
+        for phase in ('initial', 'noop'):
+            operations[f'peer/{phase}/0'].update(historyReady=True, deadlineMs=300_000)
         operations['peer/noop/0']['wire']['requests'] = 0
         payload = '\n'.join(map(json.dumps, operations.values()))
         output = self.root / 'no-requests'
