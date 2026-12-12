@@ -1,5 +1,7 @@
 # Issue 89 qualification
 
+The [version 2 qualification at bc5ffe0](bc5ffe0/README.md) contains both complete profiles and the single-document peer smoke on Node 20 and 24. It covers the size-framed compiled digest, helper command verification, ownership markers, history readiness and resource checks.
+
 The [targeted qualification at 6e5fab1](6e5fab1/README.md) covers sender custody, the earlier viewer link checks, and matching and rejecting parser candidates. From `26e8c9c` onward the viewer parses the index HTML and compares content bytes outside the timed interval. Re-measure both sides before comparing viewer timings across that change.
 
 The [complete 0/100 baseline and CLI profiles at 9394bb0](9394bb0/README.md) include the raw reports used as verifier test fixtures. Both Node 20 and 24 runs separate first and subsequent viewer requests. They predate the additional checks for the sender’s persisted receipts and outbox, viewer index links and report provenance.

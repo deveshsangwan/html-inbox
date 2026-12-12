@@ -134,6 +134,31 @@ After byte-for-byte restoration of the candidate worker, Node 24 typecheck and b
 
 The ordinary merge at `649859ad491d8c74d574c164ace83ba92c6ad532` brought in PR114 at `4fdaeddee62734362e791b4682b74b31693cdff9`. Only benchmark files and the Verify workflow changed. The tested product and deletion test inputs are identical to `8bad8db`.
 
+[Hosted verification at cb61617](https://github.com/deveshsangwan/html-inbox/actions/runs/48976401258) passed all 16 Actions jobs including [Verify](https://github.com/deveshsangwan/html-inbox/actions/runs/48976401258/job/150640713752). [Windows source](https://github.com/deveshsangwan/html-inbox/actions/runs/48976401258/job/150638756648) passed 440 tests, including TAP 74–80, 85, 139, 143, 149 and 150. [Windows browser](https://github.com/deveshsangwan/html-inbox/actions/runs/48976401258/job/150638756497) passed 95 with three skips and only intentional shutdown errors.
+
+## Lock acquisition and release checks
+
+The worker now reports a failed identity check during unlock and leaves the lock untouched. It preserves a lock payload write error when closing the descriptor also fails. A failed rename can reconcile with a missing source only for ENOENT. Lock acquisition returns absence explicitly, and only EEXIST from the exclusive open signals contention.
+
+Each Linux control used the candidate tests and the preceding worker in a disposable build. The commands below used Node 24.19.0 and TAP. Both exited 1 with no cancellations.
+
+- `5382b47396eda7be18aeca6bafecb28ba206d0c5` against `cb61617` reproduced five failures. The prior worker swallowed one-shot unlock identity errors before and after commit, lost a lock write error during close and returned absence for EACCES and EBUSY after a sibling committed.
+- `e0714a9aea38e6b1d2415c03f149f13ba280cd7b` against `5382b47` reproduced both missing rejections after a sibling committed during failed lock creation. The worker test file had zero matching cases and TAP counted that file as one pass.
+
+```sh
+node --test --test-reporter=tap --test-name-pattern='^rename (EACCES|EBUSY) is reconciled|^an unverifiable unlock|^a lock write failure survives' packages/cli/dist/document-deletion-worker.test.js packages/cli/dist/document-deletion.test.js
+node --test --test-reporter=tap --test-name-pattern='^lock payload (EIO|EEXIST) survives' packages/cli/dist/document-deletion-worker.test.js packages/cli/dist/document-deletion.test.js
+```
+
+After restoring each candidate worker byte for byte, Node 24 typecheck and build passed. The three-suite deletion command above passed 95 tests on `5382b47` and 97 on `e0714a9` on both Node 20.20.2 and 24.19.0. Each skipped the Windows-only inspection case. The first waiting terminal exited 143 while queued. The supervised session continued and entered once. Both supervised runs exited 0 with all children joined, no forced termination and empty temporary inventories.
+
+| Candidate | Negative control SHA-256 | Run receipt SHA-256 |
+| --- | --- | --- |
+| `5382b47` | `b9ad639ab6052e6807ad67fda0c150f15339184ddc544d19a51d54b9ee9a3d22` | `28250b559376c71786de28e6ae442217eb8f044f0e977c3cd88fd6bc24853b6b` |
+| `e0714a9` | `149b6d9a8f80af3536a1b344955015a929da8466217a1ed791e5705f83adca60` | `2f583c9b9c7c45db28adb7be98d0e14f8e510b8a91f9bda14260c7d2ef9491d4` |
+
+The ordinary merge at `66c41f69c56f354bc4b32972ec4f19bdc96cde94` included PR114 at `ddf7b79ae71f08f530d8be35c736e0296485662a`. Its changes are confined to the benchmark directory. The tested product and test inputs match `e0714a9`.
+
 ## Review boundaries
 
 - A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock. In that window a concurrent `ensureViewer` could see a healthy viewer just before rollback stops it. A stranded lock remains outside this test's coverage.
