@@ -4,12 +4,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isStableVersion, isVersionOlder, readNpmDistTags, readNpmRegistryJson, RegistryUnavailableError } from "./npm-registry.mjs";
 
+function assertReleaseInputs(version, tag) {
+  if (!isStableVersion(version) || !["latest", "node20"].includes(tag)) {
+    throw new Error("Set RELEASE_VERSION to a stable version and RELEASE_TAG to latest or node20");
+  }
+}
+
 export async function verifyPublishedRelease({
   version, tag, expectedIntegrity, budgetMs = 300_000, retryMs = 15_000, attemptMs = 30_000,
 }) {
-  if (!isStableVersion(version) || !["latest", "node20"].includes(tag)) {
-    throw new Error("Expected a stable release version and a compatibility release tag");
-  }
+  assertReleaseInputs(version, tag);
 
   const signal = AbortSignal.timeout(budgetMs);
   let lastObservation = "no registry response";
@@ -61,6 +65,8 @@ export async function verifyPublishedRelease({
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const { RELEASE_VERSION: version, RELEASE_TAG: tag } = process.env;
+  assertReleaseInputs(version, tag);
+
   try {
     const archive = readFileSync(`html-inbox-${version}.tgz`);
     const expectedIntegrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;

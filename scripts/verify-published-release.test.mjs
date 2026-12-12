@@ -174,11 +174,20 @@ test("the workflow verifier hashes the named archive and rejects changed bytes",
     globalThis.fetch = (url, init) => fetch(${JSON.stringify(origin)} + new URL(url).pathname, init);
   `)}`;
   const verifier = fileURLToPath(new URL("./verify-published-release.mjs", import.meta.url));
-  const run = () => promisify(execFile)(process.execPath, ["--import", preload, verifier], {
+  const run = overrides => promisify(execFile)(process.execPath, ["--import", preload, verifier], {
     cwd: directory,
-    env: { ...process.env, RELEASE_VERSION: release.version, RELEASE_TAG: "latest" },
+    env: { ...process.env, RELEASE_VERSION: release.version, RELEASE_TAG: "latest", ...overrides },
     timeout: 10_000,
   });
+
+  for (const invalid of [{ RELEASE_VERSION: "../not-a-version" }, { RELEASE_TAG: "" }]) {
+    await assert.rejects(() => run(invalid), error => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /Set RELEASE_VERSION .* RELEASE_TAG/);
+      assert.doesNotMatch(error.stderr, /ENOENT|Upload may have completed/);
+      return true;
+    });
+  }
 
   assert.match((await run()).stdout, /Verified html-inbox@0\.6\.3 as latest/);
   await writeFile(archive, "different bytes");

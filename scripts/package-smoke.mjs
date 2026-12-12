@@ -90,7 +90,7 @@ try {
   );
 
   assert.deepEqual(installedPackage.bin, { "html-inbox": "bundle/index.js" });
-  assert.equal(installedPackage.dependencies, undefined);
+  assert.equal(installedPackage.dependencies, undefined, "Offline smoke and consumer installs require a self-contained CLI");
   assert.equal(installedPackage.devDependencies, undefined);
 
   const executable = path.join(installedRoot, "bundle", "index.js");

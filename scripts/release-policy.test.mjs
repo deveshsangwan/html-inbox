@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -222,9 +222,14 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   });
 });
 
+// Step titles are editorial. Check the lines that bind inputs, artifacts and commands instead.
+function workflowSteps(job) {
+  return job.replaceAll("\r\n", "\n").split(/\n +-[ \t]+name:[^\n]*\n/).slice(1);
+}
+
 test("the publish workflow checks the tested archive, tip and tag in order", () => {
   const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
-  const [build, publish] = workflow.split(/\n  publish:\r?\n/);
+  const [build, publish] = workflow.split(/\n +publish:\r?\n/);
   assert.doesNotMatch(build, /id-token: write/);
   assert.match(publish, /needs: build/);
   assert.match(publish, /id-token: write/);
@@ -234,20 +239,19 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     assert.match(job, /uses: actions\/checkout@[^\n]+\n +with:\r?\n +persist-credentials: false/);
   }
 
-  // Keep each command in its own step. The shell fixtures below also execute the upload step.
   function checkSteps(job, expected) {
-    const steps = job.replaceAll("\r\n", "\n").split("\n      - name: ").slice(1);
+    const steps = workflowSteps(job).map(step =>
+      step.split("\n").map(line => line.trim().replace(/ +# .*/, "")));
     let next = 0;
-    for (const [name, ...commands] of expected) {
-      const index = steps.findIndex((step, i) => i >= next && step.startsWith(name + "\n"));
-      assert.notEqual(index, -1, `Missing or out of order: ${name}`);
+    for (const commands of expected) {
+      const index = steps.findIndex((lines, i) => i >= next && lines.includes(commands[0]));
+      assert.notEqual(index, -1, `Missing or out of order: ${commands[0]}`);
       next = index + 1;
 
-      const lines = steps[index].split("\n").map(line => line.trim().replace(/ +# .*/, ""));
       let offset = 0;
       for (const command of commands) {
-        const line = lines.indexOf(command, offset);
-        assert.notEqual(line, -1, `${name} missing or out of order: ${command}`);
+        const line = steps[index].indexOf(command, offset);
+        assert.notEqual(line, -1, `Step containing ${commands[0]} missing or out of order: ${command}`);
         offset = line + 1;
       }
     }
@@ -259,25 +263,25 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
   const digestCheck = 'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"';
   const policy = ["id: release", "EXPECTED_VERSION: ${{ inputs.version }}", "RELEASE_TAG: ${{ inputs.tag }}", "run: node scripts/release-policy.mjs"];
   checkSteps(build, [
-    ["Verify release policy against npm latest", ...policy],
-    ["Install pinned dependencies", "run: pnpm install --frozen-lockfile"],
-    ["Pack release artifact", "working-directory: packages/cli", "run: npm pack --pack-destination ../.."],
-    ["Verify exact release artifact", "id: smoke", version,
+    policy,
+    ["run: pnpm install --frozen-lockfile"],
+    ["working-directory: packages/cli", "run: npm pack --pack-destination ../.."],
+    ["id: smoke", version,
       'archive="html-inbox-${RELEASE_VERSION}.tgz"',
       'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
       'echo "sha512=$digest" >> "$GITHUB_OUTPUT"',
       'node scripts/package-smoke.mjs "$archive"', digestCheck],
-    ["Select the compatibility runtime", "node-version: 20"],
-    ["Smoke the same archive on Node 20", version, 'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"', digestCheck],
-    ["Upload verified artifact", "uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+    ["node-version: 20"],
+    [version, 'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"', digestCheck],
+    ["uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
       "name: html-inbox-v${{ steps.release.outputs.version }}", "path: html-inbox-${{ steps.release.outputs.version }}.tgz"],
   ]);
 
   checkSteps(publish, [
-    ["Download the tested archive outside the checkout", "uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53",
+    ["uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53",
       "name: html-inbox-v${{ inputs.version }}", "path: ${{ runner.temp }}/download"],
-    ["Recheck release policy against current npm latest", ...policy],
-    ["Publish verified artifact with npm trusted publishing", "id: upload", version, tag,
+    policy,
+    ["id: upload", version, tag,
       "EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}",
       'cp -- "$RUNNER_TEMP/download/$archive" "$archive"',
       'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
@@ -285,8 +289,7 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
       'if [[ "$tip" != "$GITHUB_SHA" ]]; then', digestCheck,
       'echo "attempted=true" >> "$GITHUB_OUTPUT"',
       'npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/ --scope='],
-    ["Verify published version and tag",
-      "if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}",
+    ["if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}",
       version, tag, digestCheck, "node scripts/verify-published-release.mjs"],
   ]);
   assert.equal(workflow.match(/\bnpm publish /g)?.length, 1);
@@ -318,10 +321,9 @@ test("public npm commands clear private scope mappings and constrain consumer in
 
   const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
   const registryFlags = "--registry=https://registry.npmjs.org/ --scope=";
-  const commands = docs.match(/npm (?:login|whoami|publish|view|pack --ignore-scripts) [^\n`]+/g);
-  assert.equal(commands.length, 7);
-  for (const command of commands) {
-    assert.ok(command.trimEnd().endsWith(registryFlags), command);
+  for (const command of ["login", "whoami", 'view "html-inbox@', "view html-inbox dist-tags"]) {
+    const line = docs.split("\n").find(line => line.includes(`npm ${command}`));
+    assert.ok(line?.split(`npm ${command}`)[1].split("`")[0].includes(registryFlags), command);
   }
 
   const localFlags = "--no-global --location=project --prefix=.";
@@ -340,8 +342,16 @@ test("public npm commands clear private scope mappings and constrain consumer in
   mkdirSync(fixture);
   const manifest = '{"name":"local-install-probe","version":"1.0.0"}';
   writeFileSync(path.join(fixture, "package.json"), manifest);
-  await execFileAsync("npm", ["install", ...localFlags.split(" "), "--offline", "--ignore-scripts", "--no-audit", "--no-fund", fixture], options);
-  assert.equal(readFileSync(path.join(consumer, "node_modules/local-install-probe/package.json"), "utf8"), manifest);
+  const archive = "local-install-probe-1.0.0.tgz";
+  const retained = path.join(root, archive);
+  writeFileSync(retained, "retained archive");
+  options.env.npm_config_pack_destination = root;
+  await execFileAsync("npm", ["pack", "--ignore-scripts", fixture, `--pack-destination=${consumer}`, ...registryFlags.split(" ")], options);
+  assert.equal(readFileSync(retained, "utf8"), "retained archive");
+
+  await execFileAsync("npm", ["install", ...localFlags.split(" "), "--offline", "--ignore-scripts", "--no-audit", "--no-fund", `./${archive}`], options);
+  const installed = readFileSync(path.join(consumer, "node_modules/local-install-probe/package.json"), "utf8");
+  assert.deepEqual(JSON.parse(installed), JSON.parse(manifest));
   assert.deepEqual(readdirSync(otherPrefix), ["sentinel"]);
   assert.equal(readFileSync(path.join(otherPrefix, "sentinel"), "utf8"), "untouched");
 });
@@ -354,6 +364,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   const directory = mkdtempSync(path.join(tmpdir(), "html-inbox-release-recipe-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(path.join(directory, "source/packages/cli"), { recursive: true });
+  mkdirSync(path.join(directory, "other/packages/cli"), { recursive: true });
 
   // Empty PATH keeps every external operation inside these shell fixtures.
   const fixtures = `
@@ -363,7 +374,11 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     inbox_release_branch=main
     inbox_node20_bin="$fixture/node20"
     inbox_release_tag=latest
-    mktemp() { echo "$fixture"; }
+    mktemp() {
+      test -z "\${CDPATH-}" || return 20
+      test "$2" = "$TMPDIR/html-inbox-release.XXXXXXXX" || return 21
+      echo "$fixture"
+    }
     git() {
       if [ "$1" = rev-parse ]; then
         if [ "$scenario" = stale ] && [ "$2" = FETCH_HEAD ]; then
@@ -432,6 +447,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     cwd: directory,
     env: {
       PATH: directory, fixture: realpathSync(directory), upload_status: String(uploadStatus),
+      CDPATH: path.join(directory, "other"), TMPDIR: scenario === "relative" ? "relative" : realpathSync(directory),
       scenario, answer: scenario === "declined" ? "no" : "publish",
       NODE_AUTH_TOKEN: "fixture", NPM_TOKEN: "fixture", NPM_CONFIG_USERCONFIG: "fixture",
     },
@@ -441,6 +457,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   const { stdout } = await run("accepted");
   assert.match(stdout, /smoke 24\nsmoke 20\n/);
   assert.match(stdout, /upload .*html-inbox-0\.6\.3\.tgz\nverify 0\.6\.3 latest/);
+  await assert.rejects(() => run("relative"), error => error.code === 1 && !error.stdout && /TMPDIR must be absolute/.test(error.stderr));
 
   for (const [scenario, code] of [["stale", 1], ["wrong-version", 18], ["unqualified", 19]]) {
     await assert.rejects(() => run(scenario), error => {
@@ -478,7 +495,12 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
 
   // No real npm on PATH. The recipe runs the real digest check and the fixture binary.
   const commands = `
-    mktemp() { /bin/mkdir "$consumer_root"; echo "$consumer_root"; }
+    mktemp() {
+      test -z "\${CDPATH-}" || return 20
+      test "$2" = "$TMPDIR/html-inbox-consumer.XXXXXXXX" || return 21
+      /bin/mkdir "$consumer_root"
+      echo "$consumer_root"
+    }
     rm() { test "$3" = "$consumer_root" && /bin/rm -rf -- "$consumer_root"; }
     npm() {
       test "$PWD" = "$consumer_root"
@@ -486,7 +508,7 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
       test "$npm_config_userconfig" = /dev/null
       case "$1" in
         pack)
-          test "$*" = "pack --ignore-scripts html-inbox@0.6.3 --registry=https://registry.npmjs.org/ --scope="
+          test "$*" = "pack --ignore-scripts html-inbox@0.6.3 --pack-destination=$consumer_root --registry=https://registry.npmjs.org/ --scope="
           test ! -e node_modules
           printf verified > html-inbox-0.6.3.tgz
           echo downloaded ;;
@@ -500,10 +522,11 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
       esac
     }
   `;
-  const run = integrity => execFileAsync("/bin/bash", ["-ec", commands + recipe], {
+  const consumer = path.join(root, "consumer");
+  const run = (integrity, temp = root) => execFileAsync("/bin/bash", ["-ec", commands + recipe], {
     cwd: root,
     env: {
-      HOME: root, PATH: root, consumer_root: path.join(root, "consumer"),
+      HOME: root, PATH: root, consumer_root: consumer, CDPATH: root, TMPDIR: temp,
       inbox_release_version: "0.6.3", inbox_release_integrity: integrity,
     },
     timeout: 10_000,
@@ -512,15 +535,19 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
   const result = await run("sha512-" + createHash("sha512").update("verified").digest("base64"));
   assert.equal(result.stdout, "downloaded\ninstalled\n");
   assert.equal(result.stderr, "executed\n");
+  assert.equal(existsSync(consumer), false);
   await assert.rejects(() => run("sha512-wrong"), error => error.code === 1 && error.stdout === "downloaded\n" && !error.stderr);
+  assert.equal(existsSync(consumer), false);
+  await assert.rejects(() => run("unused", "relative"), error => error.code === 1 && !error.stdout && /TMPDIR must be absolute/.test(error.stderr));
+  assert.equal(existsSync(consumer), false);
 });
 
 test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   skip: process.platform !== "linux",
 }, async t => {
   const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
-  const step = workflow.split("      - name: Publish verified artifact with npm trusted publishing")[1].split("      - name:")[0];
-  const publish = step.split("        run: |")[1];
+  const step = workflowSteps(workflow).find(step => /^ +id: upload$/m.test(step));
+  const publish = step.split(/^ +run: \|$/m)[1];
   assert.match(publish, /npm publish/);
 
   const directory = mkdtempSync(path.join(tmpdir(), "html-inbox-publish-step-"));

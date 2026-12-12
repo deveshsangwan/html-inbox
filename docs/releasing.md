@@ -63,7 +63,7 @@ The normal release path is the [GitHub publishing workflow](#publish-with-github
 
 The explicit empty `--scope=` clears any default npm scope whose registry mapping could override the public registry for this unscoped package. Keep it on the authentication, publishing and verification commands. Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/ --scope=` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/ --scope=`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
-Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Start with Node 24 on your path. Supply these five inputs before running the procedure.
+Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive from a fresh clone at the reviewed commit. Start with Node 24 on your path. Both Bash procedures below require an absolute `TMPDIR` if set. They clear `CDPATH` so another checkout cannot redirect the build. Supply these five inputs before running the procedure.
 - the full SHA of the reviewed commit on which every Verify job passed
 - the expected stable version from the approved release plan
 - the release branch
@@ -86,7 +86,9 @@ inbox_node20_bin=<absolute path to the Node 20 bin directory>
 inbox_release_tag=<latest or node20>
 (
   set -eu
-  build_directory=$(mktemp -d)
+  unset CDPATH
+  [[ ${TMPDIR:-/tmp} = /* ]] || { echo 'TMPDIR must be absolute' >&2; exit 1; }
+  build_directory=$(mktemp -d "${TMPDIR:-/tmp}/html-inbox-release.XXXXXXXX")
   git clone --quiet --no-checkout https://github.com/deveshsangwan/html-inbox.git "$build_directory/source"
   cd "$build_directory/source"
   git checkout --quiet --detach "$inbox_release_commit"
@@ -111,7 +113,7 @@ inbox_release_tag=<latest or node20>
   )
   without_npm_session corepack pnpm install --frozen-lockfile
   (
-    cd packages/cli
+    cd "$build_directory/source/packages/cli"
     without_npm_session npm pack --pack-destination "$build_directory"
   )
   archive="$build_directory/html-inbox-${version}.tgz"
@@ -184,7 +186,7 @@ For each release, merge the reviewed version change into the designated branch (
 
 Open Actions, choose **Publish npm release**, select **Run workflow** on the designated branch, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection.
 
-Before building and again before uploading, the policy reads the public npm tags directly and requires HTTP 404 for the exact version. It refuses a version referenced by any tag, a non-stable version, a wrong branch, engine or tag, and any backward tag move. A missing version during propagation cannot rule out a recent upload. Concurrent registry or branch changes remain possible after each check.
+Before building and again before uploading, the policy reads the public npm tags directly and requires HTTP 404 for the exact version. Any tag can reveal a duplicate during propagation, so a malformed entry anywhere in the map stops the release. Inspect unexpected tags before proceeding. The policy also refuses a non-stable version, a wrong branch, engine or tag, and any backward tag move. A missing version during propagation cannot rule out a recent upload. Concurrent registry or branch changes remain possible after each check.
 
 The workflow checks the branch tip and archive digest before upload and verifies the public package and selected tag afterward. Only a manual dispatch starts publication. Trusted publishing normally enables provenance for this public repository. Inspect the provenance attached to the exact npm release before claiming it.
 
@@ -208,12 +210,14 @@ Use an empty consumer and a fresh cache so a matching package in your checkout c
 inbox_release_integrity=<tested sha512 integrity>
 (
   set -eu
-  consumer=$(mktemp -d)
+  unset CDPATH
+  [[ ${TMPDIR:-/tmp} = /* ]] || { echo 'TMPDIR must be absolute' >&2; exit 1; }
+  consumer=$(mktemp -d "${TMPDIR:-/tmp}/html-inbox-consumer.XXXXXXXX")
   trap 'rm -rf -- "$consumer"' EXIT
   cd "$consumer"
   export npm_config_cache="$consumer/cache" npm_config_userconfig=/dev/null
   printf '%s\n' '{"private":true}' > package.json
-  npm pack --ignore-scripts "html-inbox@${inbox_release_version}" --registry=https://registry.npmjs.org/ --scope=
+  npm pack --ignore-scripts "html-inbox@${inbox_release_version}" --pack-destination="$consumer" --registry=https://registry.npmjs.org/ --scope=
   archive="./html-inbox-${inbox_release_version}.tgz"
   integrity=$(node -e 'process.stdout.write("sha512-" + require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "$archive")
   test "$integrity" = "$inbox_release_integrity"
