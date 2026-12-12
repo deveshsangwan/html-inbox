@@ -159,7 +159,7 @@ jobs:
           echo "Archive $archive SHA-512 $EXPECTED_SHA512"
           echo "If upload or verification fails, inspect html-inbox@${RELEASE_VERSION} and ${RELEASE_TAG} on npm before retrying publication."
           echo "attempted=true" >> "$GITHUB_OUTPUT"
-          npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/
+          npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/ --scope=
 
       - name: Verify published version and tag
         # A connection error can follow a successful upload. Preserve the failed step.

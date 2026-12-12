@@ -52,6 +52,11 @@ try {
     "npm",
     [
       "install",
+      // Both npm global switches can redirect the install away from the disposable cwd.
+      "--no-global",
+      "--location=project",
+      "--prefix=.",
+      "--offline",
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",

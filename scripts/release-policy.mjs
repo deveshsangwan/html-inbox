@@ -6,12 +6,13 @@ import { assertVersionUnpublished, isStableVersion, isVersionOlder, readNpmDistT
 // dispatch the installed CLI in the resolver matrix.
 export const isCompatibilityMinorQualified = false;
 
-// Release-branch publication stays off until a release administrator protects the release
-// branches and binds npm trusted publishing to an approval-gated environment. Enabling it
-// takes a reviewed change to the entry point below.
+// Switch both workflow copies together after branch protection and npm environment approval.
+export const isReleaseBranchApproved = false;
+
 export function verifyReleasePolicy({
   version, engines, requestedVersion, ref, tag, latestVersion, node20Version,
-  isReleaseBranchApproved = false, isCompatibilityMinorQualified: isMinorQualified = isCompatibilityMinorQualified,
+  isBranchApproved = isReleaseBranchApproved,
+  isMinorQualified = isCompatibilityMinorQualified,
 }) {
   if (!isStableVersion(version) || version !== requestedVersion) {
     throw new Error("Requested version must match the package's stable semantic version");
@@ -47,11 +48,7 @@ export function verifyReleasePolicy({
     throw new Error("Publish 0.6.x releases only from main");
   }
 
-  if (minor === 7 && ref !== "refs/heads/main" && ref !== "refs/heads/release/0.7") {
-    throw new Error("Publish 0.7.x releases from main or the approved release/0.7 branch");
-  }
-
-  if (ref === "refs/heads/release/0.7" && !isReleaseBranchApproved) {
+  if (ref === "refs/heads/release/0.7" && !isBranchApproved) {
     throw new Error("Publication from release/0.7 waits for branch protection and an approval-gated npm environment");
   }
 
@@ -65,8 +62,15 @@ export function verifyReleasePolicy({
     throw new Error("After 1.0, compatibility maintenance publishes only from release/0.7");
   }
 
-  if (minor === 7 && !isMinorQualified) {
-    throw new Error("0.7.x publication waits for both skills and compatibility package qualification");
+  if (minor === 7) {
+    const branch = isBranchApproved ? "release/0.7" : "main";
+    if (ref !== `refs/heads/${branch}`) {
+      throw new Error(`Publish 0.7.x releases only from ${branch}`);
+    }
+
+    if (!isMinorQualified) {
+      throw new Error("0.7.x publication waits for both skills and compatibility package qualification");
+    }
   }
 
   if (tag === "node20") {

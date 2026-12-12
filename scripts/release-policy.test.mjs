@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { verifyReleasePolicy } from "./release-policy.mjs";
+import { isCompatibilityMinorQualified, isReleaseBranchApproved, verifyReleasePolicy } from "./release-policy.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -19,14 +19,21 @@ const compatibilityRelease = {
   ref: "refs/heads/main",
   tag: "latest",
   latestVersion: "0.6.1",
-  isCompatibilityMinorQualified: true,
+  isMinorQualified: true,
 };
 
-test("compatibility releases retain latest until a modern stable exists", () => {
+test("the staged policy holds both compatibility publication gates closed", () => {
+  assert.equal(isCompatibilityMinorQualified, false);
+  assert.equal(isReleaseBranchApproved, false);
+});
+
+test("only one branch can publish qualified 0.7 releases to latest", () => {
   const releaseBranch = { ...compatibilityRelease, ref: "refs/heads/release/0.7" };
   assert.deepEqual(verifyReleasePolicy(compatibilityRelease), { version: "0.7.0", tag: "latest" });
-  assert.deepEqual(verifyReleasePolicy({ ...releaseBranch, isReleaseBranchApproved: true }), { version: "0.7.0", tag: "latest" });
+  assert.deepEqual(verifyReleasePolicy({ ...releaseBranch, isBranchApproved: true }), { version: "0.7.0", tag: "latest" });
   assert.throws(() => verifyReleasePolicy(releaseBranch), /waits for branch protection/);
+  assert.throws(() => verifyReleasePolicy({ ...compatibilityRelease, isBranchApproved: true }), /only from release\/0\.7/);
+  assert.throws(() => verifyReleasePolicy({ ...releaseBranch, isBranchApproved: true, isMinorQualified: false }), /waits for both skills/);
 
   assert.deepEqual(verifyReleasePolicy({
     ...compatibilityRelease, version: "0.6.1", requestedVersion: "0.6.1", ref: "refs/heads/main",
@@ -35,7 +42,7 @@ test("compatibility releases retain latest until a modern stable exists", () => 
 
 test("modern latest routes compatibility maintenance exclusively to node20", () => {
   const release = {
-    ...compatibilityRelease, ref: "refs/heads/release/0.7", isReleaseBranchApproved: true,
+    ...compatibilityRelease, ref: "refs/heads/release/0.7", isBranchApproved: true,
     version: "0.7.2", requestedVersion: "0.7.2", latestVersion: "1.0.0", tag: "node20", node20Version: "0.7.1",
   };
   assert.equal(verifyReleasePolicy(release).tag, "node20");
@@ -70,8 +77,8 @@ test("reject invalid versions, refs, engines and premature tags before publicati
     [{ version: "0.5.1", requestedVersion: "0.5.1", latestVersion: "0.6.3" }, /only 0.6.x or 0.7.x/],
     [{ version: "0.6.4", requestedVersion: "0.6.4", ref: "refs/heads/release/0.7" }, /0.6.x releases only from main/],
     [{ version: "0.8.0", requestedVersion: "0.8.0" }, /only 0.6.x or 0.7.x/],
-    [{ ref: "refs/heads/feature" }, /approved release\/0.7 branch/],
-    [{ ref: "refs/tags/v0.7.0" }, /approved release\/0.7 branch/],
+    [{ ref: "refs/heads/feature" }, /0.7.x releases only from main/],
+    [{ ref: "refs/tags/v0.7.0" }, /0.7.x releases only from main/],
     [{ engines: { node: ">=24.19.0" } }, /must be exactly/],
     [{ engines: {} }, /must be exactly/],
     [{ tag: "node20" }, /require npm tag latest/],
@@ -177,6 +184,7 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
     ["later latest", { tags: JSON.stringify({ latest: "0.6.4" }) }, /must not move npm latest backward/],
     ["unapproved maintenance", { ...branch, tag: "node20", tags: maintenanceTags }, /waits for branch protection/],
     ["published version", { tags: JSON.stringify({ latest: version }) }, /tag already points to html-inbox@0\.6\.3/],
+    ["duplicate on another tag before version propagation", { tags: JSON.stringify({ latest: "0.6.2", next: version }) }, /tag already points to html-inbox@0\.6\.3/],
   ]) {
     await t.test(name, () => assertRefused(inputs, diagnostic, [tagsPath]));
   }
@@ -226,45 +234,116 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     assert.match(job, /uses: actions\/checkout@[^\n]+\n +with:\r?\n +persist-credentials: false/);
   }
 
-  const checks = [
-    "sha512: ${{ steps.smoke.outputs.sha512 }}",
-    "node scripts/release-policy.mjs",
-    "npm pack --pack-destination ../..",
-    'archive="html-inbox-${RELEASE_VERSION}.tgz"',
-    'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
-    'node scripts/package-smoke.mjs "$archive"',
-    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
-    "node-version: 20",
-    'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"',
-    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
-    "actions/upload-artifact@",
-    "actions/download-artifact@",
-    "path: ${{ runner.temp }}/download",
-    "node scripts/release-policy.mjs",
-    "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
-    "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
-    "EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}",
-    'cp -- "$RUNNER_TEMP/download/$archive" "$archive"',
-    'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
-    'tip=$(git rev-parse FETCH_HEAD)',
-    'if [[ "$tip" != "$GITHUB_SHA" ]]',
-    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
-    'echo "attempted=true" >> "$GITHUB_OUTPUT"',
-    'npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/',
-    "if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}",
-    "RELEASE_VERSION: ${{ steps.release.outputs.version }}",
-    "RELEASE_TAG: ${{ steps.release.outputs.tag }}",
-    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
-    "node scripts/verify-published-release.mjs",
-  ];
+  // Keep each command in its own step. The shell fixtures below also execute the upload step.
+  function checkSteps(job, expected) {
+    const steps = job.replaceAll("\r\n", "\n").split("\n      - name: ").slice(1);
+    let next = 0;
+    for (const [name, ...commands] of expected) {
+      const index = steps.findIndex((step, i) => i >= next && step.startsWith(name + "\n"));
+      assert.notEqual(index, -1, `Missing or out of order: ${name}`);
+      next = index + 1;
 
-  let offset = 0;
-  for (const check of checks) {
-    const index = workflow.indexOf(check, offset);
-    assert.notEqual(index, -1, `Missing or out of order: ${check}`);
-    offset = index + check.length;
+      const lines = steps[index].split("\n").map(line => line.trim().replace(/ +# .*/, ""));
+      let offset = 0;
+      for (const command of commands) {
+        const line = lines.indexOf(command, offset);
+        assert.notEqual(line, -1, `${name} missing or out of order: ${command}`);
+        offset = line + 1;
+      }
+    }
   }
+
+  assert.ok(build.includes("sha512: ${{ steps.smoke.outputs.sha512 }}"));
+  const version = "RELEASE_VERSION: ${{ steps.release.outputs.version }}";
+  const tag = "RELEASE_TAG: ${{ steps.release.outputs.tag }}";
+  const digestCheck = 'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"';
+  const policy = ["id: release", "EXPECTED_VERSION: ${{ inputs.version }}", "RELEASE_TAG: ${{ inputs.tag }}", "run: node scripts/release-policy.mjs"];
+  checkSteps(build, [
+    ["Verify release policy against npm latest", ...policy],
+    ["Install pinned dependencies", "run: pnpm install --frozen-lockfile"],
+    ["Pack release artifact", "working-directory: packages/cli", "run: npm pack --pack-destination ../.."],
+    ["Verify exact release artifact", "id: smoke", version,
+      'archive="html-inbox-${RELEASE_VERSION}.tgz"',
+      'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
+      'echo "sha512=$digest" >> "$GITHUB_OUTPUT"',
+      'node scripts/package-smoke.mjs "$archive"', digestCheck],
+    ["Select the compatibility runtime", "node-version: 20"],
+    ["Smoke the same archive on Node 20", version, 'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"', digestCheck],
+    ["Upload verified artifact", "uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+      "name: html-inbox-v${{ steps.release.outputs.version }}", "path: html-inbox-${{ steps.release.outputs.version }}.tgz"],
+  ]);
+
+  checkSteps(publish, [
+    ["Download the tested archive outside the checkout", "uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53",
+      "name: html-inbox-v${{ inputs.version }}", "path: ${{ runner.temp }}/download"],
+    ["Recheck release policy against current npm latest", ...policy],
+    ["Publish verified artifact with npm trusted publishing", "id: upload", version, tag,
+      "EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}",
+      'cp -- "$RUNNER_TEMP/download/$archive" "$archive"',
+      'git fetch --no-tags --depth=1 origin "$GITHUB_REF"',
+      'tip=$(git rev-parse FETCH_HEAD)',
+      'if [[ "$tip" != "$GITHUB_SHA" ]]; then', digestCheck,
+      'echo "attempted=true" >> "$GITHUB_OUTPUT"',
+      'npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/ --scope='],
+    ["Verify published version and tag",
+      "if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}",
+      version, tag, digestCheck, "node scripts/verify-published-release.mjs"],
+  ]);
   assert.equal(workflow.match(/\bnpm publish /g)?.length, 1);
+});
+
+test("public npm commands clear private scope mappings and constrain consumer installs", {
+  skip: process.platform === "win32",
+}, async t => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "html-inbox-npm-config-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const consumer = path.join(root, "consumer");
+  const otherPrefix = path.join(root, "global");
+  const config = path.join(root, ".npmrc");
+  mkdirSync(consumer);
+  mkdirSync(otherPrefix);
+  writeFileSync(path.join(otherPrefix, "sentinel"), "untouched");
+  writeFileSync(path.join(consumer, "package.json"), '{"private":true}');
+  writeFileSync(config, "scope=@private\n@private:registry=https://private.invalid/\n");
+
+  const options = {
+    cwd: consumer, timeout: 10_000,
+    env: {
+      PATH: process.env.PATH, HOME: root, npm_config_userconfig: config,
+      npm_config_cache: path.join(root, "cache"), npm_config_offline: "true", npm_config_update_notifier: "false",
+      npm_config_global: "true", npm_config_location: "global", npm_config_prefix: otherPrefix,
+    },
+  };
+
+  const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
+  const registryFlags = "--registry=https://registry.npmjs.org/ --scope=";
+  const commands = docs.match(/npm (?:login|whoami|publish|view|pack --ignore-scripts) [^\n`]+/g);
+  assert.equal(commands.length, 7);
+  for (const command of commands) {
+    assert.ok(command.trimEnd().endsWith(registryFlags), command);
+  }
+
+  const localFlags = "--no-global --location=project --prefix=.";
+  assert.ok(docs.includes(`npm install ${localFlags} --offline`));
+  const getConfig = (...flags) => execFileAsync("npm", [
+    "config", "get", "scope", "registry", "global", "location", "prefix", ...flags,
+  ], options);
+  const inherited = await getConfig();
+  assert.match(inherited.stdout, /^scope=@private$/m);
+  assert.ok(inherited.stdout.includes(`global=true\nlocation=global\nprefix=${otherPrefix}`));
+
+  const publicRegistry = await getConfig(...registryFlags.split(" "));
+  assert.match(publicRegistry.stdout, /^scope=\nregistry=https:\/\/registry\.npmjs\.org\/\n/);
+
+  const fixture = path.join(root, "fixture");
+  mkdirSync(fixture);
+  const manifest = '{"name":"local-install-probe","version":"1.0.0"}';
+  writeFileSync(path.join(fixture, "package.json"), manifest);
+  await execFileAsync("npm", ["install", ...localFlags.split(" "), "--offline", "--ignore-scripts", "--no-audit", "--no-fund", fixture], options);
+  assert.equal(readFileSync(path.join(consumer, "node_modules/local-install-probe/package.json"), "utf8"), manifest);
+  assert.deepEqual(readdirSync(otherPrefix), ["sentinel"]);
+  assert.equal(readFileSync(path.join(otherPrefix, "sentinel"), "utf8"), "untouched");
 });
 
 test("the local release recipe keeps the reviewed version and prints recovery details before upload", {
@@ -339,6 +418,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
         return
       fi
       [[ " $* " == *" --ignore-scripts --fetch-retries=0 "* ]]
+      [[ "$*" == *" --registry=https://registry.npmjs.org/ --scope=" ]]
       if [ "$3" = --dry-run ]; then
         check_build_environment
         return
@@ -406,12 +486,12 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
       test "$npm_config_userconfig" = /dev/null
       case "$1" in
         pack)
-          test "$*" = "pack --ignore-scripts --registry=https://registry.npmjs.org/ html-inbox@0.6.3"
+          test "$*" = "pack --ignore-scripts html-inbox@0.6.3 --registry=https://registry.npmjs.org/ --scope="
           test ! -e node_modules
           printf verified > html-inbox-0.6.3.tgz
           echo downloaded ;;
         install)
-          test "$*" = "install --offline --ignore-scripts --no-audit --no-fund ./html-inbox-0.6.3.tgz"
+          test "$*" = "install --no-global --location=project --prefix=. --offline --ignore-scripts --no-audit --no-fund ./html-inbox-0.6.3.tgz"
           /bin/mkdir -p node_modules/.bin
           printf '%s\\n' '#!/bin/bash' 'echo executed >&2' 'echo 0.6.3' > node_modules/.bin/html-inbox
           /bin/chmod +x node_modules/.bin/html-inbox
@@ -476,7 +556,7 @@ test("the hosted publish shell refuses changed bytes and a moved Git tip", {
   `], { ...options, env: { ...env, EXPECTED_SHA512: digest }, cwd: path.join(directory, "checkout") });
   const { stdout } = await run();
   assert.equal((await git("-C", "checkout", "rev-parse", "FETCH_HEAD")).stdout.trim(), env.GITHUB_SHA);
-  assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --fetch-retries=0 --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\//);
+  assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --fetch-retries=0 --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\/ --scope=$/m);
   assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8"), "attempted=true\n");
   rmSync(env.GITHUB_OUTPUT);
 

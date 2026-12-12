@@ -61,7 +61,7 @@ On hosts where zsh startup adds Node to the resolver tests' restricted PATH, run
 
 The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths currently permit only 0.6.x from `main`. Once qualified and enabled under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
 
-Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
+The explicit empty `--scope=` clears any default npm scope whose registry mapping could override the public registry for this unscoped package. Keep it on the authentication, publishing and verification commands. Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/ --scope=` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/ --scope=`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
 Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Start with Node 24 on your path. Supply these five inputs before running the procedure.
 - the full SHA of the reviewed commit on which every Verify job passed
@@ -125,7 +125,7 @@ inbox_release_tag=<latest or node20>
   )
   smoke_archive 24
   PATH="$inbox_node20_bin:$PATH" smoke_archive 20
-  without_npm_session npm publish "$archive" --dry-run --ignore-scripts --fetch-retries=0 --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
+  without_npm_session npm publish "$archive" --dry-run --ignore-scripts --fetch-retries=0 --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/ --scope=
   printf 'Type publish to release %s as %s from %s: ' "$version" "$inbox_release_tag" "$inbox_release_commit"
   read -r confirmation
   test "$confirmation" = publish
@@ -135,7 +135,7 @@ inbox_release_tag=<latest or node20>
   printf 'Commit %s, html-inbox@%s, tag %s\nArchive %s\nIntegrity sha512-%s\n' \
     "$inbox_release_commit" "$version" "$inbox_release_tag" "$archive" "$tested_digest"
   echo 'If upload or verification fails, inspect this version on npm before retrying publication.'
-  npm publish "$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
+  npm publish "$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/ --scope=
   cd "$build_directory"
   publish_digest=$(archive_digest)
   test "$publish_digest" = "$tested_digest"
@@ -171,16 +171,18 @@ The workflow file must already exist on GitHub. New trusted-publisher configurat
 With npm 11.15.0 or newer, the authenticated owner can configure the same relationship through the [npm trust command](https://docs.npmjs.com/cli/v11/commands/npm-trust/):
 
 ```sh
-npm trust list html-inbox --registry=https://registry.npmjs.org/
+npm trust list html-inbox --registry=https://registry.npmjs.org/ --scope=
 npm trust github html-inbox --repo deveshsangwan/html-inbox --file publish.yml \
-  --allow-publish --yes --registry=https://registry.npmjs.org/
+  --allow-publish --yes --registry=https://registry.npmjs.org/ --scope=
 ```
 
 Complete the browser 2FA challenge. Inspect existing relationships first; preserve unrelated configurations and do not revoke one simply to retry setup. Once the matching relationship is configured, no repeated setup is needed for subsequent releases.
 
 Complete the first successful publish within two days of creating the connection. Otherwise npm marks it expired and disables editing; delete that expired connection, recreate it with the values above, and publish before the new deadline.
 
-For each release, merge the reviewed version change into `main` and confirm that every job in the Verify workflow passed on that exact merge commit. Until branch protection enforces this, the release owner checks the results manually. Both skills and the compatibility package must qualify before a reviewed change enables 0.7.x publication on either branch. The policy refuses publication from `release/0.7` until its release-control gate is complete and a reviewed change enables that branch in the policy's entry point. Open Actions, choose **Publish npm release**, select **Run workflow** on `main`, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection.
+For each release, merge the reviewed version change into the designated branch (currently `main`) and confirm that every Verify job passed on that exact merge commit. Until branch protection enforces this, the release owner checks the results manually. Both skills and the compatibility package must qualify before a reviewed change enables 0.7.x publication. Switching 0.7.x publication to `release/0.7` requires the branch and environment controls in the [release policy](release-policy.md) and disables 0.7.x publication from `main`.
+
+Open Actions, choose **Publish npm release**, select **Run workflow** on the designated branch, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection.
 
 Before building and again before uploading, the policy reads the public npm tags directly and requires HTTP 404 for the exact version. It refuses a version referenced by any tag, a non-stable version, a wrong branch, engine or tag, and any backward tag move. A missing version during propagation cannot rule out a recent upload. Concurrent registry or branch changes remain possible after each check.
 
@@ -194,8 +196,8 @@ Use the exact version from the pre-upload receipt or the workflow input for thes
 
 ```sh
 inbox_release_version=<version from the release receipt>
-npm view "html-inbox@${inbox_release_version}" version dist.integrity --registry=https://registry.npmjs.org/
-npm view html-inbox dist-tags --json --registry=https://registry.npmjs.org/
+npm view "html-inbox@${inbox_release_version}" version dist.integrity --registry=https://registry.npmjs.org/ --scope=
+npm view html-inbox dist-tags --json --registry=https://registry.npmjs.org/ --scope=
 ```
 
 Compare `dist.integrity` with the tested archive's SHA-512 integrity. Confirm that the selected tag (`latest`, or `node20` for 0.7.x maintenance after 1.0) points to the intended stable version. Stop on any mismatch.
@@ -211,11 +213,11 @@ inbox_release_integrity=<tested sha512 integrity>
   cd "$consumer"
   export npm_config_cache="$consumer/cache" npm_config_userconfig=/dev/null
   printf '%s\n' '{"private":true}' > package.json
-  npm pack --ignore-scripts --registry=https://registry.npmjs.org/ "html-inbox@${inbox_release_version}"
+  npm pack --ignore-scripts "html-inbox@${inbox_release_version}" --registry=https://registry.npmjs.org/ --scope=
   archive="./html-inbox-${inbox_release_version}.tgz"
   integrity=$(node -e 'process.stdout.write("sha512-" + require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "$archive")
   test "$integrity" = "$inbox_release_integrity"
-  npm install --offline --ignore-scripts --no-audit --no-fund "$archive"
+  npm install --no-global --location=project --prefix=. --offline --ignore-scripts --no-audit --no-fund "$archive"
   installed_version=$(./node_modules/.bin/html-inbox --version)
   test "$installed_version" = "$inbox_release_version"
 )
@@ -226,6 +228,8 @@ Record a matching `v<version>` Git tag at the reviewed release commit and attach
 Both upload commands disable npm transport retries with `--fetch-retries=0`. If publication fails, inspect the original npm error first. An identity exchange failure or an authorization denial can occur before any upload. The hosted verifier still checks for the version for up to five minutes because starting npm does not prove whether it sent the package. A timeout cannot resolve that question. The original failed step remains visible.
 
 Cancellation or a job timeout can skip automatic verification entirely. If npm might have started, treat the upload as unresolved and check the exact version, integrity and tag manually.
+
+For hosted recovery, save the dispatch inputs, commit SHA and logged archive SHA-512. Before the run’s artifacts expire, download `html-inbox-v<version>` from that run and extract it into an empty directory. Compare the SHA-512 of `html-inbox-<version>.tgz` there with the logged hex digest. Stop if the artifact or digest is unavailable or differs. From that directory, set `RELEASE_VERSION` and `RELEASE_TAG` to the original inputs and run `RELEASE_VERSION="$RELEASE_VERSION" RELEASE_TAG="$RELEASE_TAG" node /path/to/reviewed-checkout/scripts/verify-published-release.mjs` using a clean checkout at the dispatch commit.
 
 Avoid **Re-run failed jobs** after a possible upload. Preserve the tested archive and command output and repeat only the read-only verification. Resolve the original upload status before any retry. A published version cannot be overwritten. If the branch has advanced, the tip check blocks the old run. Any new publication requires a reviewed current tip with passing checks.
 
