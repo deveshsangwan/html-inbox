@@ -32,7 +32,7 @@ for (const kind of ["file", "directory"] as const) {
     t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
       const checked = await originalLstat(...args);
 
-      if (String(args[0]) !== target) {
+      if (String(args[0]) !== target || completedChanges > 0) {
         return checked;
       }
 
