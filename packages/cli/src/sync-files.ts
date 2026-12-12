@@ -174,13 +174,23 @@ export async function openPrivateFile(filePath: string, maximumBytes: number) {
   }
 
   const file = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  const info = await file.stat();
-  if (!info.isFile() || info.nlink !== 1 || info.dev !== checked.dev || info.ino !== checked.ino || info.size > maximumBytes) {
-    await file.close();
-    throw new Error("Managed file changed during open");
-  }
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.dev !== checked.dev || info.ino !== checked.ino || info.size > maximumBytes) {
+      throw new Error("Managed file changed during open");
+    }
 
-  return file;
+    return file;
+  } catch (error) {
+    // The caller cannot close a handle it never received.
+    try {
+      await file.close();
+    } catch (closeError) {
+      throw new AggregateError([error, closeError], "Managed file validation and close both failed");
+    }
+
+    throw error;
+  }
 }
 
 export async function readPrivateFile(filePath: string, maximumBytes: number): Promise<Buffer> {

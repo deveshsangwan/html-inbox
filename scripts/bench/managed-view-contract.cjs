@@ -368,6 +368,94 @@ for (const sourceKind of ['backend', 'read-only source']) {
   });
 }
 
+test('a validated private handle stays open until its caller closes it', async (t) => {
+  const { openPrivateFile } = require(path.join(dist, 'sync-files.js'));
+  const f = await fixture(t, 'backend');
+  const filename = path.join(f.home, 'documents');
+  const file = await openPrivateFile(filename, 1024);
+  try {
+    assert.deepEqual(await file.readFile(), await readFile(filename));
+  } finally {
+    await file.close();
+  }
+  assert.equal(file.fd, -1);
+});
+
+for (const target of ['body', 'barrier']) {
+  for (const outcome of ['stat rejection', 'unsafe metadata', 'stat and close rejection']) {
+    test(`private ${target} validation drains the opened handle on ${outcome}`, async (t) => {
+      const f = await fixture(t, 'backend');
+      const record = f.ledger.records[canonicalKey(f.ledger.inboxId, 'original')];
+      const filename = target === 'body' ? path.join(f.home, 'sync', 'bodies', record.bodyFile)
+        : path.join(f.home, 'documents');
+      const dual = outcome === 'stat and close rejection';
+      // A failed cleanup must not be mistaken for a routine missing body.
+      const primary = Object.assign(new Error('initial stat'), { code: dual ? 'ENOENT' : 'EIO' });
+      const secondary = new Error('close after initial stat');
+      const closing = deferred();
+      const release = deferred();
+      let opens = 0;
+      let closeCalls = 0;
+      let closed = false;
+      let nativeClose;
+      const open = fs.open;
+      t.mock.method(fs, 'open', async (...args) => {
+        const file = await open(...args);
+        if (args[0] !== filename) return file;
+
+        opens++;
+        nativeClose = file.close.bind(file);
+        const stat = file.stat.bind(file);
+        t.mock.method(file, 'stat', async () => {
+          if (outcome !== 'unsafe metadata') throw primary;
+          return Object.assign(await stat(), { nlink: 2 });
+        });
+        t.mock.method(file, 'close', async () => {
+          closeCalls++;
+          closing.resolve();
+          await release.promise;
+          await nativeClose();
+          closed = true;
+          if (dual) throw secondary;
+        });
+        return file;
+      });
+
+      let closedAtSettlement;
+      const scope = f.source.withReadView((view) => view.getDocument('original'))
+        .finally(() => { closedAtSettlement = closed; });
+      try {
+        await Promise.race([closing.promise, scope.then(() => assert.fail('scope returned without closing'))]);
+        await nextTurn();
+        assert.equal(closedAtSettlement, undefined, 'scope settled before native close');
+        release.resolve();
+
+        await assert.rejects(scope, (error) => {
+          if (dual) {
+            assert(error instanceof AggregateError);
+            assert.equal(error.errors.length, 2);
+            assert.equal(error.errors[0], primary);
+            assert.equal(error.errors[1], secondary);
+          } else if (outcome === 'unsafe metadata') {
+            assert.equal(error.message, 'Managed file changed during open');
+          } else {
+            assert.equal(error, primary);
+          }
+          return true;
+        });
+        assert.equal(opens, 1);
+        assert.equal(closeCalls, 1);
+        assert.equal(closedAtSettlement, true);
+      } finally {
+        release.resolve();
+        await Promise.allSettled([scope]);
+        t.mock.restoreAll();
+        if (nativeClose && !closed) await nativeClose();
+      }
+    });
+  }
+}
+
 for (const target of ['ledger', 'body']) {
   for (const outcome of ['success', 'callback failure', 'cancel', 'read failure', 'close failure']) {
     test(`actual managed view bounds admission and drains an opened ${target} handle on ${outcome}`, async (t) => {
