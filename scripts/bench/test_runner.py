@@ -61,11 +61,13 @@ if command == 'export':
     from pathlib import Path
     files = []
     owner = '12345678-1234-4321-8123-123456789abc'
+    capability = 'AAECAwQFBgcICQoLDA0ODw'
+    inbox = 'i/' + capability
     marker = json.dumps(dict(schemaVersion=1, ownerId=owner)).encode()
     digest = hashlib.sha256()
-    for name in sorted(['index.html', '__html-inbox/ownership.json', 'i/capability/index.html',
-                        'i/capability/assets/viewer.js', 'i/capability/assets/viewer.css',
-                        'i/capability/security-headers.json']):
+    for name in sorted(['index.html', '__html-inbox/ownership.json', inbox + '/index.html',
+                        inbox + '/assets/viewer.js', inbox + '/assets/viewer.css',
+                        inbox + '/security-headers.json']):
         path = Path(out, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         content = marker if name == '__html-inbox/ownership.json' else b'file'
@@ -74,9 +76,10 @@ if command == 'export':
         digest.update(f'{name}\\0{sha}\\0{len(content)}\\0'.encode())
         if name != MISSING_EXPORT_FILE:
             path.write_bytes(content)
-    manifest = dict(documentCount=0, files=files, snapshotHash=digest.hexdigest())
-    Path(out, 'i/capability/snapshot-manifest.json').write_text(json.dumps(manifest))
-    print(json.dumps(dict(outputDir=out, inboxPath='/i/capability', capability='capability', ownerId=owner, manifest=manifest)))
+    manifest = dict(schemaVersion=1, generatedAt='2026-11-07T00:00:00.000Z',
+                    documentCount=0, files=files, snapshotHash=digest.hexdigest())
+    Path(out, inbox, 'snapshot-manifest.json').write_text(json.dumps(manifest))
+    print(json.dumps(dict(outputDir=out, inboxPath='/' + inbox, capability=capability, ownerId=owner, manifest=manifest)))
     if SIGNAL_RUNNER:
         os.kill(os.getppid(), signal.SIGTERM)
     if FAIL_THEN_SIGNAL:
@@ -347,8 +350,8 @@ class RunnerTests(unittest.TestCase):
 
     def test_export_missing_any_required_file_fails(self):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
-                 'i/capability/index.html': 'exactly one inbox index',
-                 'i/capability/assets/viewer.js': 'file set differs'}
+                 'i/AAECAwQFBgcICQoLDA0ODw/index.html': 'exactly one inbox index',
+                 'i/AAECAwQFBgcICQoLDA0ODw/assets/viewer.js': 'file set differs'}
         for name, expected_error in cases.items():
             with self.subTest(missing=name):
                 output = self.root / f'results-{name.replace("/", "-")}'
@@ -379,12 +382,20 @@ class RunnerTests(unittest.TestCase):
         self.assert_failed_cleanly(self.start(scenario, 10, output), output)
         self.assertIn('invalid export owner UUID', self.failures(output)[0]['error'])
 
+    def test_invalid_capability_fails_even_with_matching_paths_and_hashes(self):
+        for capability in ('short', 'AAECAwQFBgcICQoLDA0ODx'):
+            with self.subTest(capability=capability):
+                output = self.root / capability
+                scenario = SUCCEEDING.replace('AAECAwQFBgcICQoLDA0ODw', capability)
+                self.assert_failed_cleanly(self.start(scenario, 10, output), output)
+                self.assertIn('export capability', self.failures(output)[0]['error'])
+
     def test_inconsistent_manifest_and_modified_file_fail(self):
-        cases = [('stored', "Path(out, 'i/capability/snapshot-manifest.json').write_text('{}')",
+        cases = [('stored', "Path(out, inbox, 'snapshot-manifest.json').write_text('{}')",
                   'stored manifest mismatch'),
                  ('linked', "p = Path(out, '__html-inbox/ownership.json'); p.rename(p.with_name('target')); p.symlink_to('target')",
                   'linked export ownership marker'),
-                 ('digest', "Path(out, 'i/capability/assets/viewer.js').write_bytes(b'edit')",
+                 ('digest', "Path(out, inbox, 'assets/viewer.js').write_bytes(b'edit')",
                   'size or hash mismatch')]
         for name, mutation, message in cases:
             with self.subTest(name=name):
