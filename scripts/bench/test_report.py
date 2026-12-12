@@ -1,12 +1,13 @@
 """Exercise both verifier profiles against real reports and change one observation at a time."""
 import json
 from pathlib import Path
+import shutil
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from run import BehaviorCheckError
+from run import BUNDLE, REPO, BehaviorCheckError
 from verify_report import verify
 
 ARCHIVE = Path(__file__).parent / 'evidence/9394bb0/qualification.tar.gz'
@@ -60,17 +61,62 @@ class ReportTests(unittest.TestCase):
                 with self.assertRaisesRegex(BehaviorCheckError, 'JSON array'):
                     verify(self.directory, COMMIT, 20, 'pull_request')
 
-    def test_workspace_rejects_substituted_harness_digest(self):
-        self.load_report('cli20')
+    def test_list_metadata_and_export_snapshot(self):
+        rows = self.load_report('cli20')
+        listing = next(row for row in rows if row['label'] == 'cli/list/100')
+        documents = json.loads(listing['stdout'])
+        documents[0].pop('title')
+        listing['stdout'] = json.dumps(documents)
+        self.write_samples(rows)
+        with self.assertRaisesRegex(BehaviorCheckError, 'wrong list metadata'):
+            verify(self.directory, COMMIT, 20, 'pull_request')
+
+        rows = self.load_report('cli20')
+        export = next(row for row in rows if row['label'] == 'cli/export/100')
+        result = json.loads(export['stdout'])
+        result['manifest']['files'][0]['size'] += 1
+        export['stdout'] = json.dumps(result)
+        self.write_samples(rows)
+        with self.assertRaisesRegex(BehaviorCheckError, 'invalid snapshot hash'):
+            verify(self.directory, COMMIT, 20, 'pull_request')
+
+    def test_workspace_checks_harness_digest_cli_command_and_version(self):
+        rows = self.load_report('cli20')
+        for row in rows:
+            if row['label'].startswith('cli/'):
+                row['command'][:2] = [str(Path(shutil.which('node')).resolve()), str(BUNDLE)]
+        version = next(row for row in rows if row['label'] == 'cli/version')
+        version['stdout'] = json.loads((REPO / 'packages/cli/package.json').read_text())['version'] + '\n'
+        self.write_samples(rows)
+
         path = self.directory / 'environment.json'
         environment = json.loads(path.read_text())
         with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']):
             verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
+            for field, value in [('stdout', 'wrong\n'), ('command', ['/wrong/node', str(BUNDLE)])]:
+                with self.subTest(field=field):
+                    original = version[field]
+                    version[field] = value
+                    self.write_samples(rows)
+                    with self.assertRaisesRegex(BehaviorCheckError, 'package version|wrong CLI executable'):
+                        verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
+                    version[field] = original
+            self.write_samples(rows)
+
             changed = json.loads(path.read_text())
             changed['fingerprints']['harness_sha256']['scripts/bench/run.py'] = '0' * 64
             path.write_text(json.dumps(changed))
             with self.assertRaisesRegex(BehaviorCheckError, 'differ from workspace'):
                 verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
+
+    def test_unknown_dist_format_is_not_a_legacy_report(self):
+        self.load_report('cli20')
+        path = self.directory / 'environment.json'
+        environment = json.loads(path.read_text())
+        environment['fingerprints']['dist_js_format'] = 'unknown'
+        path.write_text(json.dumps(environment))
+        with self.assertRaisesRegex(BehaviorCheckError, 'unknown dist fingerprint format'):
+            verify(self.directory, COMMIT, 20, 'pull_request')
 
     def test_provenance_is_required_even_when_samples_match(self):
         self.load_report('cli20')

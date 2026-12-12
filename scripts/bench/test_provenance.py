@@ -84,10 +84,32 @@ class BuildProvenanceTests(unittest.TestCase):
         self.assertEqual(metadata['bundle_js_bytes'], sum(map(len, files.values())))
         self.assertEqual(metadata['bundle_bytes'], len(b'entrypoint'))
         self.assertEqual(fingerprints['bundle_sha256'], hashlib.sha256(b'entrypoint').hexdigest())
-        dist = b'packages/cli/dist/index.js\0compiled entrypackages/cli/dist/sync/lazy.js\0compiled lazy'
+        dist = (b'packages/cli/dist/index.js\0' b'14\0compiled entry'
+                b'packages/cli/dist/sync/lazy.js\0' b'13\0compiled lazy')
+        self.assertEqual(fingerprints['dist_js_format'], 'path-nul-size-nul-content-v2')
         self.assertEqual(fingerprints['dist_js_sha256'], hashlib.sha256(dist).hexdigest())
         self.assertEqual(metadata['stale_build_inputs'], [])
         self.assertFalse(metadata['allow_stale_build'])
+
+    def test_dist_digest_separates_content_from_the_next_path(self):
+        directory = self.cli / 'dist'
+        write(self.index, b'//packages/cli/dist/x', 4)
+        original = run.dist_javascript_sha256(directory, self.repo)
+        self.assertNotEqual(original, run.dist_javascript_sha256(directory, directory))
+
+        # These two layouts had the same concatenated path-NUL-content stream.
+        write(self.index, b'//', 4)
+        moved = directory / 'xpackages/cli/dist/sync/lazy.js'
+        moved.parent.mkdir(parents=True)
+        self.compiled.rename(moved)
+        self.assertNotEqual(original, run.dist_javascript_sha256(directory, self.repo))
+
+    def test_dist_digest_rejects_a_size_change_after_open(self):
+        size = self.index.stat().st_size
+        for reported in (size - 1, size + 1):
+            with self.subTest(reported=reported), mock.patch('os.fstat', return_value=mock.Mock(st_size=reported)):
+                with self.assertRaisesRegex(run.BehaviorCheckError, 'while hashing'):
+                    run.dist_javascript_sha256(self.cli / 'dist', self.repo)
 
     def test_bundle_digest_distinguishes_content_paths_and_membership(self):
         args = self.arguments()

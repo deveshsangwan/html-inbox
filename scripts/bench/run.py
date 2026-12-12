@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import resource
 import select
 import shutil
@@ -30,6 +31,7 @@ TERMINATE_GRACE_SECONDS = 2
 KILL_SETTLE_SECONDS = 2
 PROBE_TIMEOUT_SECONDS = 60
 HASH_CHUNK_BYTES = 1 << 20
+DIST_HASH_FORMAT = 'path-nul-size-nul-content-v2'
 
 
 class BehaviorCheckError(RuntimeError):
@@ -47,6 +49,7 @@ def expect(condition, message):
 
 
 def parse_arguments():
+    allowed_counts = SUPPORTED_COUNTS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync'])
     parser.add_argument('--counts', default='0,100')
@@ -66,14 +69,17 @@ def parse_arguments():
     except ValueError:
         parser.error('counts and sizes must be comma-separated integers')
 
+    if args.workload == 'sync':
+        allowed_counts = [*SUPPORTED_COUNTS, 1]
+
     if not args.node:
         parser.error('node was not found; supply --node with an executable path')
     if args.candidate and args.workload not in ['baseline', 'parser']:
         parser.error('--candidate requires the parser or baseline workload')
     if len(set(args.counts)) != len(args.counts) or len(set(args.sizes)) != len(args.sizes):
         parser.error('counts and sizes must not contain duplicates')
-    if any(n not in SUPPORTED_COUNTS for n in args.counts):
-        parser.error('counts must be drawn from 0,100,1000,5000,10000')
+    if any(n not in allowed_counts for n in args.counts):
+        parser.error(f'counts for {args.workload} must be drawn from {allowed_counts}')
     if any(n not in SUPPORTED_SIZES for n in args.sizes):
         parser.error('sizes must be drawn from 10240,1048576,9437184')
     if args.workload != 'parser' and max(args.counts) * args.sizes[0] > MAX_FIXTURE_BYTES:
@@ -145,16 +151,35 @@ def stale_build_inputs():
     return sorted(stale)
 
 
-def update_hash(digest, path):
+def update_hash(digest, path, *, prefix_size=False):
     # Large allocations in the runner can contaminate later child RSS measurements.
     with path.open('rb') as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if prefix_size:
+            digest.update(str(size).encode() + b'\0')
+
+        total = 0
         while chunk := stream.read(HASH_CHUNK_BYTES):
+            total += len(chunk)
+            expect(total <= size, f'file grew while hashing {path}')
             digest.update(chunk)
+        expect(total == size, f'file shrank while hashing {path}')
+
     return digest
 
 
 def sha256_file(path):
     return update_hash(hashlib.sha256(), path).hexdigest()
+
+
+def dist_javascript_sha256(directory, relative_to):
+    # A NUL ends a filename, but arbitrary JS bytes need a length before the next path.
+    digest = hashlib.sha256()
+    for artifact in javascript_files(directory):
+        digest.update(artifact.relative_to(relative_to).as_posix().encode() + b'\0')
+        update_hash(digest, artifact, prefix_size=True)
+
+    return digest.hexdigest()
 
 
 def build_fingerprints(args):
@@ -164,13 +189,9 @@ def build_fingerprints(args):
     manifest = json.dumps(bundle_files, sort_keys=True, separators=(',', ':')).encode()
     entry = bundle_files[str(BUNDLE.relative_to(REPO))]
 
-    dist_hash = hashlib.sha256()
-    for artifact in javascript_files(DIST):
-        dist_hash.update(str(artifact.relative_to(REPO)).encode() + b'\0')
-        update_hash(dist_hash, artifact)
-
     return dict(bundle_sha256=entry['sha256'], bundle_js_files=bundle_files,
-                bundle_js_sha256=hashlib.sha256(manifest).hexdigest(), dist_js_sha256=dist_hash.hexdigest(),
+                bundle_js_sha256=hashlib.sha256(manifest).hexdigest(),
+                dist_js_format=DIST_HASH_FORMAT, dist_js_sha256=dist_javascript_sha256(DIST, REPO),
                 node_sha256=sha256_file(Path(args.node)),
                 harness_sha256={str(p.relative_to(REPO)): sha256_file(p) for p in HARNESS},
                 lockfile_sha256=sha256_file(REPO / 'pnpm-lock.yaml'),
@@ -301,7 +322,7 @@ class ProcessRunner:
         if 'wall_ms' in row:
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
-    def run(self, label, command, check=None, *, expected_operations=None):
+    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None):
         """Run a measured command; its row records how its behavior was checked.
 
         Helpers assert inside Node. Verify their sample counts independently
@@ -312,7 +333,7 @@ class ProcessRunner:
             operations = ()
             try:
                 if completed and expected_operations is not None:
-                    operations = check_operations(result['output'], expected_operations)
+                    operations = check_operations(result['output'], expected_operations, fixture_size)
                     behavior = 'passed: helper output'
                 if completed and check:
                     check(result['output'])
@@ -450,11 +471,19 @@ class ProcessRunner:
         return child.returncode, usage
 
 
-def check_list_ids(output, expected_ids):
+def check_version(output):
+    version = json.loads((REPO / 'packages/cli/package.json').read_text())['version']
+    expect(output == version + '\n', 'CLI did not print the package version')
+
+
+def check_listing(output, expected_ids):
     documents = json.loads(output)
     expect(isinstance(documents, list), 'list did not return a JSON array')
-    listed = sorted(document['id'] for document in documents)
-    expect(listed == expected_ids, f'list returned {listed[:5]}..., expected {len(expected_ids)} fixture IDs')
+    expect(len(documents) == len(expected_ids), 'wrong list length')
+    for index, document in enumerate(sorted(documents, key=lambda item: item['id'])):
+        expected = dict(schemaVersion=1, id=expected_ids[index], title=f'Benchmark {index}', type='report',
+                        createdAt='2026-11-07T00:00:00.000Z', sourceFileName='fixture.html')
+        expect(document == expected, f'wrong list metadata for {expected_ids[index]}')
 
 
 def run_workloads(args, runner, root):
@@ -466,11 +495,6 @@ def run_workloads(args, runner, root):
     runner.run('control/spawn-floor', ['/bin/true'])
 
     if args.workload in ['baseline', 'cli']:
-        version = json.loads((REPO / 'packages/cli/package.json').read_text())['version']
-
-        def check_version(output):
-            expect(output == version + '\n', 'CLI did not print the package version')
-
         for _ in range(args.samples):
             runner.run('cli/version', cli + ['--version'], check_version)
 
@@ -482,7 +506,7 @@ def run_workloads(args, runner, root):
 
         if args.workload in ['baseline', 'cli']:
             def check_list(output):
-                check_list_ids(output, expected_ids)
+                check_listing(output, expected_ids)
 
             for _ in range(args.samples):
                 runner.run(f'cli/list/{count}', cli + ['list', '--json', '--home', str(home)], check_list)
@@ -492,7 +516,7 @@ def run_workloads(args, runner, root):
             if args.workload in ['baseline', mode]:
                 store = home if mode == 'viewer' else root / f'{mode}-{count}'
                 runner.run(f'{mode}/{count}', helper + [mode, str(store), str(count), str(args.sizes[0]), str(args.samples)],
-                           expected_operations=operation_counts(mode, count, args.samples))
+                           expected_operations=operation_counts(mode, count, args.samples), fixture_size=args.sizes[0])
 
     if args.workload in ['baseline', 'parser']:
         for size in args.sizes:
@@ -507,14 +531,11 @@ def run_workloads(args, runner, root):
     runner.interrupts.check()
 
 
-def check_manifest(result, destination, expected_ids):
-    inbox = next(destination.glob('i/*/index.html')).parent
-    prefix = inbox.relative_to(destination).as_posix()
-    expect(result['outputDir'] == str(destination) and result['inboxPath'] == '/' + prefix
-           and result['capability'] == inbox.name, 'export capability or destination mismatch')
+def check_export_report(result, expected_ids):
+    prefix = 'i/' + result['capability']
+    expect(result['inboxPath'] == '/' + prefix, 'export capability mismatch')
     manifest = result['manifest']
     expect(manifest['documentCount'] == len(expected_ids), 'wrong manifest document count')
-    expect(json.loads((inbox / 'snapshot-manifest.json').read_text()) == manifest, 'stored manifest mismatch')
 
     # Mirror the public export layout in static-export.ts independently of the reported file list.
     expected = {'index.html', '__html-inbox/ownership.json', f'{prefix}/index.html',
@@ -524,16 +545,31 @@ def check_manifest(result, destination, expected_ids):
             expected.add(f'{prefix}/documents/{document}/{suffix}')
     paths = [entry['path'] for entry in manifest['files']]
     expect(paths == sorted(expected), 'incomplete or unexpected export manifest')
-    actual = {p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}
-    expect(actual == expected | {f'{prefix}/snapshot-manifest.json'}, 'export file set differs from manifest')
-
     snapshot = hashlib.sha256()
     for entry in manifest['files']:
-        path = destination / entry['path']
-        expect(path.stat().st_size == entry['size'] > 0 and sha256_file(path) == entry['sha256'],
-               f'export size or hash mismatch for {path}')
+        expect(type(entry['size']) is int and entry['size'] > 0
+               and re.fullmatch('[0-9a-f]{64}', entry['sha256']),
+               'invalid export manifest entry')
         snapshot.update(f"{entry['path']}\0{entry['sha256']}\0{entry['size']}\0".encode())
     expect(snapshot.hexdigest() == manifest['snapshotHash'], 'invalid snapshot hash')
+
+
+def check_manifest(result, destination, expected_ids):
+    inbox = next(destination.glob('i/*/index.html')).parent
+    prefix = inbox.relative_to(destination).as_posix()
+    expect(result['outputDir'] == str(destination) and result['capability'] == inbox.name,
+           'export capability or destination mismatch')
+    manifest = result['manifest']
+    expect(json.loads((inbox / 'snapshot-manifest.json').read_text()) == manifest, 'stored manifest mismatch')
+    check_export_report(result, expected_ids)
+
+    expected = {entry['path'] for entry in manifest['files']}
+    actual = {p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}
+    expect(actual == expected | {f'{prefix}/snapshot-manifest.json'}, 'export file set differs from manifest')
+    for entry in manifest['files']:
+        path = destination / entry['path']
+        expect(path.stat().st_size == entry['size'] and sha256_file(path) == entry['sha256'],
+               f'export size or hash mismatch for {path}')
 
 
 def measure_export(runner, cli, home, destination, count, expected_ids):
@@ -582,17 +618,57 @@ def operation_counts(mode, count, samples):
     return expected
 
 
-def check_operations(output, expected):
+def check_metrics(row, fields, label):
+    expect(isinstance(row, dict), f'missing counters for {label}')
+    for field in fields:
+        value = row.get(field)
+        expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+               f'invalid {field} for {label}')
+
+
+def check_operation_resources(row, size):
+    label = row['label']
+    amount = int(label.rsplit('/', 1)[1])
+    check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
+    storage = ('commits', 'htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
+    if label.startswith(('peer/initial/', 'peer/noop/', 'peer/repair/')):
+        check_metrics(row.get('source'), storage, label)
+        check_metrics(row.get('receiver'), storage, label)
+        check_metrics(row.get('wire'), ('requests', 'rejected', 'requestBytes', 'responseBytes'), label)
+        check_metrics(row, ('transferred',), label)
+        phase = label.split('/')[1]
+        transfers = {'initial': amount, 'noop': 0, 'repair': 1}[phase]
+        expect(row['transferred'] == row['receiver']['bodyTransfers'] == transfers, f'wrong transfers for {label}')
+        expect(row['wire']['requests'] > 0 and row['wire']['rejected'] == 0, f'invalid requests for {label}')
+        # A future receiver may commit multiple bodies together.
+        expect(not transfers or row['receiver']['commits'] > 0, f'missing commit for {label}')
+    elif label.startswith(('managed/', 'peer/source-')):
+        if 'status/' in label:
+            check_metrics(row, ('records',), label)
+            expect(row['records'] == amount, f'wrong record count for {label}')
+        else:
+            check_metrics(row.get('source'), storage, label)
+            if 'publish/' in label:
+                check_metrics(row, ('bodyBytes',), label)
+                expect(row['bodyBytes'] == amount * size, f'wrong publication size for {label}')
+    elif label.startswith('parser/'):
+        expect(row.get('bytes') == amount, f'wrong parser input size for {label}')
+    elif label.startswith('viewer/') and not label.startswith('viewer/idle/'):
+        check_metrics(row, ('response_bytes',), label)
+        expect(row['response_bytes'] == size if 'content/' in label else row['response_bytes'] > 0,
+               f'wrong response size for {label}')
+
+
+def check_operations(output, expected, fixture_size=None):
     operations = []
     counts = Counter()
     for line in output.splitlines():
         row = json.loads(line)
         expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
         label = row['label']
-        for field in ('wall_ms', 'cpu_ms', 'rss_bytes'):
-            value = row.get(field)
-            expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
-                   f'invalid {field} for {label}')
+        check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
+        if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
+            check_operation_resources(row, fixture_size)
         operations.append((label, row['wall_ms']))
 
         if label.startswith('worker/'):
