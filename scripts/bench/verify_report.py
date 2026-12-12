@@ -1,9 +1,39 @@
 """Check the report downloaded by the resource workflow without imposing timing budgets."""
 import json
+import math
 from pathlib import Path
 import sys
 
 from run import check_operations, expect, operation_counts, summarize
+
+
+def check_metrics(row, fields, label):
+    expect(isinstance(row, dict), f'missing counters for {label}')
+    for field in fields:
+        value = row.get(field)
+        expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+               f'invalid {field} for {label}')
+
+
+def check_operation_resources(row):
+    label = row['label']
+    check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
+    storage = ('commits', 'htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
+    if label.startswith(('peer/initial/', 'peer/noop/', 'peer/repair/')):
+        check_metrics(row.get('source'), storage, label)
+        check_metrics(row.get('receiver'), storage, label)
+        check_metrics(row.get('wire'), ('requests', 'rejected', 'requestBytes', 'responseBytes'), label)
+        check_metrics(row, ('transferred',), label)
+        _, phase, count = label.split('/')
+        transfers = {'initial': int(count), 'noop': 0, 'repair': 1}[phase]
+        expect(row['transferred'] == row['receiver']['bodyTransfers'] == transfers, f'wrong transfers for {label}')
+    elif label.startswith(('managed/', 'peer/source-')):
+        if 'status/' in label:
+            check_metrics(row, ('records',), label)
+        else:
+            check_metrics(row.get('source'), storage, label)
+            if 'publish/' in label:
+                check_metrics(row, ('bodyBytes',), label)
 
 
 def verify(directory, commit, major, event):
@@ -13,10 +43,13 @@ def verify(directory, commit, major, event):
     environment = read('environment.json')
     summary = read('summary.json')
     cleanup = read('cleanup.json')
+    expect(event in ('pull_request', 'workflow_dispatch'), 'unknown report type')
     full = event == 'workflow_dispatch'
     samples = 2 if full else 1
     expect(environment['commit'] == commit and environment['node'].startswith(f'v{major}.'), 'wrong revision or runtime')
+    expect(not environment['dirty'], 'dirty source tree')
     expect(environment['counts'] == [0, 100] and environment['samples'] == samples, 'wrong fixture selection')
+    expect(environment['sizes'] == [10240, 1048576, 9437184], 'wrong fixture sizes')
     expect(not environment['stale_build_inputs'] and not environment['allow_stale_build'], 'stale build')
     expect(summary['success'] and not (directory / 'failures.jsonl').exists(), 'unsuccessful benchmark')
     expect(cleanup['fixture_root_removed'] and cleanup['children_reaped'] and cleanup['process_groups_empty']
@@ -25,7 +58,7 @@ def verify(directory, commit, major, event):
     expected = {'control/spawn-floor': 2, 'cli/version': samples}
     helpers = {}
     for count in (0, 100):
-        expected[f'setup/{count}'] = 1
+        helpers[f'setup/{count}'] = {}
         for label in ('cli/list', 'cli/export', 'disk/export'):
             expected[f'{label}/{count}'] = samples
         if full:
@@ -37,7 +70,7 @@ def verify(directory, commit, major, event):
             for shape in ('text', 'dense'):
                 label = f'parser/{shape}/{size}'
                 helpers[label] = {label: samples}
-        expected.update(dict.fromkeys(helpers, 1))
+    expected.update(dict.fromkeys(helpers, 1))
 
     rows = []
     for line in (directory / 'samples.jsonl').read_text().splitlines():
@@ -46,12 +79,23 @@ def verify(directory, commit, major, event):
         expect(expected.get(label, 0) > 0, f'unexpected sample: {label}')
         expected[label] -= 1
         if label.startswith('disk/'):
+            check_metrics(row, ('logical_bytes', 'allocated_bytes'), label)
             expect(row['logical_bytes'] > 0, 'empty export')
             continue
+
         expect(row['exit_code'] == 0, f'failed sample: {label}')
+        check_metrics(row, ('wall_ms', 'cpu_ms', 'peak_rss_kib', 'runner_peak_rss_kib_at_spawn',
+                            'input_blocks', 'output_blocks'), label)
+        operations = ()
         if label in helpers:
-            row['operations'] = check_operations(row['stdout'], helpers[label])
-        rows.append(row)
+            expect(row.get('behavior') == 'passed: helper output', f'unchecked helper: {label}')
+            operations = check_operations(row['stdout'], helpers[label])
+            for sample in row['stdout'].splitlines():
+                check_operation_resources(json.loads(sample))
+        else:
+            behavior = 'none' if label == 'control/spawn-floor' else 'passed'
+            expect(row.get('behavior') == behavior, f'wrong behavior status: {label}')
+        rows.append(dict(label=label, wall_ms=row['wall_ms'], operations=operations))
 
     expect(not any(expected.values()), f'missing samples: {expected}')
     expect(summarize(rows) == summary['groups'], 'summary does not match raw samples')
