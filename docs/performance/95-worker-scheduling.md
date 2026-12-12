@@ -9,14 +9,17 @@ if the only ticket has been cancelled or is persisting a failure.
 
 ## Scheduling rules
 
-- **Tickets.** A worker keeps at most 32 tickets. Status and admission
-  mark overdue queued tickets complete. Results expire 60 seconds after
-  the ticket deadline. A valid duplicate can query a retained ticket at
+- **Tickets.** A worker keeps at most 32 tickets. Status, admission,
+  cancellation and shutdown mark overdue queued tickets complete.
+  Results expire 60 seconds after the ticket deadline.
+  A valid duplicate can query a retained ticket at
   capacity. An expired request is invalid even for an existing ticket ID.
   Expiry during admission, route reads or credential resolution reports
   `deadline-expired` unless the ticket already has an earlier error.
   A rejected admission still records a worker failure. Polling cannot
-  change the ticket outcome. Cancellation takes precedence.
+  change the ticket outcome. Cancellation accepted before expiry stands.
+  A queued ticket at its deadline has expired, but a running attempt can
+  still be cancelled. Cancellation preserves any earlier route error.
 - **Discovery.** An idle tick reads the validated ledger. An eligible new
   revision with no retry record stays discoverable until a background
   attempt reaches it. A scan that stops earlier leaves the opportunity
@@ -33,10 +36,11 @@ if the only ticket has been cancelled or is persisting a failure.
 - **Periodic repair.** Only background passes move the periodic clock,
   including recoverable failures. The default interval is 30 seconds.
   Empty outboxes remain eligible. If a route runs out of time after a
-  peer's read, it goes first in the next background scan unless it spent
-  an entire pass budget itself. A blocked peer's read counts. A route
-  skipped before the read does not. A route consuming a whole pass leaves
-  its successor first, wrapping in scan order. Exhaustion reports
+  peer's read, it gets priority for a full turn unless it spent an entire
+  pass budget itself. Scans start with the oldest interrupted route outside
+  its delay. Skipping a deferred read preserves that priority. A blocked
+  peer's read counts. Without a pending priority, a route consuming a
+  whole pass leaves its successor first, wrapping in scan order. Exhaustion reports
   `deadline-expired` unless an earlier error took precedence.
 - **Clock gaps.** A gap over two seconds on either clock or a difference
   over one second between elapsed times requests one catch-up pass on a
@@ -49,8 +53,8 @@ passes (default budget 60 seconds) can postpone observation.
 ## Focused validation
 
 Node 24.19.0 compiled a clean Linux archive of
-`d086d1afd01c7f5033c54af62cb17d7f3bec7a35`. Node 20.20.2 and 24.19.0
-each passed 253/253 with zero skips in a private PID and loopback namespace.
+`7a23b9a3ec39bb7d899fb2611e0062e4710a9614`. Node 20.20.2 and 24.19.0
+each passed 258/258 with zero skips in a private PID and loopback namespace.
 
 ```bash
 node --test --test-concurrency=1 packages/cli/dist/{sync-acquisition-deadline,sync-finalization-lifecycle,sync-review-regressions,sync-protocol-faults,sync-worker-ticket-capacity,sync-worker-schedule,sync-worker-startup-schedule,sync-worker-runtime,sync-worker-fatal,sync-worker-credentials,sync-ledger-read-race,sync-pause-admission,sync-revocation-order,sync-shutdown-ownership,sync-shutdown-ingestion,sync-attempt-lifetime}.test.js
@@ -72,17 +76,18 @@ new assertions.
 | [bd52ce0](https://github.com/deveshsangwan/html-inbox/tree/bd52ce04e173d9ceb06cdb2b909c6ae2713da2e2) | A late admission rejection without a poll, a partial route read and a later deadline overwriting an earlier credential error. |
 | `e63cf95` | A blocked peer spent 55 ms of a 100 ms budget on a read. Another 55 ms read left the healthy peer without a turn in either period. |
 | `2b15a89` | Both 40 ms reads fit. A 25 ms credential lookup ran out of time in both periods. |
+| [c736301](https://github.com/deveshsangwan/html-inbox/tree/c73630197b7beb57b021c9b30b835d0b80e7e9ed) | Unpolled cancellation and shutdown at the queued deadline, preserving the first error on cancellation, and resuming an interrupted turn after a peer retry. |
 
 On the current scheduler, the second period gives the healthy peer enough
 time to persist the fixture's expected credential-unavailable result. The
 control with a 100 ms first read still rotates past that route.
 
-After restart the first retry still had 897 ms and 914 ms of real backoff
+After restart the first retry still had 839 ms and 916 ms of real backoff
 left at the join on Node 20 and 24 respectively. Both wake checks at the
 retry limit stayed at 20 queue hits and 40 admissions. A disposable Node 24
 mutation bypassed that first retry deadline. The check failed at two hits
-instead of one, with 973 ms and 966 ms left at the two admissions and
-766 ms left at the join. Resetting the periodic clock on foreground work
+instead of one, with 971 ms and 959 ms left at the two admissions and
+790 ms left at the join. Resetting the periodic clock on foreground work
 in another copy broke the queued-ticket ordering check.
 
 On the unmodified build, each runtime completed one zero-record outbound TLS
@@ -92,15 +97,14 @@ measures client invocation. These unpaired checks exercise behavior only.
 
 | Node | Idle | Worker bookkeeping completions | Retry after deadline | External commit to custody | No-wake body repair |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 20.20.2 | 65.008 s | 2 | 190 ms | 325 ms | 30.432 s |
-| 24.19.0 | 65.003 s | 2 | 21 ms | 260 ms | 30.300 s |
+| 20.20.2 | 65.003 s | 2 | 228 ms | 332 ms | 30.525 s |
+| 24.19.0 | 65.003 s | 2 | 147 ms | 263 ms | 30.367 s |
 
-Both runtimes also passed all 250 selected tests at `e63cf95` and 252
-at `2b15a89`. The outer waiters exited 143 during these three validation
-windows. Each original supervised session continued under the shared lock
-and recorded exit 0, matching its gate. Integrating `32bbbf2` after
-`d086d1a` changed only the benchmark and CI files. The package tree
-matches the tested archive.
+The outer waiter exited 143 while queued. The same supervised session
+acquired the shared lock and recorded exit 0, matching its gate. Integrating
+`62cece1` after `7a23b9a` changed only benchmark files. The package tree
+matches the tested archive. [Previous checks](https://github.com/deveshsangwan/html-inbox/blob/c73630197b7beb57b021c9b30b835d0b80e7e9ed/docs/performance/95-worker-scheduling.md#focused-validation)
+retain the separate 250, 252 and 253 test results and earlier controls.
 
 ## Measurement scope
 
@@ -116,8 +120,8 @@ records remains an open problem.
 
 The Linux checks used an isolated archive of `606df5ca2f54e49497f98d1286bf3868d640d10b`.
 Its CLI sources match `55b492f`, `069a024`, `460c6a2`, `7e07aae`,
-`cba620e`, `4fdaedd`, `ddf7b79`, `3a0fa96`, `75b8913` and
-`32bbbf2d72b23c10921231e0a501c2c2cb0ca5e0`.
+`cba620e`, `4fdaedd`, `ddf7b79`, `3a0fa96`, `75b8913`, `32bbbf2` and
+`62cece10e2c1dd6b2d1a50571732d0e20f959399`.
 Node 24.19.0 compiled the archive. Node 20.20.2 ran each case once in a
 private PID and loopback namespace with the [pinned workload](https://github.com/deveshsangwan/html-inbox/blob/3e36882113869771183053420430f970cfb7e27b/scripts/bench/scheduler-workload.cjs)
 and [worker observer](https://github.com/deveshsangwan/html-inbox/blob/da21f4ee0f3a37a52f1692ef32b9fb83840f0fa8/scripts/bench/scheduler-process.cjs).
