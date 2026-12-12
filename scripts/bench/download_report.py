@@ -6,7 +6,13 @@ import os
 from pathlib import Path
 import re
 import time
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
+
+
+class RejectStorageRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        fp.close()
+        raise ValueError('unexpected archive storage redirect')
 
 
 def archive_url(repository, artifact_id, token):
@@ -37,7 +43,7 @@ def download(repository, artifact_id, digest, token, destination):
     # Use a separate, unauthenticated request to the signed URL. Never log it.
     location = archive_url(repository, artifact_id, token)
     try:
-        with urlopen(location, timeout=45) as response:
+        with build_opener(RejectStorageRedirects).open(location, timeout=45) as response:
             data = response.read()
     except (HTTPException, OSError, ValueError):
         raise RuntimeError('archive storage download failed') from None
