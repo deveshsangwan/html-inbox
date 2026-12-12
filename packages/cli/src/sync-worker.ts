@@ -248,7 +248,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       return { coalesced: true };
     }
 
-    backgroundRequested = !options.temporary;
+    backgroundRequested = true;
     kick();
     return { coalesced: true };
   }
