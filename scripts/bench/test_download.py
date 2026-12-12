@@ -1,0 +1,69 @@
+"""Exercise artifact visibility, integrity and authentication boundaries without network access."""
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import download_report
+
+
+class ArtifactTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.destination = Path(temporary.name) / 'report.zip'
+        self.digest = hashlib.sha256(b'archive').hexdigest()
+        self.api = self.patch('HTTPSConnection').return_value
+        self.open = self.patch('urlopen')
+        self.open.return_value.__enter__.return_value.read.return_value = b'archive'
+        self.delay = self.patch('time').sleep
+
+    def patch(self, name):
+        replacement = patch.object(download_report, name)
+        self.addCleanup(replacement.stop)
+        return replacement.start()
+
+    def fetch(self, statuses):
+        self.api.getresponse.side_effect = [
+            Mock(status=status, getheader=Mock(return_value='https://storage.example/archive'))
+            for status in statuses
+        ]
+        download_report.download('owner/repo', '17', self.digest, 'synthetic', self.destination)
+
+    def test_retry_only_api_404_and_download_without_authorization(self):
+        self.fetch([404, 302])
+        self.api.request.assert_called_with('GET', '/repos/owner/repo/actions/artifacts/17/zip',
+                                            headers={'Authorization': 'Bearer synthetic', 'User-Agent': 'html-inbox-bench'})
+        self.delay.assert_called_once_with(1)
+        self.open.assert_called_once_with('https://storage.example/archive', timeout=45)
+        self.assertEqual(self.destination.read_bytes(), b'archive')
+
+    def test_lookup_failure_has_a_fixed_bound(self):
+        for statuses in ([404] * 4, [403], [500]):
+            with self.subTest(statuses=statuses):
+                self.api.reset_mock()
+                with self.assertRaises(RuntimeError):
+                    self.fetch(statuses)
+                self.assertEqual(self.api.request.call_count, len(statuses))
+                self.open.assert_not_called()
+                self.assertFalse(self.destination.exists())
+
+    def test_missing_id_or_digest_never_reaches_api(self):
+        for artifact_id, digest in [('', self.digest), ('17', '')]:
+            with self.assertRaises(ValueError):
+                download_report.download('owner/repo', artifact_id, digest, 'synthetic', self.destination)
+        self.api.request.assert_not_called()
+
+    def test_digest_mismatch_leaves_no_archive_to_extract(self):
+        self.digest = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'upload digest'):
+            self.fetch([302])
+        self.assertFalse(self.destination.exists())
+
+    def test_storage_errors_are_not_retried(self):
+        self.open.side_effect = OSError('storage unavailable')
+        with self.assertRaisesRegex(RuntimeError, "storage download failed"):
+            self.fetch([302])
+        self.delay.assert_not_called()
+        self.assertFalse(self.destination.exists())
