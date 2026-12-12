@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
-from run import (BUNDLE, HARNESS, REPO, build_fingerprints, check_export_report, check_listing,
+from run import (BUNDLE, DIST_HASH_FORMAT, HARNESS, REPO, build_fingerprints, check_export_report, check_listing,
                  check_metrics, check_operations, check_version, expect, operation_counts, summarize)
 
 
@@ -17,6 +17,9 @@ def check_provenance(environment):
            'missing execution limits')
 
     fingerprints = environment['fingerprints']
+    # Legacy reports have no format field. Workspace verification requires an exact match.
+    if 'dist_js_format' in fingerprints:
+        expect(fingerprints['dist_js_format'] == DIST_HASH_FORMAT, 'unknown dist fingerprint format')
     expect(fingerprints['candidate_sha256'] is None, 'hosted reports must use the production parser')
     files = fingerprints['bundle_js_files']
     entry = files.get('packages/cli/bundle/index.js')

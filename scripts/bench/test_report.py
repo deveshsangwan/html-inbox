@@ -109,6 +109,15 @@ class ReportTests(unittest.TestCase):
             with self.assertRaisesRegex(BehaviorCheckError, 'differ from workspace'):
                 verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
 
+    def test_unknown_dist_format_is_not_a_legacy_report(self):
+        self.load_report('cli20')
+        path = self.directory / 'environment.json'
+        environment = json.loads(path.read_text())
+        environment['fingerprints']['dist_js_format'] = 'unknown'
+        path.write_text(json.dumps(environment))
+        with self.assertRaisesRegex(BehaviorCheckError, 'unknown dist fingerprint format'):
+            verify(self.directory, COMMIT, 20, 'pull_request')
+
     def test_provenance_is_required_even_when_samples_match(self):
         self.load_report('cli20')
         path = self.directory / 'environment.json'

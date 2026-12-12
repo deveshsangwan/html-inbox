@@ -31,6 +31,7 @@ TERMINATE_GRACE_SECONDS = 2
 KILL_SETTLE_SECONDS = 2
 PROBE_TIMEOUT_SECONDS = 60
 HASH_CHUNK_BYTES = 1 << 20
+DIST_HASH_FORMAT = 'path-nul-size-nul-content-v2'
 
 
 class BehaviorCheckError(RuntimeError):
@@ -150,16 +151,35 @@ def stale_build_inputs():
     return sorted(stale)
 
 
-def update_hash(digest, path):
+def update_hash(digest, path, *, prefix_size=False):
     # Large allocations in the runner can contaminate later child RSS measurements.
     with path.open('rb') as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if prefix_size:
+            digest.update(str(size).encode() + b'\0')
+
+        total = 0
         while chunk := stream.read(HASH_CHUNK_BYTES):
+            total += len(chunk)
+            expect(total <= size, f'file grew while hashing {path}')
             digest.update(chunk)
+        expect(total == size, f'file shrank while hashing {path}')
+
     return digest
 
 
 def sha256_file(path):
     return update_hash(hashlib.sha256(), path).hexdigest()
+
+
+def dist_javascript_sha256(directory, relative_to):
+    # A NUL ends a filename, but arbitrary JS bytes need a length before the next path.
+    digest = hashlib.sha256()
+    for artifact in javascript_files(directory):
+        digest.update(artifact.relative_to(relative_to).as_posix().encode() + b'\0')
+        update_hash(digest, artifact, prefix_size=True)
+
+    return digest.hexdigest()
 
 
 def build_fingerprints(args):
@@ -169,13 +189,9 @@ def build_fingerprints(args):
     manifest = json.dumps(bundle_files, sort_keys=True, separators=(',', ':')).encode()
     entry = bundle_files[str(BUNDLE.relative_to(REPO))]
 
-    dist_hash = hashlib.sha256()
-    for artifact in javascript_files(DIST):
-        dist_hash.update(str(artifact.relative_to(REPO)).encode() + b'\0')
-        update_hash(dist_hash, artifact)
-
     return dict(bundle_sha256=entry['sha256'], bundle_js_files=bundle_files,
-                bundle_js_sha256=hashlib.sha256(manifest).hexdigest(), dist_js_sha256=dist_hash.hexdigest(),
+                bundle_js_sha256=hashlib.sha256(manifest).hexdigest(),
+                dist_js_format=DIST_HASH_FORMAT, dist_js_sha256=dist_javascript_sha256(DIST, REPO),
                 node_sha256=sha256_file(Path(args.node)),
                 harness_sha256={str(p.relative_to(REPO)): sha256_file(p) for p in HARNESS},
                 lockfile_sha256=sha256_file(REPO / 'pnpm-lock.yaml'),
