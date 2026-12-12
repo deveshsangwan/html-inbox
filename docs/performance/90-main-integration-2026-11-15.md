@@ -1,74 +1,33 @@
 # Formatter integration with the updated compatibility parent
 
-PR [#115](https://github.com/deveshsangwan/html-inbox/pull/115), related to [#90](https://github.com/deveshsangwan/html-inbox/issues/90). This receipt records source integration and focused correctness checks, not a new performance measurement or readiness approval.
+This receipt records the merge and focused correctness checks for [PR #115](https://github.com/deveshsangwan/html-inbox/pull/115), related to [issue #90](https://github.com/deveshsangwan/html-inbox/issues/90). The [full original receipt](https://github.com/deveshsangwan/html-inbox/blob/f30f5ceb5d64f05b72f747da70c2a3ac8c500d89/docs/performance/90-main-integration-2026-11-15.md) includes the 23 November 2026 correction.
 
 ## Source pins and resolution
 
-Tested candidate: `6fcd5e81b7181f3fcd44102cbf78f2ee6aef7dd6`, tree `ac4012ae41a220fdf152b87707be511b0e2cadd1`. Its ordinary merge parents are previous owner head `9f21a8dc1f1f4c7ac6e3b685e47078fbabe35cf6` and incoming `release/0.7` at `c4bdc98b91acc15fa67ecf5fdc2ed754e2f090fd`. The parent contains main `ff0bc4cda2db35cd014c6fcd31a3ffe659b12f17`, including PRs #126, #127, #125 and #128. Incoming 0.6.3 metadata and the 0.6.2 ownership-recovery guidance remain intact. No publication, release or performance merge was performed.
+The tested candidate was `6fcd5e81b7181f3fcd44102cbf78f2ee6aef7dd6` (tree `ac4012ae41a220fdf152b87707be511b0e2cadd1`). The merge had two parents.
 
-There was one conflict, in `viewer-render.ts` at the `renderLibrary` setup block. The resolution keeps PR #125's selected-source availability, escaped named empty title, publish target, document count and aria associations, then creates exactly one lazy formatter closure before rendering documents. One-argument date calls, the document-shell closure and invalid-date-before-Intl construction remain. The incoming native GET `requestSubmit()` and `#inbox-filter` focus behavior, client/HTTP/deletion/browser files and ownership code are unchanged from the parent. Neither whole-file side was selected.
+- The formatter branch at `9f21a8dc1f1f4c7ac6e3b685e47078fbabe35cf6`.
+- `release/0.7` at `c4bdc98b91acc15fa67ecf5fdc2ed754e2f090fd`. This parent included `main` at `ff0bc4cda2db35cd014c6fcd31a3ffe659b12f17` with PRs #126, #127, #125 and #128. The merge preserved the 0.6.3 metadata and 0.6.2 ownership-recovery guidance.
 
-The existing construction-bound test gained one combined assertion. It covers an empty selected inbox with an unrelated unavailable source, escaped selected-name text and help/count/empty aria references, then an actually unavailable selected source. Both render with an invalid timezone and must construct zero date formatters. Existing date, timezone, static UTC and populated-render bounds remain covered.
+The only conflict was in the setup for `renderLibrary` in [viewer-render.ts](../../packages/cli/src/viewer-render.ts). The resolution kept PR #125's selected-source availability check, escaped inbox name in the empty title, publish target, document count and ARIA associations. It then created one lazy formatter closure before rendering the list. The document shell kept its own closure. Both return invalid date strings before constructing `Intl.DateTimeFormat`.
 
-## Granted validation
+The incoming hub and filter coverage stayed unchanged, including the native GET form's `requestSubmit()` and `#inbox-filter` focus behavior. PR #115 also added a date-localization test to [viewer-browser.test.mjs](../../scripts/viewer-browser.test.mjs).
 
-Grant `root-owner90-6fcd-validation-20261115-r1` authorized one sequential run. `COREPACK_ENABLE_NETWORK=0` was set throughout; the existing pinned tools were used. No explicit install, full suite, package smoke, benchmark, reviewer or CI retry was run. Node 24's installation directory headed PATH for the two pnpm commands. Each test command used its absolute requested Node executable, with concurrency one.
+## Test coverage
 
-The grant's START, application and fixed-final monotonic values were set once before admission/build: `1431460.281804608`, `1432660.281804608`, `1432780.281804608`. Caps were 120/120/300/300/300/300 seconds and each complete cap fit the remaining application budget. GNU timeout reserved five seconds for forced shutdown within each cap, using TERM at 115 or 295 seconds and `--kill-after=5s`. All six commands exited zero, once each. No cap expired and no command was retried or left unrun.
+The formatter construction test in [viewer-render.test.ts](../../packages/cli/src/viewer-render.test.ts) gained two cases. The first selected an empty inbox while another source was unavailable. It checked the escaped inbox name and the filter's ARIA references to the help text, document count and empty title. The second selected an unavailable inbox and checked the fallback title. Neither render constructed a formatter, even with an invalid timezone.
 
-| Command | Runtime | Result |
-| --- | --- | --- |
-| `pnpm typecheck` | 24.19.0 | Exit 0 |
-| `pnpm build` | 24.19.0 | Exit 0 |
-| Six compiled files below | 20.20.2 | 42 passed, 0 skipped, exit 0 |
-| Six compiled files below | 24.19.0 | 42 passed, 0 skipped, exit 0 |
-| Three browser files below | 20.20.2 | 19 passed, 1 skipped, exit 0 |
-| Three browser files below | 24.19.0 | 19 passed, 1 skipped, exit 0 |
+At `6fcd5e8`, the unit test passed `timeZone: "UTC"` directly and the browser test read dates after client-side localization. Neither could detect the static exporter dropping the UTC option. On 23 November, commit `7d4c6f3` added a test in [static-export.test.ts](../../packages/cli/src/static-export.test.ts) that exports a real snapshot under a non-UTC process timezone and checks UTC text in both the index and the document shell.
 
-The only browser skip on each runtime was the opt-in live CDN test. Local deterministic CDN fixtures ran. The new hub immediate-filter/query/history/focus/JavaScript-disabled regressions and local/static date-localization tests passed.
+## Historical validation
 
-Absolute runtime paths were `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node` and `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node`. For each runtime, the complete test argv after that executable was:
+On the validation host, `pnpm typecheck` and `pnpm build` passed on Node 24.19.0. On each of Node 20.20.2 and 24.19.0, 42 focused tests and 19 browser tests passed at `6fcd5e8`. Only the opt-in live CDN test was skipped on each runtime. These counts rely on host-local records and cannot be reproduced from the repository alone.
 
-```sh
---test --test-concurrency=1 packages/cli/dist/viewer-render.test.js packages/cli/dist/static-export.test.js packages/cli/dist/viewer-http.test.js packages/cli/dist/hub-http.test.js packages/cli/dist/viewer-document-deletion.test.js packages/cli/dist/sync-reader-compatibility.test.js
---test --test-concurrency=1 scripts/viewer-browser.test.mjs scripts/hub-browser.test.mjs scripts/sync-reader-browser.test.mjs
-```
+The [original benchmark](90-formatters.md) covers the earlier measured revisions. The 15 November validation included no new benchmark or independent review. The focused checks alone cannot establish a speedup or release readiness.
 
-Complete outputs, argv, caps and admission timestamps are under `artifacts/owner90-6fcd-validation-r1/` in the owner checkout. The `seconds` fields in `checks.json` are derived from recorded start timestamps and exit-file mtimes; they are not performance measurements. TAP durations retain their original test-runner meaning.
+## Unresolved historical failures
 
-## Restoration failure, correction and bounded acceptance
+- During [local validation of the `5a8dba8` merge](88-main-integration-2026-11-15.md), the recoverable history gate test expected confirmed publication (exit 0) but got durable pending (exit 2). The cause remains unresolved.
+- [Push CI run 43671738643](https://github.com/deveshsangwan/html-inbox/actions/runs/43671738643) at `c4bdc98` recorded failures in queue observation and foreground startup locking on Ubuntu with Node 20. The aggregate Verify job failed. These failures remain unresolved.
 
-Fresh full generated backups were verified before building. Original `dist` had 393 entries; built and after-work `dist` had 397. Original `bundle` had two entries and was not rebuilt by this grant. Full before/built/after-work maps and bytes are retained. Both generated directories were restored to their original sets, types, bytes, modes and mtimes.
-
-The original final audit nevertheless **FAILED**, exit 1. Its exact tool error was:
-
-```text
-Traceback (most recent call last):
-  File "<stdin>", line 44, in <module>
-AssertionError
-```
-
-The failed assertion compared the before-map of `node_modules/.bin` with its current map. Source/index checks preceding it had passed. Only mtimes differed for the wrapper directory and `ncc`, `playwright` and `tsc-rs`; recorded sets, types, modes, sizes and hashes were identical. No independent causal proof identifies which operation changed those timestamps. Tool invariance is qualified to this recorded wrapper inventory, not the full dependency tree.
-
-A premature release-success message was withdrawn immediately after inspecting the tool result. It remains withdrawn; the original audit is not retroactively passed. The original failure and before/after tool maps remain preserved in `original-restoration-audit-failure.txt`, `audit-failure.json` and `tool-audit-deltas.json`.
-
-Only verified-identical wrapper/directory mtimes were restored from the before-map. The correction finished at monotonic `1431711.766237407`, 37.295108 seconds before the unchanged shorter cleanup boundary `1431749.061345385`, which was `min(fixed final, work settled + 120)`. No deadline extension or runtime retry occurred. LOCAL was explicitly released before detailed classification and has passed to another owner. Publication was held until root independently verified the generated maps, wrapper map, source and semantic index and accepted the corrected result.
-
-The owner process scan found no new observed node/chrome runtime whose cwd matched the candidate checkout. This is limited to the selected executables, new PIDs and readable `/proc` evidence. It is not universal process-cleanup proof, native platform qualification or an independent port audit. Only disposable fixture stores/processes/endpoints were exercised.
-
-## Audit references and remaining gates
-
-The shared artifact directory is `/home/agent/programming/html-inbox/artifacts/performance-ownership-integration-2026-11-15/`:
-
-- `owner90-6fcd-validation-grant.json`: SHA-256 `0dd6d3047df0d96d3d8bbe52ba840e05e3f1de0f174be96c6016c05ad36fbc9e`.
-- `owner90-6fcd-source-review.json`: SHA-256 `767054f25f8da87b6ed51328c37761c5fa2f5c748c48083ebbc6449e41fa3973`.
-- `owner90-root-restoration-audit.json`: SHA-256 `98f080e2c567427bfe81fd2bfc67f6e910dc49956c33bfc712728fa931ac3c71`.
-- `owner90-corrected-release-root-disposition.json`: SHA-256 `51784090b71da80964c22fb5800af78480885dfe54f566924cc50f5e4d3ade95`.
-
-The original benchmark report, raw JSON, harness and browser test blobs remain unchanged from `9f21a8d`. Original measurement pins and independent reviews at `b3d3eaf` remain historical evidence for those revisions. This integration was not benchmarked or freshly independently reviewed; root accepted the source resolution for focused validation. No new-head speedup is claimed. The receipt-only publication commit has the same source and test tree as tested `6fcd5e8`.
-
-These focused successes do not waive or explain the separate local 5a8 history-gate pending-2/exit-2 failure, the c4 push-CI run `43671738643` Ubuntu 20 queue-observation and foreground startup-lock failures with aggregate Verify failure, or older failure/retry limitations. Parent PR #114's later successful workflow jobs at `08d5b2b` do not explain those failures. New published-head CI and root readiness/integration decisions remain separate gates. PR #115 stays draft; no merge or release.
-
-## Correction, 23 November 2026
-
-Council round 1 found two overstatements in this receipt. First, "client/HTTP/deletion/browser files … unchanged from the parent" applies to the incoming hub and filter coverage only. This PR's own diff adds the date-localization test to `scripts/viewer-browser.test.mjs`. Second, "static UTC … remain covered" was wrong. The unit test passed `timeZone: "UTC"` directly, and the browser test inspects dates after the client rewrites them, so nothing caught the static exporter dropping that option. `packages/cli/src/static-export.test.ts` now exports a real snapshot under a non-UTC process timezone and checks UTC text in the index and document shell. The original text above is kept as recorded. The `6fcd5e8` validation counts above rest on retained host-local artifacts and cannot be reproduced from the repository alone; published-head CI is the reproducible check.
+Later successful jobs for [PR #114](https://github.com/deveshsangwan/html-inbox/pull/114) at `08d5b2b` did not explain either failure.

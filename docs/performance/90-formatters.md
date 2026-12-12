@@ -1,6 +1,8 @@
 # Per-render formatter reuse, issue #90
 
-Baseline: `1b2009132b8df184540c1990091fd1e9911dbb00` on `release/0.7`. Measured candidate: `76a6f4b95565c085759d8735bb68094cbdc6dc4c`. Both were independently archived from the actual Git refs and compiled with npm package tsc-rs 0.7.0, whose CLI reports `Version 7.1.0-dev`. The host CPU is Intel Core i5-7300HQ at 2.50 GHz; this model was read from `/proc/cpuinfo` after the run on the same host. Subsequent report commits do not change production code. The only production difference is a lazy formatter scoped to each render. The later merge with PR #125 at `6fcd5e8` changed surrounding `renderLibrary` code but not the formatter delta, which remains line-for-line identical at the current head; that integrated revision was not re-benchmarked. See the [integration receipt](90-main-integration-2026-11-15.md).
+The baseline was `1b2009132b8df184540c1990091fd1e9911dbb00` on `release/0.7`. The measured candidate was `76a6f4b95565c085759d8735bb68094cbdc6dc4c`. Both were independently archived from the actual Git refs and compiled with npm package tsc-rs 0.7.0, whose CLI reports `Version 7.1.0-dev`. The host CPU was an Intel Core i5-7300HQ at 2.50 GHz. The model was recorded on the same host after the run. Report commits through `9f21a8d` left production code unchanged. The only production difference between the measured revisions was a lazy formatter scoped to each render.
+
+The later merge with PR #125 at `6fcd5e8` changed surrounding `renderLibrary` code and preserved the formatter change line for line. The measurements here predate that integration. See the [integration receipt](90-main-integration-2026-11-15.md).
 
 ## Method
 
@@ -42,27 +44,27 @@ Decision: retain the production change. For all four large-workload runtime/rout
 
 All 880 HTTP responses have paired matching byte lengths and SHA-256 values. For each workload/route, baseline and candidate read the same stored fixture. The additional equivalence pass compares complete serialized HTML strings directly, not just their hashes, on both runtimes under English, French and Arabic locale environments. It crosses runtime TZ changes UTC, America/New_York, Asia/Kolkata and Pacific/Auckland with local/default formatting and four explicit zones. It covers viewer, hub, static index options and document shells; DST transitions, offset strings, local strings, date-only strings, invalid strings and HTML escaping. Server locale intentionally remains English as before; browser locale localization remains existing client behavior.
 
-Every measured baseline request constructs exactly 10 or 1,000 formatters; every candidate request constructs exactly one. Unit tests also verify zero construction for empty lists, all-invalid dates and filtered-out results, unchanged invalid-timezone errors on valid dates, and invalid-date fallback even with an invalid timezone. The closure becomes unreachable after each render; no global cache, eviction policy or runtime timezone invalidation is needed. Runtime TZ changes are tested within the same process.
+Every measured baseline request constructs exactly 10 or 1,000 formatters; every candidate request constructs exactly one. Unit tests also verify zero construction for empty lists, all-invalid dates and filtered-out results, unchanged invalid-timezone errors on valid dates, and invalid-date fallback even with an invalid timezone. For stored documents, [`parseDocumentMetadata`](../../packages/cli/src/documents.ts#L65-L88) rejects an invalid `createdAt` with `metadata.createdAt must be a valid date`, so the fallback is defensive behavior for direct renderer callers. The closure becomes unreachable after each render; no global cache, eviction policy or runtime timezone invalidation is needed. Runtime TZ changes are tested within the same process.
 
-## Check receipts
+## Historical check receipts
 
-Raw results and exact per-check commands/exit codes are committed in [90-formatter-results.json](90-formatter-results.json). The external artifact directory also contains complete logs, archived-source builds, immutable fixtures and full equivalence output.
+These checks cover the original measurement and report (candidate `76a6f4b`, report head `9f21a8d`). Run the commands from the repository root with the indicated Node version on `PATH`.
 
-- `typecheck`: exit 0, 1.4s. Command: `pnpm typecheck`.
-- `build`: exit 0, 1.6s. Command: `pnpm build`.
-- `v20.20.2-unit`: exit 0, 360.1s. Command: `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node scripts/run-unit-tests.mjs --test-concurrency=2`.
-- `v20.20.2-browser`: exit 0, 75.3s. Command: `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node --test --test-concurrency=1 scripts/content-copy-browser.test.mjs scripts/deletion-isolation-browser.test.mjs scripts/document-deletion-browser.test.mjs scripts/document-isolation-browser.test.mjs scripts/hub-browser.test.mjs scripts/sync-reader-browser.test.mjs scripts/viewer-browser.test.mjs`.
-- `v20.20.2-harness-skills-policy`: exit 0, 29.6s. Command: `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs`.
-- `v20.20.2-site`: exit 0, 0.2s. Command: `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node scripts/verify-site.mjs`.
-- `v20.20.2-site-theme`: exit 0, 0.3s. Command: `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node --test scripts/site-theme.test.mjs`.
-- `v20.20.2-package`: exit 0, 10.2s. Command: `/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node scripts/package-smoke.mjs`.
-- `v24.19.0-unit`: exit 0, 307.7s. Command: `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node scripts/run-unit-tests.mjs --test-concurrency=2`.
-- `v24.19.0-browser`: exit 0, 73.2s. Command: `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node --test --test-concurrency=1 scripts/content-copy-browser.test.mjs scripts/deletion-isolation-browser.test.mjs scripts/document-deletion-browser.test.mjs scripts/document-isolation-browser.test.mjs scripts/hub-browser.test.mjs scripts/sync-reader-browser.test.mjs scripts/viewer-browser.test.mjs`.
-- `v24.19.0-harness-skills-policy`: exit 0, 29.2s. Command: `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs`.
-- `v24.19.0-site`: exit 0, 0.2s. Command: `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node scripts/verify-site.mjs`.
-- `v24.19.0-site-theme`: exit 0, 0.2s. Command: `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node --test scripts/site-theme.test.mjs`.
-- `v24.19.0-package`: exit 0, 8.9s. Command: `/home/agent/.local/share/fnm/node-versions/v24.19.0/installation/bin/node scripts/package-smoke.mjs`.
-- `diff-check`: exit 0, 0.0s. Command: `git diff --check`.
+- `pnpm typecheck` (exit 0, 1.4s).
+- `pnpm build` (exit 0, 1.6s).
+- Node 20.20.2 (`unit`) · `node scripts/run-unit-tests.mjs --test-concurrency=2` (exit 0, 360.1s).
+- Node 20.20.2 (`browser`) · `node --test --test-concurrency=1 scripts/content-copy-browser.test.mjs scripts/deletion-isolation-browser.test.mjs scripts/document-deletion-browser.test.mjs scripts/document-isolation-browser.test.mjs scripts/hub-browser.test.mjs scripts/sync-reader-browser.test.mjs scripts/viewer-browser.test.mjs` (exit 0, 75.3s).
+- Node 20.20.2 (`harness-skills-policy`) · `node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs` (exit 0, 29.6s).
+- Node 20.20.2 (`site`) · `node scripts/verify-site.mjs` (exit 0, 0.2s).
+- Node 20.20.2 (`site-theme`) · `node --test scripts/site-theme.test.mjs` (exit 0, 0.3s).
+- Node 20.20.2 (`package`) · `node scripts/package-smoke.mjs` (exit 0, 10.2s).
+- Node 24.19.0 (`unit`) · `node scripts/run-unit-tests.mjs --test-concurrency=2` (exit 0, 307.7s).
+- Node 24.19.0 (`browser`) · `node --test --test-concurrency=1 scripts/content-copy-browser.test.mjs scripts/deletion-isolation-browser.test.mjs scripts/document-deletion-browser.test.mjs scripts/document-isolation-browser.test.mjs scripts/hub-browser.test.mjs scripts/sync-reader-browser.test.mjs scripts/viewer-browser.test.mjs` (exit 0, 73.2s).
+- Node 24.19.0 (`harness-skills-policy`) · `node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs` (exit 0, 29.2s).
+- Node 24.19.0 (`site`) · `node scripts/verify-site.mjs` (exit 0, 0.2s).
+- Node 24.19.0 (`site-theme`) · `node --test scripts/site-theme.test.mjs` (exit 0, 0.2s).
+- Node 24.19.0 (`package`) · `node scripts/package-smoke.mjs` (exit 0, 8.9s).
+- `git diff --check` (exit 0, 0.0s).
 
 The initial coordinator run completed all 80 request workers and paired response assertions, then exited 1 because the full HTML equivalence output exceeded the subprocess default 1 MiB buffer. The committed harness raises that limit to 32 MiB. The equivalence phase was rerun separately for both archived builds and all six runtime/locale combinations, exit 0 with exact 1,406,522-byte output equality each time; receipts are included in the committed JSON. No request timing or production code changed.
 
@@ -82,21 +84,47 @@ node scripts/performance/90-formatters.mjs run OUTPUT 1b2009132b8df184540c199009
 
 OUTPUT must not already contain baseline/candidate builds. The coordinator builds the refs from git archives and writes requests.json incrementally. It runs workers sequentially and asserts paired HTTP response hashes and exact equivalence output. The fixtures use newly generated IDs/timestamps, so hashes need only match within a reproduction. Raw values, process grouping and environment are in the committed JSON; no performance assertions run on shared CI.
 
-External artifacts: `/home/agent/programming/html-inbox/artifacts/performance-issues-2026-11-07/issue-90-measurements`; coordinator log is adjacent at `issue-90-benchmark.log`. This report and committed JSON are sufficient to inspect the measurements without that host.
+The committed [90-formatter-results.json](90-formatter-results.json) contains the raw per-request rows, equivalence receipts and check metadata. Its `checks` entries preserve the measurement host's absolute Node paths and checkout directory as provenance. Full logs and build trees stayed on the measurement host. Every table can be recomputed from the committed JSON without those files.
 
-This measures the compatibility branch on Linux and both supported runtime families, not a future 1.x code stack or macOS/Windows. Node20 and Node24 are compared independently; runtime differences are not attributed to this change. The full-request large workloads provide the go/no-go result; small workloads and first-request behavior are reported as checks on tradeoffs. Single-document shells retain one formatter construction and have no claimed speedup. Static output shares the optimized library path, but no static-export throughput claim is made. Release integration and forward-port qualification remain with root.
+This measures the compatibility branch on Linux and both supported runtime families, not a future 1.x code stack or macOS/Windows. Node20 and Node24 are compared independently; runtime differences are not attributed to this change. The full-request large workloads provide the go/no-go result; small workloads and first-request behavior are reported as checks on tradeoffs. Single-document shells retain one formatter construction and have no claimed speedup. Static output shares the optimized library path, but no static-export throughput claim is made. Release integration and forward-port qualification are outside this measurement.
 
+## Historical independent reviews and finding dispositions
 
-## Independent reviews and finding dispositions
+This section covers `b3d3eaf..9f21a8d`. The [original benchmark report](https://github.com/deveshsangwan/html-inbox/blob/9f21a8dc1f1f4c7ac6e3b685e47078fbabe35cf6/docs/performance/90-formatters.md) preserves the review record. Later integration and council rounds changed tests. The [PR #115 description](https://github.com/deveshsangwan/html-inbox/pull/115) is the current record.
 
 Both fresh reviewers inspected the same frozen revision `b3d3eafe901059a0d7ebc47aebea8ede1946d1de` against base `1b2009132b8df184540c1990091fd1e9911dbb00`, confirmed reading the complete execution contract and issue, and inspected the whole diff and raw evidence with its full rubric. Codex gpt-6.1-sol High performed the functionality review; Claude Code claudeAgent, claude-sonnet-5-5 Medium performed the code-quality review. Each independently passed functionality, code quality and performance evidence. Neither found a Critical, High or Medium issue. These are delegated review verdicts, not submitted GitHub reviews.
 
 - Functionality Low, incomplete skip accounting: accepted. Added both Windows PowerShell skips and the 161-pass/2-skip harness totals for each runtime, also reflected in raw check metadata.
 - Quality Low-1, harness structure and paragraph density: retained the current one-off harness. Named-function extraction would expand a measured investigation script without changing the small production mechanism. Avoid changing measured request phases merely for cleanup; reconsider extraction if the harness is reused.
-- Quality Low-2, coordinator not run end to end after its buffer fix: accepted the limitation and retained the explicit failure/recovery disclosure. Both reviewers accepted the independently recorded request phase and complete equivalence rerun. No additional heavy run was started after releasing the slot.
+- Quality Low-2, coordinator not run end to end after its buffer fix: accepted the limitation and retained the explicit failure/recovery disclosure. Both reviewers accepted the independently recorded request phase and complete equivalence rerun. There was no further full run in this revision range.
 - Quality Low-3, compiler/CPU metadata: accepted. Distinguished npm package version from the compiler CLI version and recorded the CPU model with its post-run capture provenance. Original request/equivalence samples are unchanged.
-- Quality Low-4, dense test fixtures and inline expected hub dates: retained the small direct fixture/oracle assertions. Another helper would add indirection to a short test without improving behavior coverage. No test logic changed after review.
-- Quality Suggestion-1, raw JSON size: retained the inspectable request samples and RSS measurements so the report can be audited without host access. Full HTML and bulky build/fixture artifacts remain external.
+- Quality Low-4, dense test fixtures and inline expected hub dates: retained the small direct fixture/oracle assertions. Another helper would add indirection to a short test without improving behavior coverage. Test logic stayed unchanged through `9f21a8d`.
+- Quality Suggestion-1, raw JSON size: retained the inspectable request samples and RSS measurements so the report can be audited without host access. Full HTML, builds and fixtures stayed on the measurement host.
 - Quality Suggestion-2, constructor Proxy overhead: accepted. Added the instrumentation limitation without guessing its contribution or attributing all measured difference to the formatter itself.
 
-Post-review changes are documentation and environment/check metadata only. Production, tests, harness, request samples and equivalence receipts remain identical to the reviewed revision. No material finding remains; no fresh code review or heavy rerun is needed for these reporting corrections. Forward-port qualification remains with root, and CI readiness is a separate integration gate.
+Between `b3d3eaf` and `9f21a8d`, only documentation and environment/check metadata changed. Production code, tests, the harness, request samples and equivalence receipts were identical at those two revisions. The reviewers left no material finding open. The reporting corrections required no further review or rerun at that time. Forward-port qualification and CI readiness remained separate.
+
+## Integrated-head measurement, 12 December 2026
+
+This run measures the code as integrated with the `release/0.7` parent. Baseline: `c4bdc98b91acc15fa67ecf5fdc2ed754e2f090fd`. Candidate: `f30f5ceb5d64f05b72f747da70c2a3ac8c500d89`, whose production source is unchanged in every later revision of this PR. The harness, fixtures, routes, process pairing and sample counts match the method above, as does the host CPU. The coordinator ran on Node 24.19.0 and the workers on Node 20.20.2 and 24.19.0:
+
+```sh
+node scripts/performance/90-formatters.mjs run OUTPUT c4bdc98b91acc15fa67ecf5fdc2ed754e2f090fd f30f5ceb5d64f05b72f747da70c2a3ac8c500d89 NODE_20_20_2 NODE_24_19_0
+```
+
+It ran in one serialized validation window from 09:35:22 to 09:37:06 UTC, exit 0. The window lock serializes cooperating test and benchmark runs only. Other activity on the shared host was not controlled. Raw rows and equivalence receipts are in [90-formatter-integrated-results.json](90-formatter-integrated-results.json). They contain no host paths.
+
+| Node | Documents | Route | Warm elapsed ms, before → after | Warm CPU ms, before → after | Elapsed change, ms / % | CPU change, ms / % | Peak RSS MiB, before → after |
+| --- | ---: | --- | --- | --- | ---: | ---: | --- |
+| v20.20.2 | 10 | viewer | 5.89 [5.34, 8.05] → 4.56 [4.25, 4.84] | 11.86 [11.13, 15.12] → 9.43 [9.29, 10.28] | -1.33 / -22.6% | -2.43 / -20.5% | 91.7 [90.6, 100.3] → 84.7 [84.1, 86.9] |
+| v20.20.2 | 10 | hub | 6.00 [5.68, 7.34] → 4.45 [4.30, 4.63] | 14.40 [12.66, 14.75] → 9.37 [9.23, 9.57] | -1.55 / -25.8% | -5.03 / -34.9% | 92.3 [91.5, 94.1] → 84.5 [83.7, 86.1] |
+| v20.20.2 | 1000 | viewer | 216.75 [207.14, 220.67] → 118.78 [112.53, 124.44] | 307.91 [305.35, 312.83] → 218.54 [211.91, 220.70] | -97.97 / -45.2% | -89.37 / -29.0% | 428.9 [427.1, 432.3] → 143.9 [140.4, 146.2] |
+| v20.20.2 | 1000 | hub | 217.04 [207.60, 229.27] → 119.50 [114.07, 126.49] | 313.40 [307.16, 328.35] → 214.87 [209.73, 223.03] | -97.54 / -44.9% | -98.53 / -31.4% | 421.0 [420.3, 427.7] → 148.8 [142.4, 149.7] |
+| v24.19.0 | 10 | viewer | 6.62 [6.50, 6.81] → 5.78 [5.35, 7.56] | 13.20 [12.42, 13.88] → 10.59 [10.07, 13.23] | -0.84 / -12.7% | -2.61 / -19.7% | 106.9 [106.6, 107.4] → 107.0 [106.6, 107.1] |
+| v24.19.0 | 10 | hub | 6.87 [6.39, 8.43] → 5.82 [5.26, 7.62] | 13.38 [13.27, 15.18] → 11.27 [9.94, 13.21] | -1.05 / -15.3% | -2.10 / -15.7% | 106.8 [106.6, 107.2] → 106.5 [106.2, 106.8] |
+| v24.19.0 | 1000 | viewer | 196.88 [193.99, 210.05] → 117.62 [106.02, 130.05] | 296.36 [290.85, 305.05] → 203.21 [196.35, 208.95] | -79.26 / -40.3% | -93.15 / -31.4% | 410.1 [408.3, 427.9] → 195.5 [178.0, 205.3] |
+| v24.19.0 | 1000 | hub | 198.75 [191.71, 205.27] → 111.68 [104.78, 119.09] | 295.14 [291.84, 295.46] → 206.73 [197.66, 217.68] | -87.07 / -43.8% | -88.41 / -30.0% | 392.5 [390.8, 434.1] → 179.9 [177.8, 207.6] |
+
+Values use the same median-of-process-medians convention as the tables above. Every baseline request constructed 10 or 1,000 formatters and every candidate request constructed one, including each process's first request. All 880 responses match their pair in byte length and SHA-256. The full-HTML equivalence pass produced identical baseline and candidate output in all six runtime/locale combinations. Each output was 1,412,182 bytes. That is larger than the historical 1,406,522 bytes because PR #125 changed the parent's library markup.
+
+At 1,000 documents, warm elapsed medians fell 40.3–45.2% and CPU medians fell 29.0–31.4%. In all four large-workload configurations, the slowest candidate process median beats the fastest baseline process median on both elapsed time and CPU. At 10 documents the medians also fell, but the Node 24 process ranges overlap, so no small-workload claim is made. This run confirms the historical result for the integrated code. The two runs are reported separately, not pooled.
