@@ -108,7 +108,7 @@ function renderLibrary(
               ? `<a class="empty-state__action" href="${clearPath}">Clear search</a>`
               : hasUnavailableInboxes
                 ? ""
-                : `<code tabindex="0">html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</code>`
+                : `<input class="publish-command" aria-label="Publish command" readonly value="html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title &quot;My document&quot; --type report">`
           }
         </section>`
       : `<ol class="document-list" aria-label="Published documents">${documents

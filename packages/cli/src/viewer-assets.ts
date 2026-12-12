@@ -289,19 +289,16 @@ h1 { margin: 0; color: var(--text-strong); font-weight: 650; letter-spacing: -0.
 }
 .empty-state__action:hover { border-color: var(--accent); }
 .empty-state [data-client-empty-query] { color: var(--text-strong); }
-.empty-state code {
-  user-select: all;
+.publish-command {
   display: block;
-  max-width: 100%;
+  width: 100%;
   margin-top: 1rem;
   padding: 0.65rem 0.8rem;
-  overflow-x: auto;
   color: var(--text);
   background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  font-size: 0.75rem;
-  white-space: nowrap;
+  font: 0.75rem/1.5 monospace;
 }
 .document-page { height: 100dvh; min-height: 0; overflow: hidden; }
 .document-view { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }

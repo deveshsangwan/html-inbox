@@ -380,12 +380,16 @@ for (const mode of ["local", "static"]) {
     await search.press("Escape");
     assert.equal(await search.inputValue(), "");
 
-    const command = page.locator(".empty-state code");
-    assert.equal(await command.getAttribute("tabindex"), "0");
-    await command.focus();
-    assert.equal(await page.evaluate(() => window.getSelection().toString()), await command.textContent());
+    const command = page.getByRole("textbox", { name: "Publish command" });
+    const selectedText = () => command.evaluate((element) => element.value.slice(element.selectionStart, element.selectionEnd));
+    const expected = 'html-inbox publish ./document.html --title "My document" --type report';
+    assert.equal(await command.isEditable(), false);
+    await page.locator(".library__bar summary").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await command.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await selectedText(), expected);
     await command.click();
-    assert.equal(await page.evaluate(() => window.getSelection().toString()), await command.textContent());
+    assert.equal(await selectedText(), expected);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     await search.fill("missing");

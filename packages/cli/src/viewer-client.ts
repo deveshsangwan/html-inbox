@@ -180,10 +180,10 @@ export function initializeViewer(): void {
       }).observe(libraryBar);
     }
 
-    const publishCommand = document.querySelector(".empty-state code");
+    const publishCommand = document.querySelector<HTMLInputElement>(".publish-command");
 
     if (publishCommand) {
-      const selectCommand = () => window.getSelection()?.selectAllChildren(publishCommand);
+      const selectCommand = () => publishCommand.select();
       publishCommand.addEventListener("focus", selectCommand);
       publishCommand.addEventListener("click", selectCommand);
     }
