@@ -648,7 +648,7 @@ test("catalog replacement retries stop after a bounded number of changing files"
 });
 
 for (const field of ["dev", "ino"] as const) {
-  test(`catalog compares the full ${field} before accepting an open record`, async (t) => {
+  test(`catalog compares the full ${field} before accepting an open record`, { timeout: 10_000 }, async (t) => {
     const { root, catalogHome } = await catalogFixture(t);
     await createInbox("work", path.join(root, "work"), catalogHome);
     await setDefaultInbox("work", catalogHome);

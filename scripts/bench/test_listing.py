@@ -8,6 +8,15 @@ from unittest.mock import patch
 import listing
 
 
+class ListingRuntimeTests(unittest.TestCase):
+    def test_one_executable_cannot_cover_both_runtimes(self):
+        with patch.object(subprocess, 'check_output', return_value='v24.19.0\n'):
+            self.assertEqual(listing.runtime_version('node', 24), 'v24.19.0')
+
+            with self.assertRaisesRegex(ValueError, 'Expected Node 20'):
+                listing.runtime_version('node', 20)
+
+
 class ListingBuildTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

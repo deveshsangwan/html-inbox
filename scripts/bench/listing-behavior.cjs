@@ -57,7 +57,8 @@ async function main() {
       } finally {
         fs.chmod = chmod;
       }
-      results.push({ records, warnings: warnings.slice(0, 6).sort(), modes, deniedCode });
+      assert.equal(warnings.length, 6, 'missing, unsafe and permission probes must add no warnings');
+      results.push({ records, warnings: warnings.sort(), modes, deniedCode });
     }
     for (const result of results) assert.deepEqual(result, results[0]);
     console.log(JSON.stringify({ node: process.version, builds, results, equivalent: true }));

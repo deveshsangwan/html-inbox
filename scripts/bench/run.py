@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Linux resource runner. No third party Python packages; build and bundle first."""
 import argparse
+from collections import Counter
 import filecmp
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import resource
@@ -290,30 +292,31 @@ class ProcessRunner:
         self.active = None
         self.unverified_groups = {}
 
-    def append(self, row, *, helper_output=False):
+    def append(self, row, operations=()):
         with (self.out / 'samples.jsonl').open('a') as stream:
             stream.write(json.dumps(row) + '\n')
 
         # Raw output stays in samples.jsonl; memory keeps only what the summary needs, so the
         # runner's high-water mark (inherited by later children) does not grow with output size.
         if 'wall_ms' in row:
-            operations = nested_operations(row['stdout']) if helper_output else []
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
-    def run(self, label, command, check=None, helper_checks=False):
+    def run(self, label, command, check=None, *, expected_operations=None):
         """Run a measured command; its row records how its behavior was checked.
 
-        `check` validates output in Python. Helper workloads assert inside Node and
-        exit nonzero on a mismatch, so their checks pass exactly when they exit 0.
+        Helpers assert inside Node. Verify their sample counts independently
+        before including operation timings in the summary.
         """
         def measured(result, completed):
             behavior = 'none' if completed else result['failure']
+            operations = ()
             try:
-                if completed:
-                    behavior = 'passed: helper exit status' if helper_checks else 'none'
-                    if check:
-                        check(result['output'])
-                        behavior = 'passed'
+                if completed and expected_operations is not None:
+                    operations = check_operations(result['output'], expected_operations)
+                    behavior = 'passed: helper output'
+                if completed and check:
+                    check(result['output'])
+                    behavior = 'passed'
             except BaseException:
                 behavior = 'failed'
                 raise
@@ -322,7 +325,7 @@ class ProcessRunner:
                                  cpu_ms=result['cpu_ms'], peak_rss_kib=result['peak_rss_kib'],
                                  runner_peak_rss_kib_at_spawn=result['runner_peak_rss_kib_at_spawn'],
                                  input_blocks=result['input_blocks'], output_blocks=result['output_blocks'],
-                                 behavior=behavior, stdout=result['output'], stderr=result['errors']), helper_output=helper_checks)
+                                 behavior=behavior, stdout=result['output'], stderr=result['errors']), operations)
             return result['output']
 
         return self.supervise(label, command, self.timeout, measured)
@@ -463,7 +466,7 @@ def run_workloads(args, runner, root):
         home = root / f'library-{count}'
         expected_ids = [f'bench-{i:05}' for i in range(count)]
         if args.workload in ['baseline', 'cli', 'viewer']:
-            runner.run(f'setup/{count}', helper + ['seed', str(home), str(count), str(args.sizes[0]), '1'], helper_checks=True)
+            runner.run(f'setup/{count}', helper + ['seed', str(home), str(count), str(args.sizes[0]), '1'], expected_operations={})
 
         if args.workload in ['baseline', 'cli']:
             def check_list(output):
@@ -478,7 +481,7 @@ def run_workloads(args, runner, root):
             if args.workload in ['baseline', mode]:
                 store = home if mode == 'viewer' else root / f'{mode}-{count}'
                 runner.run(f'{mode}/{count}', helper + [mode, str(store), str(count), str(args.sizes[0]), str(args.samples)],
-                           helper_checks=True)
+                           expected_operations=operation_counts(mode, count, args.samples))
 
     if args.workload in ['baseline', 'parser']:
         for size in args.sizes:
@@ -486,10 +489,39 @@ def run_workloads(args, runner, root):
                 command = helper + ['parser', str(root), '0', str(size), str(args.samples), shape]
                 if args.candidate:
                     command.append(str(Path(args.candidate).resolve()))
-                runner.run(f'parser/{shape}/{size}', command, helper_checks=True)
+                label = f'parser/{shape}/{size}'
+                runner.run(label, command, expected_operations={label: args.samples})
 
     runner.run('control/spawn-floor', ['/bin/true'])
     runner.interrupts.check()
+
+
+def check_manifest(result, destination, expected_ids):
+    inbox = next(destination.glob('i/*/index.html')).parent
+    prefix = inbox.relative_to(destination).as_posix()
+    expect(result['outputDir'] == str(destination) and result['inboxPath'] == '/' + prefix
+           and result['capability'] == inbox.name, 'export capability or destination mismatch')
+    manifest = result['manifest']
+    expect(manifest['documentCount'] == len(expected_ids), 'wrong manifest document count')
+    expect(json.loads((inbox / 'snapshot-manifest.json').read_text()) == manifest, 'stored manifest mismatch')
+
+    expected = {'index.html', '__html-inbox/ownership.json', f'{prefix}/index.html',
+                f'{prefix}/assets/viewer.css', f'{prefix}/assets/viewer.js', f'{prefix}/security-headers.json'}
+    for document in expected_ids:
+        for suffix in ('index.html', 'content/index.html', 'copy.json'):
+            expected.add(f'{prefix}/documents/{document}/{suffix}')
+    paths = [entry['path'] for entry in manifest['files']]
+    expect(paths == sorted(expected), 'incomplete or unexpected export manifest')
+    actual = {p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}
+    expect(actual == expected | {f'{prefix}/snapshot-manifest.json'}, 'export file set differs from manifest')
+
+    snapshot = hashlib.sha256()
+    for entry in manifest['files']:
+        path = destination / entry['path']
+        expect(path.stat().st_size == entry['size'] > 0 and sha256_file(path) == entry['sha256'],
+               f'export size or hash mismatch for {path}')
+        snapshot.update(f"{entry['path']}\0{entry['sha256']}\0{entry['size']}\0".encode())
+    expect(snapshot.hexdigest() == manifest['snapshotHash'], 'invalid snapshot hash')
 
 
 def measure_export(runner, cli, home, destination, count, expected_ids):
@@ -499,6 +531,7 @@ def measure_export(runner, cli, home, destination, count, expected_ids):
         expect((destination / '__html-inbox/ownership.json').is_file(), 'export has no ownership marker')
         expect(len(list(destination.glob('i/*/index.html'))) == 1, 'export does not have exactly one inbox index')
 
+        check_manifest(json.loads(output), destination, expected_ids)
         exported = list(destination.glob('**/documents/*/content/index.html'))
         exported_ids = sorted(content.parent.parent.name for content in exported)
         expect(exported_ids == expected_ids, f'export wrote {len(exported_ids)} documents, expected {count}')
@@ -517,16 +550,48 @@ def measure_export(runner, cli, home, destination, count, expected_ids):
     shutil.rmtree(destination)
 
 
-def nested_operations(output):
-    """Return (label, wall_ms) for each operation sample a helper printed as a JSON line."""
+def operation_counts(mode, count, samples):
+    if mode == 'viewer':
+        expected = {f'viewer/idle/{count}': 1, f'viewer/index/{count}': samples}
+        if count:
+            expected[f'viewer/content/{count}'] = samples
+        return expected
+
+    if mode == 'worker':
+        return {f'worker/window/{count}': samples}
+
+    prefix = 'peer/source-' if mode == 'sync' else 'managed/'
+    expected = {f'{prefix}{name}/{count}': samples for name in ('enroll', 'publish', 'status')}
+    if mode == 'sync':
+        expected.update({f'peer/initial/{count}': samples, f'peer/noop/{count}': samples})
+        if count:
+            expected[f'peer/repair/{count}'] = samples
+    return expected
+
+
+def check_operations(output, expected):
     operations = []
+    counts = Counter()
     for line in output.splitlines():
-        try:
-            nested = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(nested, dict) and 'wall_ms' in nested:
-            operations.append((nested['label'], nested['wall_ms']))
+        row = json.loads(line)
+        expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
+        label = row['label']
+        for field in ('wall_ms', 'cpu_ms', 'rss_bytes'):
+            value = row.get(field)
+            expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                   f'invalid {field} for {label}')
+        operations.append((label, row['wall_ms']))
+
+        if label.startswith('worker/'):
+            expect(label.startswith(('worker/idle/', 'worker/maintenance/')), 'unexpected worker label')
+            state = label.split('/')[1]
+            expect(row.get('state') == state and row.get('passes') == int(state == 'maintenance')
+                   and type(row.get('completed_run_at')) is int and row['completed_run_at'] > 0,
+                   f'inconsistent worker sample: {label}')
+            label = f"worker/window/{label.split('/', 2)[2]}"
+        counts[label] += 1
+
+    expect(dict(counts) == expected, f'operation counts {dict(counts)} differ from expected {expected}')
     return operations
 
 
