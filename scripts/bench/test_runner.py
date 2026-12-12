@@ -508,7 +508,22 @@ class RunnerTests(unittest.TestCase):
         self.assert_failed_cleanly(self.start(HANGING, 1, output), output)
 
         self.assert_processes_gone()
-        self.assertIn('TimeoutError', self.failures(output)[0]['error'])
+        failure = self.failures(output)[0]
+        self.assertIn('TimeoutError', failure['error'])
+        self.assertEqual(failure['reaped']['exit_code'], -signal.SIGKILL)
+        self.assertGreater(failure['reaped']['peak_rss_kib'], 0)
+
+    def test_clean_exit_during_timeout_cleanup_is_still_a_timeout(self):
+        output = self.root / 'results'
+        scenario = 'signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\nwhile True: signal.pause()'
+        self.assert_failed_cleanly(self.start(scenario, 3, output), output)
+
+        failure = self.failures(output)[0]
+        self.assertEqual(failure['label'], 'cli/version')
+        self.assertIn('TimeoutError', failure['error'])
+        self.assertEqual(failure['reaped']['exit_code'], 0)
+        self.assertGreater(failure['reaped']['elapsed_to_abort_ms'], 0)
+        self.assertNotIn('cli/version', json.loads((output / 'summary.json').read_text())['groups'])
 
     def test_runner_signals_clean_up_before_exit(self):
         for signum in [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]:
@@ -526,7 +541,10 @@ class RunnerTests(unittest.TestCase):
                 self.assert_failed_cleanly(runner, output)
 
                 self.assert_processes_gone()
-                self.assertIn('RunInterrupted', self.failures(output)[0]['error'])
+                failure = self.failures(output)[0]
+                self.assertIn('RunInterrupted', failure['error'])
+                self.assertEqual(failure['reaped']['exit_code'], -signal.SIGKILL)
+                self.assertGreaterEqual(failure['reaped']['cpu_ms'], 0)
 
     def test_descendant_outliving_successful_leader_fails_run(self):
         output = self.root / 'results'
@@ -540,6 +558,28 @@ class RunnerTests(unittest.TestCase):
 
 
 class GroupObservationTests(unittest.TestCase):
+    def test_failed_reap_has_no_resource_claim(self):
+        import run
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            runner = run.ProcessRunner(output, {}, 10, mock.Mock())
+            reap = runner.reap
+
+            def lose_usage(child):
+                reap(child)
+                raise RuntimeError('reap failed')
+
+            with mock.patch.object(runner, 'wait_for_exit', side_effect=TimeoutError('primary deadline')), \
+                    mock.patch.object(runner, 'reap', side_effect=lose_usage):
+                with self.assertRaisesRegex(RuntimeError, 'reap failed'):
+                    runner.run('synthetic', [sys.executable, '-c', 'import time; time.sleep(30)'])
+
+            failure = json.loads((output / 'failures.jsonl').read_text())
+            self.assertIn('primary deadline', failure['context'])
+            self.assertIsNone(failure['reaped'])
+            self.assertIsNone(runner.active)
+
     def test_unreadable_proc_fails_cleanup_but_kills_and_reaps_the_workload(self):
         import run
 

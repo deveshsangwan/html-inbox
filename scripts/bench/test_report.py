@@ -121,6 +121,23 @@ class ReportTests(unittest.TestCase):
                     with self.assertRaisesRegex(BehaviorCheckError, 'wrong command'):
                         check_command({**row, 'command': changed}, command[0], REPO, root, 2, 10240)
 
+    def test_viewer_order_and_document_rotation(self):
+        rows = self.load_report('full20', V2_ARCHIVE)
+        viewer = next(row for row in rows if row['label'] == 'viewer/100')
+        operations = list(map(json.loads, viewer['stdout'].splitlines()))
+        operations[1], operations[3] = operations[3], operations[1]
+        viewer['stdout'] = '\n'.join(map(json.dumps, operations))
+        self.write_samples(rows)
+        with self.assertRaisesRegex(BehaviorCheckError, 'wrong viewer request order'):
+            verify(self.directory, V2_COMMIT, 20, 'workflow_dispatch')
+
+        operations[1], operations[3] = operations[3], operations[1]
+        operations[4]['document'] = operations[2]['document']
+        viewer['stdout'] = '\n'.join(map(json.dumps, operations))
+        self.write_samples(rows)
+        with self.assertRaisesRegex(BehaviorCheckError, 'wrong viewer document rotation'):
+            verify(self.directory, V2_COMMIT, 20, 'workflow_dispatch')
+
     def test_process_metrics_behavior_and_summary(self):
         rows = self.load_report('cli20')
         for key, value in [('peak_rss_kib', None), ('input_blocks', -1), ('cpu_ms', float('inf')),
@@ -189,6 +206,7 @@ class ReportTests(unittest.TestCase):
         path = self.directory / 'environment.json'
         environment = json.loads(path.read_text())
         environment['report_version'] = REPORT_VERSION
+        environment['parser'] = json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version']
         path.write_text(json.dumps(environment))
         with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']):
             verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
@@ -204,6 +222,11 @@ class ReportTests(unittest.TestCase):
                     row[field] = original
             self.write_samples(rows)
 
+            path.write_text(json.dumps({**environment, 'parser': 'wrong'}))
+            with self.assertRaisesRegex(BehaviorCheckError, 'parser version differs'):
+                verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
+
+            path.write_text(json.dumps(environment))
             changed = json.loads(path.read_text())
             changed['fingerprints']['harness_sha256']['scripts/bench/run.py'] = '0' * 64
             path.write_text(json.dumps(changed))
