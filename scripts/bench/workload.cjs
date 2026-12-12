@@ -41,6 +41,42 @@ async function closeAfter(operation, close) {
   await close();
 }
 
+// The zero-route worker reports idle throughout its startup pass. Observe the committed
+// worker run under the same mutation lock so the writer has finished and released it.
+async function waitForWorkerRun(readWorker, previousRunAt, timeoutMs = 10000) {
+  const deadline = performance.now() + timeoutMs;
+  do {
+    const { lastRunAt, lastError } = await readWorker();
+    assert.equal(lastError, null, 'zero-route worker pass failed');
+    if (Number.isSafeInteger(lastRunAt) && lastRunAt !== previousRunAt) return lastRunAt;
+    await delay(10);
+  } while (performance.now() < deadline);
+
+  throw new Error('worker did not finish its zero-route bookkeeping before the deadline');
+}
+
+async function recordWorkerWindows({ worker, readWorker, passCount, samples, record, intervalMs = 1000 }) {
+  let completedRun = await waitForWorkerRun(readWorker, null);
+  let completedPasses = passCount();
+  assert.equal(completedPasses, 1, 'expected exactly one startup pass');
+
+  for (let i = 0; i < samples; i++) {
+    const result = await record(sample => sample.state === 'idle' ? 'worker/idle' : 'worker/maintenance', async () => {
+      await delay(intervalMs);
+      assert.equal(worker.status().processState, 'idle', 'zero-route worker stopped or acquired a route');
+      const passes = passCount() - completedPasses;
+      return { interval_ms: intervalMs, state: passes ? 'maintenance' : 'idle', passes, completed_run_at: completedRun };
+    });
+
+    if (result.passes) {
+      assert.equal(result.passes, 1, 'overlapping passes prevent isolating the next idle window');
+      completedRun = await waitForWorkerRun(readWorker, completedRun);
+      completedPasses++;
+      assert.equal(passCount(), completedPasses, 'another pass started while observing completion');
+    }
+  }
+}
+
 async function main() {
   const [mode, root, countValue, sizeValue, samplesValue, shape = 'text', candidate, implementationDist] = process.argv.slice(2);
   const count = Number(countValue), size = Number(sizeValue), samples = Number(samplesValue);
@@ -55,8 +91,10 @@ async function main() {
     const ioValue = (text, key) => Number(text.match(new RegExp(`^${key}: (\\d+)$`, 'm'))?.[1] ?? 0);
     const io = Object.fromEntries(['rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'].map(key => [key, ioValue(ioAfter, key) - ioValue(ioBefore, key)]));
     const inspection = inspect ? await inspect() : {};
-    console.log(JSON.stringify({ label: ['viewer', 'worker'].includes(mode) ? `${label}/${count}` : label, io, wall_ms: elapsed, cpu_ms: (used.user + used.system) / 1000,
+    const name = typeof label === 'function' ? label(result) : label;
+    console.log(JSON.stringify({ label: ['viewer', 'worker'].includes(mode) ? `${name}/${count}` : name, io, wall_ms: elapsed, cpu_ms: (used.user + used.system) / 1000,
       rss_bytes: process.memoryUsage().rss, ...result, ...inspection }));
+    return result;
   };
 
   if (mode === 'seed') return seed(root, count, size);
@@ -128,25 +166,20 @@ async function main() {
       await store.publish({ originalBytes: Buffer.from(html(size, 'text', `bench-${i}`)), title: `Benchmark ${i}`, type: 'report', sourceFileName: 'fixture.html' }, `bench-${i}`);
     }
     await store.setWorkerEnabled(true);
-    const worker = await load('sync-worker.js').startOwnedSyncWorker(root);
-    await closeAfter(async () => {
-      const deadline = Date.now() + 10000;
-      while (worker.status().processState !== 'idle') {
-        assert.ok(Date.now() < deadline, 'worker readiness deadline');
-        await delay(10);
-      }
-      for (let i = 0; i < samples; i++) {
-        await record('worker/idle', async () => {
-          await delay(1000);
-          assert.equal(worker.status().processState, 'idle');
-          return { interval_ms: 1000, state: 'idle' };
-        });
-      }
-    }, () => worker.close());
+    const { withStoreLock } = load('sync-files.js');
+    const readWorker = () => withStoreLock(path.join(root, 'sync'), 10000, async () => (await store.snapshot()).worker);
+    assert.equal((await readWorker()).lastRunAt, null, 'worker fixture must have no previous pass');
+
+    let passes = 0;
+    const worker = await load('sync-worker.js').startOwnedSyncWorker(root, { testHooks: {
+      onEvent(event) { if (event.type === 'pass') passes++; },
+    } });
+    await closeAfter(() => recordWorkerWindows({ worker, readWorker, passCount: () => passes, samples, record }),
+      () => worker.close());
     return;
   }
   throw new Error(`Unknown workload ${mode}`);
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { html, seed };
+module.exports = { recordWorkerWindows };
