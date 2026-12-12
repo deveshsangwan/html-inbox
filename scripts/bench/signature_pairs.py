@@ -12,9 +12,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
+
+if __package__:
+    from . import run as bench
+else:
+    import run as bench
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER = REPO / 'scripts/bench/run.py'
@@ -71,11 +76,9 @@ def plan_runs(args, runtimes):
 
 
 def probe_inputs(args):
-    from run import Interrupts, ProcessRunner, PROBE_TIMEOUT_SECONDS, fixture_environment
-
-    timeout = min(args.timeout, PROBE_TIMEOUT_SECONDS)
-    with closing(Interrupts()) as interrupts, tempfile.TemporaryDirectory() as directory:
-        runner = ProcessRunner(args.out, fixture_environment(Path(directory)), timeout, interrupts)
+    timeout = min(args.timeout, bench.PROBE_TIMEOUT_SECONDS)
+    with closing(bench.Interrupts()) as interrupts, tempfile.TemporaryDirectory() as directory:
+        runner = bench.ProcessRunner(args.out, bench.fixture_environment(Path(directory)), timeout, interrupts)
         commit = runner.capture('probe/commit', ['git', 'rev-parse', 'HEAD'], timeout).strip()
         dirty = runner.capture('probe/dirty', ['git', 'status', '--porcelain'], timeout)
         nodes = {}
@@ -126,19 +129,6 @@ def block(run):
     return (run['runtime'], run['count'], run['size'], run['variant'], run['pair'])
 
 
-def intended_operations(workload, count):
-    """Operation labels and repeat counts each process must emit, mirroring signatures.cjs."""
-    churn_rounds = -(-18_000 // count) if count >= 1000 else 3
-    operations = {'snapshot-cold': 1, 'snapshot-warm': 5, 'list': 1, 'churn-miss': churn_rounds, 'churn-repeat': churn_rounds}
-    if count:
-        # Without records there is nothing to get or corrupt, so signatures.cjs skips both.
-        operations.update({'get': 1, 'adversarial': 1})
-    if workload == 'signatures':
-        operations.update({'worker-startup': 1, 'worker-noop-validated-custody': 1, 'worker-idle': 1, 'worker-close': 1})
-
-    return Counter({f'signatures/{name}/{count}': times for name, times in operations.items()})
-
-
 def summarize(planned, commands, workload):
     exit_codes = {block(entry): entry['exit_code'] for entry in commands}
     missing_processes = [dict(runtime=run['runtime'], count=run['count'], body_bytes=run['size'], variant=run['variant'], pair=run['pair'],
@@ -168,7 +158,7 @@ def summarize(planned, commands, workload):
                 operation = json.loads(line)
                 operations[operation['label']].append(operation)
 
-        expected = intended_operations(workload, entry['count'])
+        expected = bench.signature_operation_counts(workload, entry['count'])
         for label in sorted(set(expected) | set(operations)):
             if len(operations[label]) != expected[label]:
                 missing_operations.append(dict(runtime=entry['runtime'], count=entry['count'], body_bytes=entry['size'], variant=entry['variant'],

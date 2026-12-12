@@ -1,6 +1,5 @@
 """Exercise the public runner end to end with synthetic fixtures."""
 import argparse
-import importlib.util
 import json
 import os
 import select
@@ -14,6 +13,12 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+
+if __package__:
+    from . import run as bench, signature_pairs
+else:
+    import run as bench
+    import signature_pairs
 
 RUNNER = Path(__file__).with_name('run.py')
 CLEAN = {'fixture_root_removed': True, 'children_reaped': True, 'process_groups_empty': True}
@@ -56,12 +61,24 @@ if command == 'list':
     print(LIST_OUTPUT)
 if command == 'export':
     out = sys.argv[sys.argv.index('--out') + 1]
-    for name in ['index.html', '__html-inbox/ownership.json', 'i/capability/index.html']:
-        if name == MISSING_EXPORT_FILE:
-            continue
-        os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
-        open(os.path.join(out, name), 'w').close()
-    os.makedirs(out, exist_ok=True)
+    import hashlib
+    from pathlib import Path
+    files = []
+    digest = hashlib.sha256()
+    for name in sorted(['index.html', '__html-inbox/ownership.json', 'i/capability/index.html',
+                        'i/capability/assets/viewer.js', 'i/capability/assets/viewer.css',
+                        'i/capability/security-headers.json']):
+        path = Path(out, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = b'file'
+        sha = hashlib.sha256(content).hexdigest()
+        files.append(dict(path=name, size=len(content), sha256=sha))
+        digest.update(f'{name}\\0{sha}\\0{len(content)}\\0'.encode())
+        if name != MISSING_EXPORT_FILE:
+            path.write_bytes(content)
+    manifest = dict(documentCount=0, files=files, snapshotHash=digest.hexdigest())
+    Path(out, 'i/capability/snapshot-manifest.json').write_text(json.dumps(manifest))
+    print(json.dumps(dict(outputDir=out, inboxPath='/i/capability', capability='capability', manifest=manifest)))
     if SIGNAL_RUNNER:
         os.kill(os.getppid(), signal.SIGTERM)
     if FAIL_THEN_SIGNAL:
@@ -203,7 +220,7 @@ class RunnerTests(unittest.TestCase):
             self.fail(f'synthetic processes may still run: {self.teardown_problems}')
 
     def start(self, scenario, timeout, output, lock_fixtures=False, list_output='[]', missing_export_file=None,
-              signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700):
+              signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700, workload='cli'):
         settings = (f'PIDS = {str(self.pids)!r}\nLOCK_FIXTURES = {lock_fixtures}\nLIST_OUTPUT = {list_output!r}\n'
                     f'MISSING_EXPORT_FILE = {missing_export_file!r}\nSIGNAL_RUNNER = {signal_runner}\n'
                     f'FAIL_THEN_SIGNAL = {fail_then_signal}\nHANG_PROBE = {hang_probe}\n')
@@ -215,7 +232,8 @@ class RunnerTests(unittest.TestCase):
         # The runner's fixture roots go inside this test's directory, so even a regressed runner cannot leave one in /tmp.
         temporary = self.root / 'tmp'
         temporary.mkdir(exist_ok=True)
-        runner = subprocess.Popen(['python3', str(RUNNER), 'cli', '--counts', '0', '--samples', '1', '--allow-stale-build',
+        sizes = ['--sizes', '10240'] if workload in bench.SIGNATURE_WORKLOADS else []
+        runner = subprocess.Popen(['python3', str(RUNNER), workload, *sizes, '--counts', '0', '--samples', '1', '--allow-stale-build',
                                    '--node', str(self.executable), '--timeout', str(timeout), '--out', str(output)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, 'TMPDIR': str(temporary)})
         self.addCleanup(self.stop_runner, runner)
@@ -284,7 +302,7 @@ class RunnerTests(unittest.TestCase):
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertTrue(all(row['wall_ms'] > 0 and row['exit_code'] == 0 for row in rows if 'wall_ms' in row))
         self.assertEqual({row['label']: row['behavior'] for row in rows if 'wall_ms' in row},
-                         {'control/spawn-floor': 'none', 'cli/version': 'none', 'setup/0': 'passed: helper exit status',
+                         {'control/spawn-floor': 'none', 'cli/version': 'none', 'setup/0': 'passed: helper output',
                           'cli/list/0': 'passed', 'cli/export/0': 'passed'})
         self.assertTrue(all(row['runner_peak_rss_kib_at_spawn'] > 0 for row in rows if 'wall_ms' in row))
         environment = json.loads((output / 'environment.json').read_text())
@@ -303,7 +321,8 @@ class RunnerTests(unittest.TestCase):
 
     def test_export_missing_any_required_file_fails(self):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
-                 'i/capability/index.html': 'exactly one inbox index'}
+                 'i/capability/index.html': 'exactly one inbox index',
+                 'i/capability/assets/viewer.js': 'file set differs'}
         for name, expected_error in cases.items():
             with self.subTest(missing=name):
                 output = self.root / f'results-{name.replace("/", "-")}'
@@ -313,6 +332,32 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(failure['label'], 'cli/export/0')
                 self.assertIn('BehaviorCheckError', failure['error'])
                 self.assertIn(expected_error, failure['error'])
+
+    def test_success_exit_with_incomplete_or_malformed_operations_fails(self):
+        partial = json.dumps(dict(label='viewer/idle/0', wall_ms=1000, cpu_ms=1, rss_bytes=1024))
+        for case, payload in [('empty', ''), ('truncated', partial), ('malformed', '{')]:
+            with self.subTest(case=case):
+                output = self.root / case
+                scenario = f"if command == 'viewer': sys.stdout.write({payload!r})"
+                runner = self.start(scenario, 10, output, workload='viewer')
+                self.assert_failed_cleanly(runner, output)
+                self.assertEqual(self.failures(output)[0]['label'], 'viewer/0')
+                last = json.loads((output / 'samples.jsonl').read_text().splitlines()[-1])
+                self.assertEqual((last['exit_code'], last['behavior'], last['stdout']), (0, 'failed', payload))
+
+    def test_signature_setup_must_be_silent_and_process_output_complete(self):
+        row = json.dumps(dict(label='signatures/list/0', wall_ms=1, cpu_ms=1, rss_bytes=1024))
+        for phase, mode in [('setup', 'signature-setup'), ('process', 'signature-history')]:
+            with self.subTest(phase=phase):
+                output = self.root / phase
+                scenario = f"if sys.argv[3] == {mode!r}: print({row!r})"
+                self.assert_failed_cleanly(self.start(scenario, 10, output, workload='signature-history'), output)
+
+                failure = self.failures(output)[0]
+                self.assertEqual(failure['label'], f'signatures/{phase}/0')
+                self.assertIn('operation counts', failure['error'])
+                last = json.loads((output / 'samples.jsonl').read_text().splitlines()[-1])
+                self.assertEqual((last['exit_code'], last['behavior'], last['stdout'].strip()), (0, 'failed', row))
 
     def test_unlaunchable_node_is_recorded_as_probe_failure(self):
         output = self.root / 'results'
@@ -430,12 +475,10 @@ class RunnerTests(unittest.TestCase):
 
 class GroupObservationTests(unittest.TestCase):
     def test_unreadable_proc_fails_cleanup_but_kills_and_reaps_the_workload(self):
-        import run
-
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             interrupts = mock.Mock()
-            runner = run.ProcessRunner(output, {}, 10, interrupts)
+            runner = bench.ProcessRunner(output, {}, 10, interrupts)
             with mock.patch.object(runner, 'wait_for_exit', side_effect=TimeoutError('primary deadline')), \
                     mock.patch.object(Path, 'read_bytes', side_effect=PermissionError('cannot inspect /proc')):
                 with self.assertRaisesRegex(PermissionError, 'cannot inspect /proc'):
@@ -535,6 +578,24 @@ class InstrumentationTests(unittest.TestCase):
             self.assertEqual({key: cleanup[key] for key in CLEAN}, CLEAN)
             self.assertEqual(cleanup['unverified_groups'], [])
 
+    def test_real_empty_signature_history_has_one_silent_setup_and_thirteen_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'results'
+            result = subprocess.run([sys.executable, str(RUNNER), 'signature-history', '--counts', '0', '--sizes', '10240',
+                                     '--samples', '1', '--timeout', '10', '--out', str(output)],
+                                    capture_output=True, timeout=40)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+
+            rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
+            setup, process = [row for row in rows if row['label'].startswith('signatures/')]
+            self.assertEqual((setup['label'], setup['stdout']), ('signatures/setup/0', ''))
+            self.assertEqual(process['label'], 'signatures/process/0')
+            self.assertEqual([setup['behavior'], process['behavior']], ['passed: helper output'] * 2)
+            labels = [json.loads(line)['label'] for line in process['stdout'].splitlines()]
+            self.assertCountEqual(labels, ['signatures/snapshot-cold/0', 'signatures/list/0'] +
+                                  ['signatures/snapshot-warm/0'] * 5 +
+                                  ['signatures/churn-miss/0', 'signatures/churn-repeat/0'] * 3)
+
     def test_signature_setup_preserves_measured_fixture_body(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -601,9 +662,6 @@ class InstrumentationTests(unittest.TestCase):
                     self.assertFalse(output.exists())
 
     def test_signature_pair_plan_gives_every_dotted_runtime_process_its_own_output_and_log(self):
-        spec = importlib.util.spec_from_file_location('signature_pairs', RUNNER.with_name('signature_pairs.py'))
-        signature_pairs = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(signature_pairs)
         args = argparse.Namespace(out=Path('/synthetic/pairs'), cells=[(100, 10240)], pairs=5, variants=['parent', 'keys', 'candidate'])
         runs = signature_pairs.plan_runs(args, ['v20.20.2', 'v24.19.0'])
 
@@ -615,15 +673,12 @@ class InstrumentationTests(unittest.TestCase):
         self.assertEqual([run['variant'] for run in runs[:6]], ['parent', 'keys', 'candidate', 'candidate', 'keys', 'parent'])
 
     def test_signature_pair_summary_checks_every_block_against_intended_operations(self):
-        spec = importlib.util.spec_from_file_location('signature_pairs', RUNNER.with_name('signature_pairs.py'))
-        signature_pairs = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(signature_pairs)
-        intended = signature_pairs.intended_operations('signatures', 100)
+        intended = bench.signature_operation_counts('signatures', 100)
         self.assertEqual(sum(intended.values()), 19)
         self.assertEqual(intended['signatures/snapshot-warm/100'], 5)
-        self.assertEqual(signature_pairs.intended_operations('signature-history', 1000)['signatures/churn-miss/1000'], 18)
-        self.assertNotIn('signatures/worker-idle/1000', signature_pairs.intended_operations('signature-history', 1000))
-        empty_cell = signature_pairs.intended_operations('signatures', 0)
+        self.assertEqual(bench.signature_operation_counts('signature-history', 1000)['signatures/churn-miss/1000'], 18)
+        self.assertNotIn('signatures/worker-idle/1000', bench.signature_operation_counts('signature-history', 1000))
+        empty_cell = bench.signature_operation_counts('signatures', 0)
         self.assertNotIn('signatures/get/0', empty_cell)
         self.assertNotIn('signatures/adversarial/0', empty_cell)
         self.assertEqual(sum(empty_cell.values()), 17)
