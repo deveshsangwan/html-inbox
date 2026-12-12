@@ -718,7 +718,7 @@ class InstrumentationTests(unittest.TestCase):
 
     def test_signature_pair_plan_gives_every_dotted_runtime_process_its_own_output_and_log(self):
         args = self.pair_arguments(Path('/synthetic/pairs'), 100, 5, ['parent', 'keys', 'candidate'])
-        runs = signature_pairs.plan_runs(args, ['v20.20.2', 'v24.19.0'])
+        runs = signature_pairs.plan_runs(args, {'v20.20.2': '/node20', 'v24.19.0': '/node24'})
 
         self.assertEqual(len(runs), 30)
         paths = [run['out'] for run in runs] + [run['log'] for run in runs]
@@ -729,7 +729,8 @@ class InstrumentationTests(unittest.TestCase):
 
     def pair_environment(self, run):
         return dict(node=run['runtime'], counts=[run['count']], sizes=[run['size']], samples=1,
-                    invocation=['run.py', 'signatures'], signature_implementation=run['implementation'])
+                    invocation=[str(RUNNER.resolve()), 'signatures', '--node', run['node']],
+                    fixture_root=str(run['out'] / 'fixture'), signature_implementation=run['implementation'])
 
     def test_signature_pairs_reject_mismatched_process_and_changed_graph(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -737,7 +738,7 @@ class InstrumentationTests(unittest.TestCase):
             args.candidate_dist.mkdir()
             module = args.candidate_dist / 'sync-store.js'
             module.write_text('original')
-            planned = signature_pairs.plan_runs(args, ['v20.20.2'])
+            planned = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
             run = planned[-1]
             run['out'].mkdir()
             path = run['out'] / 'environment.json'
@@ -762,6 +763,71 @@ class InstrumentationTests(unittest.TestCase):
                     path.write_text(json.dumps(dict(environment, signature_implementation=implementation)))
                     signature_pairs.summarize(planned, [dict(run, exit_code=0)], 'signatures')
 
+    def write_signature_block(self, run, labels):
+        output = run['out']
+        output.mkdir()
+        environment = self.pair_environment(run)
+        root = environment['fixture_root']
+        (output / 'environment.json').write_text(json.dumps(environment))
+        (output / 'summary.json').write_text(json.dumps({'success': True}))
+        (output / 'cleanup.json').write_text(json.dumps(dict(CLEAN, fixture_root=root, unverified_groups=[])))
+
+        mode = {'parent': 'uncached-parent', 'keys': 'keys', 'candidate': 'full'}[run['variant']]
+        cpu = {'parent': 10, 'keys': 8, 'candidate': 4}[run['variant']]
+        operations = [json.dumps(dict(label=label, cpu_ms=cpu, wall_ms=1, signature_mode=mode,
+                                      crypto={'verifications': 0}, memory_after_gc={'heapUsed': 1})) for label in labels]
+        count = run['count']
+        helper = [run['node'], '--expose-gc', str(RUNNER.resolve().with_name('workload.cjs'))]
+        args = [f'{root}/signatures-{count}-0', str(count), str(run['size']), '1',
+                run['implementation']['signature_mode'], '-', run['implementation']['dist']]
+        control = dict(label='control/spawn-floor', command=['/bin/true'], exit_code=0, behavior='none', stdout='')
+        setup = dict(label=f'signatures/setup/{count}', command=helper + ['signature-setup'] + args,
+                     exit_code=0, behavior='passed: helper output', stdout='')
+        measured = dict(label=f'signatures/process/{count}', command=helper + ['signatures'] + args,
+                        exit_code=0, behavior='passed: helper output', stdout='\n'.join(operations))
+        (output / 'samples.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in [control, setup, measured, control]))
+
+    def test_signature_pairs_bind_observations_to_the_measured_child(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.pair_arguments(Path(directory), 0, 1, ['parent', 'keys', 'candidate'])
+            planned = signature_pairs.plan_runs(args, {'v20.20.2': '/node20', 'v24.19.0': '/node24'})
+            counts = bench.signature_operation_counts('signatures', 0)
+            for run in planned:
+                self.write_signature_block(run, [label for label, n in counts.items() for _ in range(n)])
+
+            commands = [dict(run, exit_code=0) for run in planned]
+            result = signature_pairs.summarize(planned, commands, 'signatures')
+            self.assertTrue(result['complete'])
+            self.assertEqual(len(result['paired_vs_keys']), 2 * len(counts))
+            self.assertEqual({row['cpu_ratio'] for row in result['paired_vs_keys']}, {0.5})
+            self.assertEqual({row['cpu_ratio'] for row in result['paired']}, {0.4, 0.8})
+
+            samples = planned[2]['out'] / 'samples.jsonl'
+            original = samples.read_text()
+            samples.write_text((planned[5]['out'] / 'samples.jsonl').read_text())
+            with self.assertRaisesRegex(ValueError, 'invalid child receipt'):
+                signature_pairs.summarize(planned, commands, 'signatures')
+
+            for fault in ['misplaced stdout', 'wrong dist', 'failed child', 'unchecked', 'missing floor', 'wrong label']:
+                rows = [json.loads(line) for line in original.splitlines()]
+                setup, measured = rows[1:3]
+                if fault == 'misplaced stdout':
+                    setup['stdout'], measured['stdout'] = measured['stdout'], ''
+                elif fault == 'wrong dist':
+                    measured['command'][-1] = '/other'
+                elif fault == 'failed child':
+                    setup['exit_code'] = 1
+                elif fault == 'unchecked':
+                    measured['behavior'] = 'none'
+                elif fault == 'missing floor':
+                    rows.pop()
+                else:
+                    measured['label'] = setup['label']
+
+                samples.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+                with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, 'child|stdout'):
+                    signature_pairs.summarize(planned, commands, 'signatures')
+
     def test_signature_pair_summary_checks_every_block_against_intended_operations(self):
         intended = bench.signature_operation_counts('signatures', 100)
         self.assertEqual(sum(intended.values()), 19)
@@ -773,33 +839,23 @@ class InstrumentationTests(unittest.TestCase):
         self.assertNotIn('signatures/adversarial/0', empty_cell)
         self.assertEqual(sum(empty_cell.values()), 17)
 
-        def write_block(run, labels):
-            run['out'].mkdir()
-            (run['out'] / 'environment.json').write_text(json.dumps(self.pair_environment(run)))
-            (run['out'] / 'summary.json').write_text(json.dumps({'success': True}))
-            (run['out'] / 'cleanup.json').write_text(json.dumps(dict(CLEAN, unverified_groups=[])))
-            mode = 'uncached-parent' if run['variant'] == 'parent' else 'full'
-            rows = [json.dumps({'label': label, 'cpu_ms': 4.0 if run['variant'] == 'candidate' else 10.0, 'wall_ms': 1.0,
-                                'signature_mode': mode, 'crypto': {'verifications': 0}, 'memory_after_gc': {'heapUsed': 1}}) for label in labels]
-            (run['out'] / 'samples.jsonl').write_text(json.dumps({'stdout': '\n'.join(rows)}) + '\n')
-
         # Adversarial is absent from every block, so it cannot be inferred from observed rows.
         complete_labels = [label for label, times in intended.items() for _ in range(times) if 'adversarial' not in label]
         truncated_labels = [label for label in complete_labels if 'snapshot-warm' not in label] + ['signatures/snapshot-warm/100']
         with tempfile.TemporaryDirectory() as directory:
             args = self.pair_arguments(Path(directory), 100, 2, ['parent', 'candidate'])
-            planned = signature_pairs.plan_runs(args, ['v20.20.2'])
-            write_block(planned[0], complete_labels)
-            write_block(planned[1], truncated_labels)
-            write_block(planned[2], complete_labels)
+            planned = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
+            self.write_signature_block(planned[0], complete_labels)
+            self.write_signature_block(planned[1], truncated_labels)
+            self.write_signature_block(planned[2], complete_labels)
             commands = [dict(planned[0], exit_code=0), dict(planned[1], exit_code=0), dict(planned[2], exit_code=1)]
             result = signature_pairs.summarize(planned, commands, 'signatures')
 
             empty_args = self.pair_arguments(Path(directory) / 'empty', 100, 1, ['parent', 'candidate'])
-            empty = signature_pairs.plan_runs(empty_args, ['v24.19.0'])
+            empty = signature_pairs.plan_runs(empty_args, {'v24.19.0': '/node24'})
             (Path(directory) / 'empty').mkdir()
             for run in empty:
-                write_block(run, [])
+                self.write_signature_block(run, [])
             empty_result = signature_pairs.summarize(empty, [dict(run, exit_code=0) for run in empty], 'signatures')
 
         self.assertFalse(result['complete'])
@@ -812,8 +868,8 @@ class InstrumentationTests(unittest.TestCase):
         self.assertEqual({(row['operation'].split('/')[1], row['variant']): row['samples'] for row in result['marginal']}
                          [('snapshot-warm', 'parent')], 5)
         with tempfile.TemporaryDirectory() as directory:
-            zero = signature_pairs.plan_runs(self.pair_arguments(Path(directory), 0, 1, ['parent']), ['v20.20.2'])
-            write_block(zero[0], [label for label, times in empty_cell.items() for _ in range(times)])
+            zero = signature_pairs.plan_runs(self.pair_arguments(Path(directory), 0, 1, ['parent']), {'v20.20.2': '/node20'})
+            self.write_signature_block(zero[0], [label for label, times in empty_cell.items() for _ in range(times)])
             zero_result = signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)], 'signatures')
             with self.assertRaisesRegex(ValueError, 'duplicate'):
                 signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)] * 2, 'signatures')

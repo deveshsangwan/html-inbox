@@ -111,6 +111,45 @@ async function assertReceiver(store, expected, bytes) {
     assert.ok(document);
     assert.deepEqual(document.originalBytes, bytes);
   }
+
+  return ledger;
+}
+
+function assertConfirmedNoop(wire, route, expected, sent, received) {
+  // Requests are counted before authorization. Require a successful exchange and
+  // the corresponding durable state on both peers, even for a zero-transfer pass.
+  assert.ok(wire.requests > 0 && wire.requestBytes > 0 && wire.responseBytes > 0, 'missing TLS traffic');
+  assert.equal(wire.rejected, 0);
+  assert.equal(sent.inboxId, route.sourceInboxId);
+  assert.equal(received.inboxId, route.destinationInboxId);
+  assert.equal(Object.keys(sent.records).length, expected.length);
+  assert.equal(Object.keys(received.records).length, expected.length);
+  assert.equal(Object.keys(sent.receipts).length, expected.length);
+  assert.equal(Object.keys(received.receipts).length, expected.length);
+  assert.equal(Object.keys(sent.outbox).length, expected.length);
+
+  // Resolve helpers from the selected dist, which may differ from the checkout.
+  const { canonicalKey, stateFingerprint } = load('sync-model.js');
+  const { outboxKey, receiptKey } = load('sync-ledger.js');
+  const { toOriginState } = load('sync-store.js');
+  for (const record of expected) {
+    const key = canonicalKey(record.originInboxId, record.originDocumentId);
+    const originState = toOriginState(record);
+    assert.deepEqual(toOriginState(sent.records[key]), originState);
+    assert.deepEqual(toOriginState(received.records[key]), originState);
+
+    const receipt = { schemaVersion: 1, receiverInboxId: received.inboxId, destinationInboxId: route.destinationInboxId,
+      storageIncarnation: received.storageIncarnation, routeId: route.id, revision: route.revision,
+      originState, fingerprint: stateFingerprint(originState), disposition: 'committed' };
+    assert.deepEqual(received.receipts[receiptKey(receipt)], receipt);
+    assert.deepEqual(sent.receipts[receiptKey(receipt)], receipt);
+
+    const obligation = sent.outbox[outboxKey(route.id, route.revision, key)];
+    assert.equal(obligation?.disposition, 'confirmed');
+    assert.equal(obligation.fingerprint, receipt.fingerprint);
+    assert.equal(obligation.receiverStorageIncarnation, receipt.storageIncarnation);
+    assert.equal(obligation.receiptDisposition, receipt.disposition);
+  }
 }
 
 async function workerWorkload({ root, source, expected, bytes, count, measure }) {
@@ -179,7 +218,7 @@ async function workerWorkload({ root, source, expected, bytes, count, measure })
     });
 
     async function runPass(label, expectedTransfers) {
-      await measure(`signatures/${label}/${count}`, async () => {
+      return measure(`signatures/${label}/${count}`, async () => {
         const before = server.status().counters;
         const ticketId = crypto.randomUUID();
         worker.requestRun({ ticketId, routeIds: [route.id], deadlineAt: Date.now() + 60_000, requestMs: 30_000 });
@@ -190,15 +229,19 @@ async function workerWorkload({ root, source, expected, bytes, count, measure })
         assert.equal(ticket.routes[0].status, 'confirmed', JSON.stringify(ticket));
         assert.equal(ticket.routes[0].transferred, expectedTransfers, JSON.stringify(ticket));
 
-        return { wire: difference(server.status().counters, before), transferred: expectedTransfers,
+        return { wire: difference(server.status().counters, before), routeId: ticket.routes[0].routeId, transferred: expectedTransfers,
           scope: 'sender worker plus authenticated TLS receiver in the same process',
           preparation: 'public completeInventory/apply/acknowledge created actual custody, then confirmed real TLS reconciliation with zero transfers' };
       });
     }
 
     await assertReceiver(receiver, expected, bytes);
-    await runPass('worker-noop-validated-custody', 0);
-    await assertReceiver(receiver, expected, bytes);
+    const pass = await runPass('worker-noop-validated-custody', 0);
+    assert.equal(pass.routeId, route.id);
+
+    const received = await assertReceiver(receiver, expected, bytes);
+    assertConfirmedNoop(pass.wire, route, expected, await source.snapshot(), received);
+
     await measure(`signatures/worker-idle/${count}`, async () => {
       await delay(1000);
       assert.equal(worker.status().processState, 'idle');
@@ -312,7 +355,7 @@ async function runSignatures({ root, count, size, record, seed, html, setup, his
     global.gc?.();
     const memoryBefore = process.memoryUsage();
     const cryptoBefore = { ...instrumentation.counters };
-    await record(label, operation, () => {
+    return record(label, operation, () => {
       const memoryAfter = process.memoryUsage();
       global.gc?.();
       return { crypto: difference(instrumentation.counters, cryptoBefore), cache_usage: instrumentation.usage(),
@@ -356,4 +399,4 @@ async function runSignatures({ root, count, size, record, seed, html, setup, his
   await churnWorkload({ root, count, measure });
 }
 
-module.exports = { runSignatures };
+module.exports = { runSignatures, assertConfirmedNoop };

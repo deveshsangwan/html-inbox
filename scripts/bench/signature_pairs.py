@@ -7,6 +7,7 @@ run.py hashes every dist it loads, so the per-process environment.json records b
 import argparse
 import json
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -55,7 +56,7 @@ def parse_args():
     return args
 
 
-def plan_runs(args, runtimes):
+def plan_runs(args, nodes):
     """Every process in execution order. Runtime versions contain dots, so logs append to the full name."""
     # Freeze the selected graphs before starting the first block. Keys and full
     # must agree even if the candidate dist changes between child processes.
@@ -66,7 +67,7 @@ def plan_runs(args, runtimes):
         builds['candidate'] = bench.signature_build(args.candidate_dist.resolve(), args.candidate_ref)
 
     runs = []
-    for runtime in runtimes:
+    for runtime, node in nodes.items():
         for count, size in args.cells:
             for pair in range(args.pairs):
                 # Reverse alternate pairs so warm-up and thermal drift do not favor one variant.
@@ -74,7 +75,7 @@ def plan_runs(args, runtimes):
                 for variant in order:
                     output = args.out / f'{runtime}-{count}-{size}-pair{pair}-{variant}'
                     build = builds['parent' if variant == 'parent' else 'candidate']
-                    runs.append(dict(runtime=runtime, count=count, size=size, pair=pair, variant=variant,
+                    runs.append(dict(runtime=runtime, node=node, count=count, size=size, pair=pair, variant=variant,
                                      implementation=dict(build, signature_mode='keys' if variant == 'keys' else 'full'),
                                      out=output, log=output.parent / (output.name + '.log')))
 
@@ -98,18 +99,18 @@ def probe_inputs(args):
                 raise ValueError('unexpected Node version')
             if version in nodes:
                 raise ValueError('each --node must be a distinct runtime version')
-            nodes[version] = node
+            nodes[version] = str(Path(shutil.which(node) or node).resolve())
         interrupts.check()
 
     return nodes, dict(commit=commit, dirty=dirty, invocation=sys.argv)
 
 
 def run_pairs(args, nodes):
-    planned = plan_runs(args, list(nodes))
+    planned = plan_runs(args, nodes)
     commands = []
     for run in planned:
         implementation = run['implementation']
-        command = [sys.executable, str(RUNNER), args.workload, '--node', nodes[run['runtime']], '--counts', str(run['count']),
+        command = [sys.executable, str(RUNNER), args.workload, '--node', run['node'], '--counts', str(run['count']),
                    '--sizes', str(run['size']), '--samples', '1', '--timeout', str(args.timeout),
                    '--implementation-dist', implementation['dist'], '--implementation-ref', implementation['asserted_source_ref'],
                    '--signature-mode', implementation['signature_mode'], '--out', str(run['out'])]
@@ -145,8 +146,38 @@ def check_environment(run, workload):
         if environment.get(field) != value:
             raise ValueError(f'{field} differs from the paired plan: {output}')
 
-    if environment.get('invocation', [])[1:2] != [workload]:
-        raise ValueError(f'workload differs from the paired plan: {output}')
+    if environment.get('invocation', [])[:4] != [str(RUNNER), workload, '--node', run['node']]:
+        raise ValueError(f'workload or runtime differs from the paired plan: {output}')
+
+    return environment['fixture_root']
+
+
+def measured_stdout(run, workload, fixture_root):
+    """Only the measured child may contribute observations to this block."""
+    output = run['out']
+    count = run['count']
+    build = run['implementation']
+    helper = [run['node'], '--expose-gc', str(RUNNER.with_name('workload.cjs'))]
+    fixture = Path(fixture_root) / f'signatures-{count}-0'
+    arguments = [str(fixture), str(count), str(run['size']), '1', build['signature_mode'], '-', build['dist']]
+    control = ('control/spawn-floor', ['/bin/true'], 'none')
+    expected = [control,
+                (f'signatures/setup/{count}', [*helper, 'signature-setup', *arguments], 'passed: helper output'),
+                (f'signatures/process/{count}', [*helper, workload, *arguments], 'passed: helper output'),
+                control]
+
+    rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
+    if len(rows) != len(expected):
+        raise ValueError(f'unexpected child count: {output}')
+
+    for row, (label, command, behavior) in zip(rows, expected):
+        if (row.get('label') != label or row.get('command') != command or row.get('exit_code') != 0
+                or row.get('behavior') != behavior):
+            raise ValueError(f'invalid child receipt for {label}: {output}')
+        if label != f'signatures/process/{count}' and row['stdout'] != '':
+            raise ValueError(f'unexpected stdout for {label}: {output}')
+
+    return rows[2]['stdout']
 
 
 def summarize(planned, commands, workload):
@@ -171,25 +202,24 @@ def summarize(planned, commands, workload):
         if Path(entry['out']) != output:
             raise ValueError(f'output differs from the paired plan: {output}')
 
-        check_environment(run, workload)
+        fixture_root = check_environment(run, workload)
         if json.loads((output / 'summary.json').read_text())['success'] is not True:
             raise ValueError(f'unsuccessful runner summary: {output}')
 
         cleanup = json.loads((output / 'cleanup.json').read_text())
         required = ('fixture_root_removed', 'children_reaped', 'process_groups_empty')
-        if any(cleanup.get(key) is not True for key in required) or cleanup.get('unverified_groups') != []:
+        if (any(cleanup.get(key) is not True for key in required) or cleanup.get('unverified_groups') != []
+                or cleanup.get('fixture_root') != fixture_root):
             raise ValueError(f'incomplete cleanup: {output}')
 
         operations = defaultdict(list)
         mode = 'uncached-parent' if run['variant'] == 'parent' else run['implementation']['signature_mode']
-        for raw in (output / 'samples.jsonl').read_text().splitlines():
-            sample = json.loads(raw)
-            for line in sample['stdout'].splitlines():
-                operation = json.loads(line)
-                if operation.get('signature_mode') != mode:
-                    raise ValueError(f'operation mode differs from the paired plan: {output}')
+        for line in measured_stdout(run, workload, fixture_root).splitlines():
+            operation = json.loads(line)
+            if operation.get('signature_mode') != mode:
+                raise ValueError(f'operation mode differs from the paired plan: {output}')
 
-                operations[operation['label']].append(operation)
+            operations[operation['label']].append(operation)
 
         expected = bench.signature_operation_counts(workload, entry['count'])
         for label in sorted(set(expected) | set(operations)):
@@ -219,21 +249,23 @@ def summarize(planned, commands, workload):
                             verifications_median=statistics.median(process['verifications'] for process in processes),
                             retained_heap_bytes_max=max(process['retained_heap_bytes'] for process in processes)))
     return dict(complete=not missing_processes and not missing_operations, missing_processes=missing_processes,
-                missing_operations=missing_operations, marginal=summary, paired=paired_comparisons(per_pair))
+                missing_operations=missing_operations, marginal=summary, paired=paired_comparisons(per_pair, 'parent'),
+                paired_vs_keys=paired_comparisons(per_pair, 'keys'))
 
 
-def paired_comparisons(per_pair):
-    """Each variant against the parent inside the same interleaved block, so drift between blocks cancels."""
+def paired_comparisons(per_pair, comparator):
+    """Only compare within the same runtime, fixture and interleaved block."""
     comparisons = []
     for (runtime, count, size, label, variant, pair), process in sorted(per_pair.items()):
-        parent = per_pair.get((runtime, count, size, label, 'parent', pair))
-        if variant == 'parent' or parent is None:
+        reference = per_pair.get((runtime, count, size, label, comparator, pair))
+        if variant in ('parent', comparator) or reference is None:
             continue
 
-        comparisons.append(dict(runtime=runtime, count=count, body_bytes=size, operation=label, pair=pair, variant=variant,
-                                parent_cpu_ms=parent['cpu_ms'], variant_cpu_ms=process['cpu_ms'],
-                                cpu_ms_delta=process['cpu_ms'] - parent['cpu_ms'],
-                                cpu_ratio=process['cpu_ms'] / parent['cpu_ms'] if parent['cpu_ms'] else None))
+        baseline = reference['cpu_ms']
+        cpu = process['cpu_ms']
+        comparisons.append({'runtime': runtime, 'count': count, 'body_bytes': size, 'operation': label,
+                            'pair': pair, 'variant': variant, f'{comparator}_cpu_ms': baseline, 'variant_cpu_ms': cpu,
+                            'cpu_ms_delta': cpu - baseline, 'cpu_ratio': cpu / baseline if baseline else None})
     return comparisons
 
 
@@ -249,9 +281,10 @@ def main():
         print(f"{row['runtime']} {row['count']}:{row['body_bytes']} {row['operation']} {row['variant']}: "
               f"CPU median {row['cpu_ms_median']:.3f} ms [{row['cpu_ms_min']:.3f}, {row['cpu_ms_max']:.3f}] "
               f"processes={row['processes']} samples={row['samples']}")
-    for row in result['paired']:
-        print(f"{row['runtime']} {row['count']}:{row['body_bytes']} {row['operation']} pair{row['pair']} {row['variant']}/parent: "
-              f"{row['variant_cpu_ms']:.3f}/{row['parent_cpu_ms']:.3f} ms")
+    for comparator, rows in [('parent', result['paired']), ('keys', result['paired_vs_keys'])]:
+        for row in rows:
+            print(f"{row['runtime']} {row['count']}:{row['body_bytes']} {row['operation']} pair{row['pair']} {row['variant']}/{comparator}: "
+                  f"{row['variant_cpu_ms']:.3f}/{row[comparator + '_cpu_ms']:.3f} ms")
     for row in result['missing_processes'] + result['missing_operations']:
         print('MISSING', json.dumps(row), flush=True)
 

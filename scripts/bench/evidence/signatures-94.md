@@ -79,14 +79,14 @@ Build and preserve the actual parent and candidate source pins first; independen
 
 Set `DIST` and `SOURCE_SHA` to the preserved parent dist and `610c931b7b22920cce59cf03e49c0de15ebaf2a2` for `VARIANT=parent`, `MODE=full`. For `VARIANT=keys` or `full`, select candidate dist and `999c75d37e1f1d86c25e58b4d45db3f96a66df38`; use `MODE=keys` or `full` respectively. Key-only is a benchmark adapter. Full selects the actual implementation in the chosen dist, which is uncached for the parent.
 
-Run each of these cells for both runtimes and every variant/pair. For the first command use `COUNT=0`, then a separate cell with `COUNT=100`. These are the qualified warm worker/read cells; they are not initial-sync measurements.
+Use the [`b31d7a2` runner](https://github.com/deveshsangwan/html-inbox/tree/b31d7a2eeec8ec302687b158bbdfeb0a2ec69335/scripts/bench) for these warm worker/read cells. Run both runtimes and every variant/pair. For the first command use `COUNT=0`, then a separate cell with `COUNT=100`. Initial sync remains unqualified.
 
 ```sh
 python3 scripts/bench/run.py signatures --node "$NODE" --counts "$COUNT" --sizes 10240 --samples 1 --timeout 1200 --signature-mode "$MODE" --implementation-dist "$DIST" --implementation-ref "$SOURCE_SHA" --out "artifacts/94/reproduce-$RUNTIME-$COUNT-10240-$PAIR-$VARIANT"
 python3 scripts/bench/run.py signatures --node "$NODE" --counts 100 --sizes 1048576 --samples 1 --timeout 1200 --signature-mode "$MODE" --implementation-dist "$DIST" --implementation-ref "$SOURCE_SHA" --out "artifacts/94/reproduce-$RUNTIME-100-1048576-$PAIR-$VARIANT"
 ```
 
-The separate qualified 1,000-record cells omit worker setup. Run this command for both runtimes and every variant/pair; do not substitute `signatures --counts 1000` or claim a large-worker result.
+Use the [`e6b8bbb` runner](https://github.com/deveshsangwan/html-inbox/tree/e6b8bbb6883b8f3de4fc974a43500b866bcda7c9/scripts/bench) for the separate 1,000-record cells. This command omits worker setup. Run both runtimes and every variant/pair. Large-worker performance remains unqualified.
 
 ```sh
 python3 scripts/bench/run.py signature-history --node "$NODE" --counts 1000 --sizes 10240 --samples 1 --timeout 1200 --signature-mode "$MODE" --implementation-dist "$DIST" --implementation-ref "$SOURCE_SHA" --out "artifacts/94/reproduce-history-$RUNTIME-1000-10240-$PAIR-$VARIANT"

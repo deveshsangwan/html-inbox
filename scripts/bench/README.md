@@ -91,4 +91,12 @@ Issue 94 adds opt-in `signatures` and `signature-history` workloads. The first m
 
 Use `--implementation-dist` with `--implementation-ref` to compare preserved builds from actual source pins. The pairing driver fingerprints selected JavaScript and companion sources before the first block. It checks each process's environment against that plan, including the runtime, workload, count, size, mode, dist, graph and asserted ref. Independently verify the source ref against the build receipt. Operations must identify the uncached parent, full candidate or benchmark-only `keys` adapter as requested.
 
-`signature_pairs.py` drives interleaved parent/candidate (and optional `keys`) process pairs from caller-built dists, reversing order on alternate pairs, and writes `commands.jsonl` plus per-operation CPU medians and ranges across processes to `pairs-summary.json`. Example: `python3 scripts/bench/signature_pairs.py --parent-dist <dist> --parent-ref <sha> --candidate-dist <dist> --candidate-ref <sha> --node <node20> --node <node24> --cells 100:10240 --out <new-dir>`.
+The signature worker checks a completed pass on the selected route. After timing it requires positive request and byte counts, zero rejections, matching signed records and committed receipts on both peers, and confirmed sender obligations for the receiver's current storage incarnation.
+
+`signature_pairs.py` reverses variant order on alternate blocks. It verifies the two spawn controls, setup and measured child against the plan and fixture root. Only the measured child's stdout supplies observations. The driver writes `commands.jsonl` and `pairs-summary.json`. Take the median of each operation's within-block `cpu_ratio` values from `paired` for comparisons with the parent and `paired_vs_keys` for full versus keys. Use `--variants parent,keys,candidate` for both.
+
+```sh
+python3 scripts/bench/signature_pairs.py --parent-dist "$PARENT_DIST" --parent-ref "$PARENT_SHA" \
+  --candidate-dist "$CANDIDATE_DIST" --candidate-ref "$CANDIDATE_SHA" --node "$NODE20" --node "$NODE24" \
+  --cells 100:10240 --variants parent,keys,candidate --out "$OUT"
+```
