@@ -6,6 +6,13 @@ import { setImmediate } from "node:timers/promises";
 import { LocalDocumentBackend } from "./backend";
 import { temporaryHome } from "./test-fixtures";
 
+function gate() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+
+  return { promise, release };
+}
+
 // Leave time before the outer test timeout to release gates and join the workers.
 async function waitForGate<T>(pending: Promise<T>, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -87,8 +94,7 @@ test("ordinary listings share a read limit across instances and keep enumeration
   let activeReads = 0;
   let peakReads = 0;
   let tiedPartnerReads = 0;
-  let releaseDelayedReads = () => {};
-  const tiedPartnerReadEverywhere = new Promise<void>((resolve) => { releaseDelayedReads = resolve; });
+  const { promise: tiedPartnerReadEverywhere, release: releaseDelayedReads } = gate();
 
   t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
     return String(args[0]) === documentsDirectory ? enumerateInOrder(readdir, documentsDirectory, enumeration) : readdir(...args);
@@ -164,19 +170,9 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   let activeFailingReads = 0;
   let healthyAdmissions = 0;
   let activeHealthyReads = 0;
-  let isCountingAdmissions = false;
-  let healthyEnumerations = 0;
-  let admittedRecords = 0;
-  let releaseEnumerations = () => {};
-  const bothEnumerated = new Promise<void>((resolve) => { releaseEnumerations = resolve; });
-  let releaseAdmissions = () => {};
-  const admissionsCounted = new Promise<void>((resolve) => { releaseAdmissions = resolve; });
-  let reportEightHeld = () => {};
-  const eightHeld = new Promise<void>((resolve) => { reportEightHeld = resolve; });
-  let reportHealthyEnumerated = () => {};
-  const healthyEnumerated = new Promise<void>((resolve) => { reportHealthyEnumerated = resolve; });
-  let releaseHealthyWorkers = () => {};
-  const healthyGate = new Promise<void>((resolve) => { releaseHealthyWorkers = resolve; });
+  const { promise: eightHeld, release: reportEightHeld } = gate();
+  const { promise: healthyEnumerated, release: reportHealthyEnumerated } = gate();
+  const { promise: healthyGate, release: releaseHealthyWorkers } = gate();
 
   // The failing home lists a real record ninth, so a worker that ignores the failure would make a counted read.
   t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
@@ -190,17 +186,6 @@ test("a failed listing keeps its first error and skips queued reads while a wait
 
     const entries = await enumerateInOrder(readdir, healthyDocuments, healthyEnumeration);
     reportHealthyEnumerated();
-
-    if (isCountingAdmissions) {
-      healthyEnumerations += 1;
-
-      if (healthyEnumerations === 2) {
-        releaseEnumerations();
-      }
-
-      await bothEnumerated;
-    }
-
     return entries;
   });
 
@@ -210,13 +195,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
 
     if (path.dirname(file) === healthyDocuments && healthyEnumeration.includes(path.basename(file))) {
       healthyAdmissions += 1;
-
-      if (isCountingAdmissions) {
-        admittedRecords += 1;
-        await admissionsCounted;
-      } else {
-        await healthyGate;
-      }
+      await healthyGate;
     }
 
     return lstat(...args);
@@ -310,30 +289,65 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     assert.equal(failingReads, 8, "the queued worker skips its read after receiving a permit");
     assert.deepEqual(await healthy, expected);
     assert.equal(activeHealthyReads, 0);
-
-    // Both listings enumerate together, so their sixteen workers ask for permits in one turn. Exactly eight
-    // may be admitted: a leaked permit admits fewer, and a permit released twice admits more.
-    isCountingAdmissions = true;
-    const concurrent = [0, 1].map(() => new LocalDocumentBackend(healthyHome).listDocuments());
-    pending.push(...concurrent);
-    await waitForGate(bothEnumerated, t.signal);
-    await setImmediate();
-    assert.equal(admittedRecords, 8);
-
-    releaseAdmissions();
-    assert.deepEqual(await Promise.all(concurrent), [expected, expected]);
   } finally {
     isHoldingReads = false;
     releaseHealthyWorkers();
-    releaseEnumerations();
-    releaseAdmissions();
 
     for (const release of heldReads) {
       release();
     }
 
     await Promise.allSettled(pending);
+    t.mock.restoreAll();
   }
+
+  // Check the same module immediately after failure, even when running this test in isolation.
+  await t.test("exactly eight permits are available after the failure", async (recovery) => {
+    const bothEnumerated = gate();
+    const admissionsCounted = gate();
+    let enumerations = 0;
+    let admittedRecords = 0;
+
+    recovery.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
+      if (String(args[0]) !== healthyDocuments) {
+        return readdir(...args);
+      }
+
+      const entries = await enumerateInOrder(readdir, healthyDocuments, healthyEnumeration);
+      enumerations += 1;
+      if (enumerations === 2) {
+        bothEnumerated.release();
+      }
+
+      await bothEnumerated.promise;
+      return entries;
+    });
+
+    recovery.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
+      const file = String(args[0]);
+      if (path.dirname(file) === healthyDocuments && healthyEnumeration.includes(path.basename(file))) {
+        admittedRecords += 1;
+        await admissionsCounted.promise;
+      }
+
+      return lstat(...args);
+    });
+
+    // Sixteen workers ask in one turn. A leaked permit admits fewer than eight, a double release more.
+    const concurrent = [0, 1].map(() => new LocalDocumentBackend(healthyHome).listDocuments());
+    try {
+      await waitForGate(bothEnumerated.promise, recovery.signal);
+      await setImmediate();
+      assert.equal(admittedRecords, 8);
+
+      admissionsCounted.release();
+      assert.deepEqual(await Promise.all(concurrent), [expected, expected]);
+    } finally {
+      bothEnumerated.release();
+      admissionsCounted.release();
+      await Promise.allSettled(concurrent);
+    }
+  });
 });
 
 test("waiting listings receive released permits in arrival order", { timeout: 10_000 }, async (t) => {
@@ -356,12 +370,9 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
     [path.join(secondHome, "documents", secondExpected[0].id), "second"],
   ]);
   const admissions: string[] = [];
-  let reportAdmission = () => {};
-  const firstAdmission = new Promise<void>((resolve) => { reportAdmission = resolve; });
-  let releaseAdmission = () => {};
-  const admissionGate = new Promise<void>((resolve) => { releaseAdmission = resolve; });
-  let reportEightHeld = () => {};
-  const eightHeld = new Promise<void>((resolve) => { reportEightHeld = resolve; });
+  const { promise: firstAdmission, release: reportAdmission } = gate();
+  const { promise: admissionGate, release: releaseAdmission } = gate();
+  const { promise: eightHeld, release: reportEightHeld } = gate();
 
   t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
     const waiter = waitingRecords.get(String(args[0]));
@@ -497,10 +508,8 @@ for (const code of ["EACCES", "ENOENT"]) {
     const home = await temporaryHome(t);
     await seed(home, 1);
     const warnings: string[] = [];
-    let releaseHtml = () => {};
-    const htmlGate = new Promise<void>((resolve) => { releaseHtml = resolve; });
-    let reportFailure = () => {};
-    const failureStarted = new Promise<void>((resolve) => { reportFailure = resolve; });
+    const { promise: htmlGate, release: releaseHtml } = gate();
+    const { promise: failureStarted, release: reportFailure } = gate();
     const failure = Object.assign(new Error("synthetic chmod failure"), { code });
     const chmod = fs.chmod;
 

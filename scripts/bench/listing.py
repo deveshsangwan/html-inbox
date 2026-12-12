@@ -12,7 +12,7 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[2]
-BASE = '610c931b7b22920cce59cf03e49c0de15ebaf2a2'
+HISTORICAL_BASE = '610c931b7b22920cce59cf03e49c0de15ebaf2a2'
 
 
 def digest(file):
@@ -28,8 +28,8 @@ def runtime_version(executable, major):
     return version
 
 
-def backend_variants(candidate):
-    baseline = subprocess.check_output(['git', 'show', f'{BASE}:packages/cli/src/backend.ts'], cwd=REPO)
+def backend_variants(candidate, base):
+    baseline = subprocess.check_output(['git', 'show', f'{base}:packages/cli/src/backend.ts'], cwd=REPO)
     variants = {'base': baseline}
 
     for limit in ['8', '32']:
@@ -44,7 +44,7 @@ def backend_variants(candidate):
     return variants
 
 
-def build_variants(out):
+def build_variants(out, base=HISTORICAL_BASE):
     builds = {}
 
     with tempfile.TemporaryDirectory(prefix='listing-build-', dir=out) as directory:
@@ -56,7 +56,7 @@ def build_variants(out):
         (workspace / 'node_modules').symlink_to(REPO / 'node_modules', target_is_directory=True)
 
         source = cli / 'src/backend.ts'
-        for variant, content in backend_variants(source.read_bytes()).items():
+        for variant, content in backend_variants(source.read_bytes(), base).items():
             source.write_bytes(content)
             with (out / f'build-{variant}.log').open('w') as log:
                 subprocess.run([REPO / 'node_modules/.bin/tsc-rs', '-p', 'tsconfig.json'], cwd=cli,
@@ -92,6 +92,8 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--node20', required=True)
     parser.add_argument('--node24', required=True)
+    parser.add_argument('--base', default=HISTORICAL_BASE,
+                        help='Git revision supplying backend.ts (default: historical 610c931)')
     parser.add_argument('--samples', type=int, default=3)
     args = parser.parse_args()
 
@@ -103,6 +105,10 @@ def main():
         parser.error('--out must be outside packages/cli')
 
     versions = {'node20': runtime_version(args.node20, 20), 'node24': runtime_version(args.node24, 24)}
+    base = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', f'{args.base}^{{commit}}'],
+                                   cwd=REPO, text=True).strip()
+    print('Baseline backend.ts from', base, flush=True)
+
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
     status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all', '--',
                                       'packages/cli/src', 'packages/cli/package.json', 'packages/cli/tsconfig.json',
@@ -110,13 +116,13 @@ def main():
                                       'scripts/bench/listing.cjs', 'scripts/bench/workload.cjs'], cwd=REPO, text=True)
 
     out.mkdir(parents=True, exist_ok=False)
-    builds = build_variants(out)
+    builds = build_variants(out, base)
     hashes = {}
 
     fixture_root = Path(tempfile.mkdtemp(prefix='listing-fixtures-', dir=out))
     try:
         seeder = prepare_seeder(fixture_root, out)
-        environment = {'base': BASE, 'candidate_commit': revision, 'input_status': status, 'runtimes': versions,
+        environment = {'base': base, 'candidate_commit': revision, 'input_status': status, 'runtimes': versions,
                        'candidate_diff': subprocess.check_output(['git', 'diff', '--', 'packages/cli/src/backend.ts'], cwd=REPO, text=True),
                        'build_node': subprocess.check_output(['node', '--version'], text=True).strip(),
                        'kernel': subprocess.check_output(['uname', '-a'], text=True).strip(),

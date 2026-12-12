@@ -1,10 +1,21 @@
 // Compare exact diagnostics/security outcomes on an owned synthetic fixture.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
 async function main() {
-  const [home, ...builds] = process.argv.slice(2);
+  const [home, ...directories] = process.argv.slice(2);
+  assert.equal(directories.length, 3, 'expected three build directories: base, 8 and 32');
+
+  const builds = directories.map(directory => path.resolve(directory));
+  const hashes = new Set();
+  for (const dist of builds) {
+    const backend = await fs.readFile(path.join(dist, 'backend.js'));
+    hashes.add(createHash('sha256').update(backend).digest('hex'));
+  }
+  assert.equal(hashes.size, 3, 'expected three distinct compiled backends');
+
   await fs.mkdir(home, { mode: 0o700 }); // Refuse an existing path, including real libraries.
   const results = [];
 
