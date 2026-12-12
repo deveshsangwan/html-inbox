@@ -15,7 +15,7 @@ for a known ID. A valid duplicate can query a retained ticket at capacity.
 An idle tick reads a validated snapshot. Persistent retry scheduling uses the
 durable wall-clock deadline and the same route eligibility check as admission.
 Periodic reconciliation uses monotonic time since the last background pass.
-Route-specific tickets cannot move that clock. Empty outboxes still receive
+Foreground tickets cannot move that clock. Empty outboxes still receive
 periodic checks. A gap over two seconds on either clock, or a difference over
 one second between the two elapsed times, requests a coalesced pass. The
 durable backoff still applies. Admission rereads lifecycle and route state
@@ -44,6 +44,15 @@ state, due deadline or pending work invalidates the delay. Another route
 can become due independently. Explicit wakes, clock gaps and periodic checks
 bypass the local delay and still honor the durable admission checks.
 
+If the lifecycle check fails, the delay covers the due work observed before
+admission. If a route read fails or exhausts the pass budget, it covers that
+route's pre-read state. These observations cannot authorize communication.
+A retry can trigger a scan of all eligible routes, including healthy peers.
+After an interrupted background scan, the worker starts with the next route
+if it is still present. The successor of the final route wraps to the start
+of the rotated scan. This gives peers a turn even when one slow route keeps
+using the entire budget. Foreground selection keeps its own order.
+
 ## Measurement scope
 
 The current change addresses serialized scheduling and lifetime ownership.
@@ -57,7 +66,8 @@ records remains an open problem.
 ### December parent feasibility
 
 The Linux checks used an isolated archive of `606df5ca2f54e49497f98d1286bf3868d640d10b`.
-Its CLI sources match `55b492f`, `069a024`, `460c6a2` and `7e07aae939d55fa624bc36df0d7a01a03ec13b87`.
+Its CLI sources match `55b492f`, `069a024`, `460c6a2`, `7e07aae` and
+`cba620ede911ed5592a4de13a2be0ed5c84935e1`.
 Node 24.19.0 compiled the archive. Node 20.20.2 ran each case once in a
 private PID and loopback namespace with the [pinned workload](https://github.com/deveshsangwan/html-inbox/blob/3e36882113869771183053420430f970cfb7e27b/scripts/bench/scheduler-workload.cjs)
 and [worker observer](https://github.com/deveshsangwan/html-inbox/blob/da21f4ee0f3a37a52f1692ef32b9fb83840f0fa8/scripts/bench/scheduler-process.cjs).
@@ -77,6 +87,55 @@ These failed controls prevent a comparable high-count evaluation. Issue
 [#95](https://github.com/deveshsangwan/html-inbox/issues/95) remains open.
 
 ### Focused validation
+
+Node 24.19.0 compiled a clean archive of
+`61e8e920505cc06206885ecbafa2ed18ce2d0ead`. The 14-file command below
+plus `sync-protocol-faults.test.js` passed 232/232 with no skips on
+Node 20.20.2 and 24.19.0. Both test processes and the serial wrapper
+exited 0. The four new regressions failed against the prior `1be4b45`
+scheduler in a disposable Node 24 copy. Rejected lifecycle admission,
+a rejected route read and an over-budget route read each caused another
+admission at the next tick. A slow first route also denied its peer a turn.
+
+On [the earlier hosted run](https://github.com/deveshsangwan/html-inbox/actions/runs/48969806154)
+the Ubuntu Node 20 identity-response test observed zero receiver requests
+where one was required. It stopped before checking proxy fault delivery or
+attempting recovery. The fixture calls reconciliation directly. The new
+failure diagnostic reuses the single receiver status result and the buffered
+fault count. It cannot establish whether an upstream response was delivered.
+The separate Windows Node 24 static browser navigation failed with
+`ERR_NO_BUFFER_SPACE` before the clipboard action. Neither cause is established.
+
+The next archive, `af0ff367bd47ad56298486c8392512ce64cc6eb4`, incorporated
+`cba620e` and kept the successor of a slow route at the end of a rotated
+scan. The test restores both routes' eligibility and checks a third period.
+It failed against the pre-wrap `61e8e92` build. A separate disposable
+mutation that let tickets reset the periodic clock failed the unrelated
+route ordering assertion. Both negative checks used Node 24.19.0.
+
+Node 20.20.2 and 24.19.0 each passed 76/76 without skips on the unmodified
+build in this serial selection.
+
+```bash
+node --test --test-concurrency=1 packages/cli/dist/{sync-worker-schedule,sync-worker-startup-schedule,sync-worker-runtime,sync-worker-ticket-capacity,sync-worker-fatal,sync-review-regressions}.test.js
+```
+
+Each runtime also passed one zero-record outbound TLS control on that build.
+Both rejected stale work, joined the held read, reaped two children and
+rebound both endpoints. The retry column measures client invocation.
+These are unpaired behavior checks.
+
+| Node | Idle | Bookkeeping completions | Retry after deadline | External commit to custody | No-wake body repair |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20.20.2 | 65.005 s | 2 | 212 ms | 325 ms | 30.494 s |
+| 24.19.0 | 65.002 s | 2 | 190 ms | 350 ms | 30.373 s |
+
+Two earlier queue attempts ended before admission (gate 75, waiter 143).
+During the admitted run the outer waiter exited 143. The same supervised
+session continued under the lock. Its saved exit and the gate's final
+status both read 0. No second execution occurred.
+
+### Previous 14-file selection
 
 Node 24.19.0 compiled an isolated archive of
 `1be4b45562f08f4dfc7a2fc50bdb63bcd174dd53`. Node 20.20.2 and 24.19.0 each
