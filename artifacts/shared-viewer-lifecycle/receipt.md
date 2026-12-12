@@ -212,6 +212,30 @@ The first command used the prior worker in a disposable build. After byte-for-by
 
 PR114 at `32bbbf2` was included before these checks. The subsequent `b345300` merge of `62cece1` changed only benchmark Python files and documentation. All product and test inputs above match the tested source.
 
+## Persistent identity loss at unlock and Windows file IDs
+
+[Run 48993698736](https://github.com/deveshsangwan/html-inbox/actions/runs/48993698736) passed all 16 jobs at `4839723` over `62cece1`. [Windows source](https://github.com/deveshsangwan/html-inbox/actions/runs/48993698736/job/150693846512) passed 451 tests including inspection-and-unlock and the three revalidation controls. Those controls did not cover persistent identity loss beginning before unlock or distinct directory IDs that round to the same number.
+
+`5297209` retains the failed release through the single read-only storage recheck. Persistent identity loss yields HTTP 409 with denial and failed release beneath it. If the recheck succeeds, a failed release still propagates even when a missing source would otherwise yield HTTP 404. Neither unlock nor rename is retried.
+
+`cf62cb65bd54af3cf210345ad479e63edeb0e016` compares Windows directory device and inode as local bigints before lock acquisition, after acquisition and before rename. The regression replaces a real directory and simulates file IDs 2⁵³ and 2⁵³ + 1. The wire format, POSIX selection order and other filesystem checks are unchanged.
+
+With the `4839723` worker, Node 24 failed the new identity classification assertion while the missing-source control passed. Selecting the Windows branches on Linux, the old worker missed the expected replacement rejection on Node 20.20.2 and 24.19.0. These are controlled failures, not an attribution of native EPERM.
+
+```sh
+node --test --test-reporter=tap --test-name-pattern='rename-before-unlock|missing-before-unlock' packages/cli/dist/document-deletion-worker.test.js
+node --test --test-reporter=tap --test-name-pattern='^Windows preserves a replacement' packages/cli/dist/document-deletion.test.js
+```
+
+Node 24 typecheck and build passed. Each runtime passed 12 selected Windows-branch checks on Linux. After restoring the original candidate build byte for byte, the three-suite deletion command above passed 102 tests per runtime with two Windows-only skips. Supervised exit 0, no forced signals, all children joined and temporary inventory empty.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Persistent failure control | `74274ff673fe941210279af52fdcd2cfb5d5e8fa4d127576fa57acd78195d317` |
+| Colliding IDs on Node 20 | `799f18f33f75126485c17c0424a15a37ed1e2ba7352bd2eabe533f817921bb13` |
+| Colliding IDs on Node 24 | `ddb214723ba6056ec06fc440332cd4a30f6006465c078338246f2ef971627b84` |
+| Supervised receipt | `2f03746199b7f5ed75e265d4d37c525f14ac674cf49c95da32c471e28c832d75` |
+
 ## Review boundaries
 
 - A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock. In that window a concurrent `ensureViewer` could see a healthy viewer just before rollback stops it. A stranded lock remains outside this test's coverage.
