@@ -325,16 +325,41 @@ class Interrupts:
 
     def __init__(self):
         self.signum = None
+        self.previous_handlers = {}
+        self.previous_sigchld = None
         self.reader, self.writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-        self.previous_fd = signal.set_wakeup_fd(self.writer, warn_on_full_buffer=False)
-        self.previous_handlers = {signum: signal.signal(signum, self.handle) for signum in DEFERRED_SIGNALS}
+        try:
+            self.previous_fd = signal.set_wakeup_fd(self.writer, warn_on_full_buffer=False)
+        except BaseException:
+            os.close(self.reader)
+            os.close(self.writer)
+            raise
+
+        try:
+            for signum in DEFERRED_SIGNALS:
+                self.previous_handlers[signum] = signal.signal(signum, self.handle)
+
+            # Linux preserves explicit SIG_IGN across exec. Auto-reaping would release
+            # the group leader's PID before stop_group finishes and discard its usage.
+            self.previous_sigchld = signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
+        """Restore an embedding caller's signal state after all its children have joined."""
+        if self.reader is None:
+            return
+
         signal.set_wakeup_fd(self.previous_fd)
         for signum, handler in self.previous_handlers.items():
             signal.signal(signum, handler)
+        if self.previous_sigchld is not None:
+            signal.signal(signal.SIGCHLD, self.previous_sigchld)
+
         os.close(self.reader)
         os.close(self.writer)
+        self.reader = self.writer = None
 
     def handle(self, signum, frame):
         self.signum = signum
@@ -909,6 +934,12 @@ def check_operations(output, expected, fixture_size=None, *, legacy=False, expec
         counts[label] += 1
 
     expect(dict(counts) == expected, f'operation counts {dict(counts)} differ from expected {expected}')
+    if operations and operations[0][0].startswith(('managed/', 'peer/')):
+        # operation_counts lists storage phases in the order executed on each fresh store.
+        phases = list(expected)
+        repetitions = expected[phases[0]]
+        expect([label for label, _ in operations] == phases * repetitions, 'wrong storage phase order')
+
     return operations
 
 

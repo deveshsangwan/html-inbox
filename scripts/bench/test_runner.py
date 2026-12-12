@@ -1,5 +1,6 @@
 """Exercise the public runner end to end with synthetic fixtures."""
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -261,7 +262,7 @@ class RunnerTests(unittest.TestCase):
 
     def start(self, scenario, timeout, output, lock_fixtures=False, list_output='[]', missing_export_file=None,
               signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700, workload='cli',
-              signature_mode='full'):
+              signature_mode='full', ignore_sigchld=False):
         settings = (f'PIDS = {str(self.pids)!r}\nLOCK_FIXTURES = {lock_fixtures}\nLIST_OUTPUT = {list_output!r}\n'
                     f'MISSING_EXPORT_FILE = {missing_export_file!r}\nSIGNAL_RUNNER = {signal_runner}\n'
                     f'FAIL_THEN_SIGNAL = {fail_then_signal}\nHANG_PROBE = {hang_probe}\n')
@@ -274,9 +275,16 @@ class RunnerTests(unittest.TestCase):
         temporary = self.root / 'tmp'
         temporary.mkdir(exist_ok=True)
         signature_args = ['--sizes', '10240', '--signature-mode', signature_mode] if workload in bench.SIGNATURE_WORKLOADS else []
-        runner = subprocess.Popen(['python3', str(RUNNER), workload, *signature_args, '--counts', '0', '--samples', '1', '--allow-stale-build',
-                                   '--node', str(self.executable), '--timeout', str(timeout), '--out', str(output)],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, 'TMPDIR': str(temporary)})
+        command = [sys.executable, str(RUNNER), workload, *signature_args, '--counts', '0', '--samples', '1', '--allow-stale-build',
+                   '--node', str(self.executable), '--timeout', str(timeout), '--out', str(output)]
+        if ignore_sigchld:
+            # Only the child changes its disposition. exec preserves it on Linux.
+            launcher = ('import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); '
+                        'os.execv(sys.argv[1], sys.argv[1:])')
+            command = [sys.executable, '-c', launcher, *command]
+
+        runner = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env={**os.environ, 'TMPDIR': str(temporary)})
         self.addCleanup(self.stop_runner, runner)
         return runner
 
@@ -371,6 +379,24 @@ class RunnerTests(unittest.TestCase):
                 failure = self.failures(output)[0]
                 self.assertEqual(failure['label'], 'cli/version')
                 self.assertIn('package version', failure['error'])
+
+    def test_inherited_ignored_sigchld_preserves_child_status_and_usage(self):
+        for scenario, status in [(SUCCEEDING, 0), (FAILING, 17)]:
+            with self.subTest(status=status):
+                output = self.root / f'ignored-{status}'
+                runner = self.start(scenario, 10, output, ignore_sigchld=True)
+                code, cleanup, summary = self.finish(runner, output)
+                self.assertEqual(cleanup, CLEAN)
+                self.assertEqual(code == 0, status == 0)
+                self.assertEqual(summary['success'], status == 0)
+
+                rows = map(json.loads, (output / 'samples.jsonl').read_text().splitlines())
+                version = next(row for row in rows if row['label'] == 'cli/version')
+                self.assertEqual(version['exit_code'], status)
+                self.assertGreater(version['peak_rss_kib'], 0)
+                if status:
+                    self.assertIn('exit 17', self.failures(output)[0]['error'])
+                    self.assertNotIn('cli/version', summary['groups'])
 
     def test_empty_list_must_be_an_array(self):
         for name, payload in [('object', '{}'), ('string', '""')]:
@@ -710,6 +736,37 @@ with open({str(runner_pid)!r}, 'w') as stream:
 
 
 class GroupObservationTests(unittest.TestCase):
+    def test_interrupts_restore_caller_on_exception_and_pipe_failure(self):
+        import run
+
+        reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        self.addCleanup(signal.set_wakeup_fd, signal.set_wakeup_fd(writer))
+        self.addCleanup(signal.signal, signal.SIGCHLD, signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+        handlers = {sig: signal.getsignal(sig) for sig in run.DEFERRED_SIGNALS}
+
+        with mock.patch.object(os, 'pipe2', side_effect=OSError('pipe unavailable')):
+            with self.assertRaisesRegex(OSError, 'pipe unavailable'):
+                run.Interrupts()
+        self.assertEqual(signal.getsignal(signal.SIGCHLD), signal.SIG_IGN)
+        self.assertEqual(signal.set_wakeup_fd(writer), writer)
+
+        with self.assertRaisesRegex(RuntimeError, 'caller failed'):
+            with closing(run.Interrupts()) as interrupts:
+                fds = (interrupts.reader, interrupts.writer)
+                self.assertEqual(signal.getsignal(signal.SIGCHLD), signal.SIG_DFL)
+                self.assertEqual(signal.set_wakeup_fd(interrupts.writer), interrupts.writer)
+                raise RuntimeError('caller failed')
+
+        self.assertEqual(signal.set_wakeup_fd(writer), writer)
+        self.assertEqual(signal.getsignal(signal.SIGCHLD), signal.SIG_IGN)
+        self.assertEqual({sig: signal.getsignal(sig) for sig in run.DEFERRED_SIGNALS}, handlers)
+        interrupts.close()
+        for fd in fds:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
     def test_failed_reap_has_no_resource_claim(self):
         import run
 
