@@ -73,6 +73,56 @@ test("hub dropdown applies filters immediately and preserves query, history and 
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
 });
 
+test("hub Appearance closes when keyboard focus leaves in either direction", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  const appearance = page.locator(".library__bar details");
+  const summary = appearance.locator("summary");
+  await page.goto(`${origin}/?inbox=home&q=report`);
+
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    await summary.press("Enter");
+    assert(await appearance.evaluate((menu) => menu.open));
+
+    for (const selector of [".search__clear", ".search__button"]) {
+      await page.keyboard.press("Shift+Tab");
+      const visibleFocus = await page.locator(selector).evaluate((control) => {
+        const bounds = control.getBoundingClientRect();
+        const center = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+
+        return document.activeElement === control && control.contains(center);
+      });
+      assert(visibleFocus, `Appearance obscured ${selector} at ${width}px`);
+      assert.equal(await appearance.evaluate((menu) => menu.open), false);
+    }
+
+    await summary.press("Enter");
+    await page.keyboard.press("Tab");
+    assert(await appearance.locator("input:checked").evaluate((radio) => radio === document.activeElement));
+    await page.keyboard.press("Tab");
+    assert(await page.locator(".doc__title").evaluate((link) => link === document.activeElement));
+    assert.equal(await appearance.evaluate((menu) => menu.open), false);
+  }
+});
+
+test("hub filter submission leaves no stale focus target on the search form", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  await page.goto(origin);
+  const form = page.getByRole("search");
+  const originalAction = await form.evaluate((element) => element.action);
+
+  // Keep the document alive as it would be when restored from the back/forward cache.
+  await form.evaluate((element) => element.addEventListener("submit", (event) => event.preventDefault(), { once: true }));
+  await page.locator("#inbox-filter").selectOption("home");
+  assert.equal(await form.evaluate((element) => element.action), originalAction);
+
+  const search = page.getByRole("searchbox");
+  await search.fill("report");
+  await waitForReload(page, () => search.press("Enter"));
+  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+  assert.equal(new URL(page.url()).hash, "");
+});
+
 test("hub GET search works with JavaScript disabled through Search and Enter", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
   const inbox = page.getByRole("combobox", { name: "Inbox", exact: true });
@@ -97,9 +147,10 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
   const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
   const links = page.locator(".doc__title");
 
-  for (const width of [390, 685]) {
+  for (const width of [320, 390, 685]) {
     await page.setViewportSize({ width, height: 360 });
     await page.goto(origin);
+    assert.equal(await page.locator(".appearance-control").isVisible(), false);
     await links.last().focus();
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
 

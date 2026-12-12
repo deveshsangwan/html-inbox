@@ -122,7 +122,7 @@ export function initializeViewer(): void {
       });
     }
 
-    document.addEventListener("click", (event) => {
+    const closeOutsideMenus = (event: Event) => {
       const target = event.target;
 
       if (!(target instanceof Node)) {
@@ -130,11 +130,13 @@ export function initializeViewer(): void {
       }
 
       menus.forEach((menu) => {
-        if (!menu.contains(target)) {
+        if (menu.open && !menu.contains(target)) {
           menu.open = false;
         }
       });
-    });
+    };
+
+    document.addEventListener("click", closeOutsideMenus);
 
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || document.querySelector("[data-copy-dialog][open]")) {
@@ -172,6 +174,13 @@ export function initializeViewer(): void {
 
     const searchForm = input.form;
     const libraryBar = document.querySelector(".library__bar");
+    const appearance = libraryBar?.querySelector<HTMLDetailsElement>("[data-viewer-menu]");
+
+    if (appearance) {
+      appearance.hidden = false;
+    }
+
+    document.addEventListener("focusin", closeOutsideMenus);
 
     if (libraryBar && typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
@@ -195,12 +204,6 @@ export function initializeViewer(): void {
         publishCommand.select();
       });
     }
-
-    input.addEventListener("focus", () => {
-      menus.forEach((menu) => {
-        menu.open = false;
-      });
-    });
 
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
@@ -245,17 +248,28 @@ export function initializeViewer(): void {
       const index = target instanceof HTMLAnchorElement ? links.indexOf(target) : -1;
       const next = event.key === "ArrowDown" ? links[index + 1] : links[index - 1] ?? input;
 
+      if (!next) {
+        return;
+      }
+
       event.preventDefault();
-      next?.focus();
+      next.focus();
     });
 
     const isStatic = searchForm.hasAttribute("data-client-search");
     const submitAndRefocus = (control: HTMLElement) => {
       // A fragment restores keyboard focus to the initiating control after the GET.
-      const action = new URL(searchForm.action);
+      const originalAction = searchForm.action;
+      const action = new URL(originalAction);
       action.hash = control.id;
       searchForm.action = action.href;
-      searchForm.requestSubmit();
+
+      try {
+        searchForm.requestSubmit();
+      } finally {
+        // History navigation can restore this same form for the next search.
+        searchForm.action = originalAction;
+      }
     };
 
     input.addEventListener("keydown", (event) => {

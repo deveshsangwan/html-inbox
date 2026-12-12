@@ -365,7 +365,7 @@ function renderBrand(homePath: string): string {
 }
 
 function renderAppearanceMenu(): string {
-  return `<details class="viewer-menu" data-viewer-menu>
+  return `<details class="viewer-menu" data-viewer-menu hidden>
     <summary class="toolbar-control appearance-control">Appearance</summary>
     <div class="viewer-menu__panel">${renderAppearanceOptions()}</div>
   </details>`;

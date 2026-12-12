@@ -294,7 +294,8 @@ h1 { margin: 0; color: var(--text-strong); font-weight: 650; letter-spacing: -0.
   width: 100%;
   min-height: 2.75rem;
   field-sizing: content;
-  resize: vertical;
+  resize: none;
+  hyphens: none;
   overflow-wrap: anywhere;
   margin-top: 1rem;
   padding: 0.65rem 0.8rem;
@@ -464,8 +465,8 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
   .preview-frame { margin: 0.25rem; }
   .show-frame { min-height: 2.75rem; }
 }
-@media (max-width: 32rem) {
-  html { --library-bar-height: 9.5rem; }
+@media (max-width: 37rem) {
+  html { --library-bar-height: 10rem; }
   .search__control { flex-wrap: wrap; }
   .search__control select { flex-basis: 100%; max-width: none; }
 }
