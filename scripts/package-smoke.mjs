@@ -15,6 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { waitForFixtureClose } from "./fixture-child.mjs";
 import { createPackageTailscaleFixture } from "./package-tailscale-fixture.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -476,12 +477,11 @@ Module._load = function (request, ...args) {
 // ncc writes into bundle/ without clearing it, so a pack that skips the clean bundle script can carry
 // chunks from an earlier build. Shipped JavaScript anywhere under bundle/ must be exactly what index.js
 // can reach through chunk requests; stale chunks that only reference each other are still unreachable.
-// Only JavaScript is checked: ncc emits no other assets for this package.
+// ncc emits only top-level JavaScript files for this package.
 async function assertNoStaleChunks(bundleDirectory) {
-  const shipped = (await readdir(bundleDirectory, { recursive: true }))
-    .map((name) => name.split(path.sep).join("/"))
-    .filter((name) => /\.[cm]?js$/.test(name))
-    .sort();
+  const entries = await readdir(bundleDirectory, { withFileTypes: true });
+  assert(entries.every((entry) => entry.isFile()), "The bundle must contain only emitted top-level files");
+  const shipped = entries.map((entry) => entry.name).sort();
   const reachable = new Set(["index.js"]);
   const pending = ["index.js"];
   while (pending.length > 0) {
@@ -654,16 +654,7 @@ async function startInstalledViewer(executable, cwd, env) {
       child.kill("SIGTERM");
     }
 
-    const forceTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
-    let deadlineTimer;
-    const deadline = new Promise((resolve) => { deadlineTimer = setTimeout(() => resolve(false), 6000); });
-    let isJoined;
-    try {
-      isJoined = await Promise.race([closed.then(() => true), deadline]);
-    } finally {
-      clearTimeout(forceTimer);
-      clearTimeout(deadlineTimer);
-    }
+    const isJoined = await waitForFixtureClose(closed.then(() => true), () => child.kill("SIGKILL"));
 
     // An unjoined viewer may still own the fixture, so keep it and stop holding this process open.
     if (!isJoined) {
