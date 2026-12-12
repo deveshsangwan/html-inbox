@@ -629,6 +629,30 @@ test("rename failure preserves the library and never reports a cleanup error", a
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
 });
 
+test("rename EPERM survives a sibling committing after unlock", async (t) => {
+  const fixture = await deletionFixture(t);
+  const first = await createDocumentDeleter(fixture);
+  const sibling = await createDocumentDeleter(fixture);
+  const denied = Object.assign(new Error("first rename denied"), { code: "EPERM" });
+  const rename = t.mock.method(fs, "rename");
+  rename.mock.mockImplementationOnce(async () => { throw denied; });
+
+  // Let the sibling commit after the first unlink, before the failed deleter resumes.
+  const unlink = fs.unlink;
+  const releases = t.mock.method(fs, "unlink");
+  releases.mock.mockImplementationOnce(async (file) => {
+    assert.equal(file, documentLockPath(fixture));
+    await unlink(file);
+    assert.deepEqual((await sibling(fixture.metadata.id))?.metadata, fixture.metadata);
+  });
+
+  await assert.rejects(first(fixture.metadata.id), (error: unknown) => error === denied);
+  assert.equal(rename.mock.callCount(), 2);
+  assert.equal(releases.mock.callCount(), 2);
+  assert.equal(await first(fixture.metadata.id), null);
+  assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
+});
+
 test("partial purge failure reports committed metadata and cause without resurrecting the document", async (t) => {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);

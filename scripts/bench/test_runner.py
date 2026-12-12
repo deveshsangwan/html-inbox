@@ -293,11 +293,25 @@ class RunnerTests(unittest.TestCase):
                 return run.parse_arguments()
 
         self.assertEqual(parse('sync', '0,129').counts, [0, 129])
+        self.assertEqual(parse('sync', '1,129').counts, [1, 129])
         for workload, counts in [('baseline', '129'), ('managed', '129'), ('sync', '129,129'), ('sync', '130')]:
             with self.subTest(workload=workload, counts=counts):
                 with mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit) as error:
                     parse(workload, counts)
                 self.assertEqual(error.exception.code, 2)
+
+    def test_one_record_smoke_is_sync_only(self):
+        import run
+
+        def parse(workload):
+            arguments = ['run.py', workload, '--counts', '1', '--out', str(self.root / 'results'), '--allow-stale-build']
+            with mock.patch.object(sys, 'argv', arguments):
+                return run.parse_arguments()
+
+        self.assertEqual(parse('sync').counts, [1])
+        with mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit) as error:
+            parse('baseline')
+        self.assertEqual(error.exception.code, 2)
 
     def test_successful_run_reports_samples_and_clean_receipt(self):
         output = self.root / 'results'
@@ -372,6 +386,22 @@ class RunnerTests(unittest.TestCase):
                 failure = self.failures(output)[0]
                 self.assertEqual(failure['label'], 'cli/export/0')
                 self.assertIn(message, failure['error'])
+
+    def test_peer_noop_must_reconcile_over_the_wire(self):
+        import tarfile
+
+        archive_path = RUNNER.parent / 'evidence/9394bb0/qualification.tar.gz'
+        with tarfile.open(archive_path) as archive, archive.extractfile('full20/samples.jsonl') as samples:
+            peer = next(row for row in map(json.loads, samples) if row['label'] == 'sync/0')
+
+        # Keep a single sample per operation from the two-sample archive.
+        operations = {row['label']: row for row in map(json.loads, peer['stdout'].splitlines())}
+        operations['peer/noop/0']['wire']['requests'] = 0
+        payload = '\n'.join(map(json.dumps, operations.values()))
+        output = self.root / 'no-requests'
+        scenario = f"if command == 'sync': sys.stdout.write({payload!r})"
+        self.assert_failed_cleanly(self.start(scenario, 10, output, workload='sync'), output)
+        self.assertIn('invalid requests for peer/noop/0', self.failures(output)[0]['error'])
 
     def test_success_exit_with_incomplete_or_malformed_operations_fails(self):
         partial = json.dumps(dict(label='viewer/idle/0', wall_ms=1000, cpu_ms=1, rss_bytes=1024))

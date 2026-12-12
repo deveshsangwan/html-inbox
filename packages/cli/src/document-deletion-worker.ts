@@ -130,6 +130,7 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
   let entries: DocumentEntry[];
   let quarantineDirectory: string;
   let releaseLock: (() => Promise<void>) | null = null;
+  let hasAttemptedRename = false;
 
   try {
     await checkStorageIdentity(storage);
@@ -194,10 +195,21 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
 
     await checkDocumentSnapshot(documentDirectory, entries);
     await checkStorageIdentity(storage);
+    hasAttemptedRename = true;
     await rename(documentDirectory, quarantineDirectory);
   } catch (error) {
-    await releaseLock?.();
+    try {
+      await releaseLock?.();
+    } catch (releaseError) {
+      throw combineDeletionFailures(error, releaseError);
+    }
+
     await checkStorageIdentity(storage);
+
+    // A sibling can commit after unlock. Its success cannot explain away our denied rename.
+    if (hasAttemptedRename && hasErrorCode(error, "EPERM")) {
+      throw error;
+    }
 
     if (await isMissingDocument(documentDirectory)) {
       return null;
@@ -222,7 +234,12 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     await rm(quarantineDirectory, { recursive: true, force: true });
     await checkStorageIdentity(storage);
   } catch (cause) {
-    await releaseLock().catch(() => undefined);
+    try {
+      await releaseLock();
+    } catch (releaseError) {
+      throw new DocumentCleanupError(metadata, combineDeletionFailures(cause, releaseError));
+    }
+
     throw new DocumentCleanupError(metadata, cause);
   }
 
@@ -290,11 +307,34 @@ async function createDocumentLock(storage: StorageIdentity, lockPath: string): P
     }
   } catch (error) {
     if (identity) {
-      await releaseDocumentLock(storage, lockPath, identity);
+      try {
+        await releaseDocumentLock(storage, lockPath, identity);
+      } catch (releaseError) {
+        throw combineDeletionFailures(error, releaseError);
+      }
     }
 
     throw error;
   }
+}
+
+function combineDeletionFailures(error: unknown, releaseError: unknown) {
+  // IPC has room for cleanup, its primary failure and the unlock failure. It omits AggregateError.errors.
+  const primary = error instanceof Error ? error : new Error(String(error));
+  const message = primary.cause === undefined ? primary.message : `${primary.message} (${String(primary.cause)})`;
+  const failure = primary instanceof DocumentIdentityError
+    ? new DocumentIdentityError(message, { cause: releaseError })
+    : primary instanceof SyntaxError
+      ? new SyntaxError(message, { cause: releaseError })
+      : new Error(message, { cause: releaseError });
+
+  failure.stack = primary.stack;
+
+  if ("code" in primary && typeof primary.code === "string") {
+    Object.assign(failure, { code: primary.code });
+  }
+
+  return failure;
 }
 
 async function releaseDocumentLock(storage: StorageIdentity, lockPath: string, identity: FileIdentity): Promise<void> {

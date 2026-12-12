@@ -1,6 +1,6 @@
 # Viewer lifecycle qualification
 
-PR120 exposes the existing viewer shutdown completion to its owner. Browser fixtures close the browser, plain HTTP servers and owned viewer before removing their temporary root. The reader-facing server API, process identity checks, startup lock rollback and admitted-mutation ordering are covered by the original qualification.
+PR120 exposes the existing viewer shutdown completion to its owner. Browser fixtures close the browser, plain HTTP servers and owned viewer before removing their temporary root. The original qualification covers the reader-facing server API, process identity checks and admitted-mutation ordering. The integrated checks below cover the revised startup lock rollback.
 
 ## Acquisition ordering on Linux
 
@@ -57,7 +57,7 @@ On `613235603f44a45887721d4ae261d83dc6ff472f`, the corrected runner reaped adopt
 node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern='^actual confirmed CLI (viewer|status) finalization|^receiver worker handles a (truncated|malformed) genuine history error' packages/cli/dist/sync-finalization-lifecycle.test.js packages/cli/dist/sync-transport-lifecycle.test.js
 ```
 
-At that pin, [Ubuntu Node 20](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195699) and [Ubuntu Node 24](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195697) passed TAP 128–131 and 136–138 under normal hosted source sharding, including all three post-custody HTTPS controls. The [Windows Node 24 source job](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195672) failed TAP 74 with EPERM during the document-to-trash rename by independent deleters. That failure is under separate investigation.
+At that pin, [Ubuntu Node 20](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195699) and [Ubuntu Node 24](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195697) passed TAP 128–131 and 136–138 under normal hosted source sharding, including all three post-custody HTTPS controls. The [Windows Node 24 source job](https://github.com/deveshsangwan/html-inbox/actions/runs/48967074563/job/150609195672) failed TAP 74 with EPERM during the document-to-trash rename by independent deleters. The next section records a controlled comparison of overlapping inspection and the subsequent native checks.
 
 ## Shared Windows deletion correction
 
@@ -67,9 +67,77 @@ The coordinator compared the old and revised policies on Linux at `460c6a2` usin
 
 The comparison establishes the overlap. The handle responsible for either historical Windows rename failure remains unknown. The native Windows checks include the gated contender, directory replacement, single-attempt EPERM and four independent child processes.
 
+## Integrated viewer and deletion checks
+
+The tested draft at `72ef4621acea03204d5166651fdcc82594aa90d4` includes PR #114 at `7e07aae939d55fa624bc36df0d7a01a03ec13b87`. Startup now tracks attempted lock release directly, reports uncertain rollback without assuming a journal exists and distinguishes owner close from native reader close in the log.
+
+All nine commands exited 0 on Linux at this exact commit. Node 24.19.0 ran typecheck, build and the full browser suite (97 passed, one opt-in CDN skip). Node 20.20.2 and 24.19.0 each passed both deletion suites (74), the expanded lifecycle selection above (121) and the following finalization and transport selection (9). The two files used Node's default concurrency and included all three real post-custody HTTPS checks.
+
+```sh
+node --test --test-reporter=tap packages/cli/dist/document-deletion.test.js packages/cli/dist/document-deletion-worker.test.js
+node --test --test-reporter=tap --test-name-pattern='^actual confirmed CLI (viewer|status) finalization|^real post-custody HTTPS completion|^receiver worker handles a (truncated|malformed) genuine history error' packages/cli/dist/sync-finalization-lifecycle.test.js packages/cli/dist/sync-transport-lifecycle.test.js
+```
+
+All descendants joined. The runner forced no termination. The receipt includes adopted processes with nonzero and signal exit statuses whose individual causes were not traced. The inventory wrapper exited 1 for one 262,144-byte Chromium temporary file. Separate preservation exited 0, moved that file to private evidence and confirmed empty temporary inventory. No test was repeated.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Original receipt | `78411059abe6c17a1b480ddf516329cedb852ac3b40c0ac4fb9f193e25fb64f3` |
+| Retained Chromium file | `8a39d2abd3999ab73c34db2476849cddf303ce389b35826850f9a700589b4a90` |
+| Separate cleanup receipt | `2c8312f792a864d7a78deac6c006b2ffe2b4abb1050c9d659241eff917814a7a` |
+
+[Hosted verification at 72ef462](https://github.com/deveshsangwan/html-inbox/actions/runs/48971840610) used merge `3869d6a` over `7e07aae`. [Windows source](https://github.com/deveshsangwan/html-inbox/actions/runs/48971840610/job/150624193422) passed 432 with 870 skipped. TAP 74 (four independent children), 132 (gated contender), 136 (directory replacement) and 142 (single-attempt EPERM) all ran and passed. [Windows browser](https://github.com/deveshsangwan/html-inbox/actions/runs/48971840610/job/150624193114) passed 95 with three skips. The full log included 98 owner-close entries and three intentional shutdown error injections. There was no EPERM or ERR_NO_BUFFER_SPACE. These results leave the historical cause unresolved.
+
+[Ubuntu Node 24 shard 1/2](https://github.com/deveshsangwan/html-inbox/actions/runs/48971840610/job/150624193353) failed TAP 495 waiting for fresh revision 2 custody after credential rotation. The retry cleared the block. Three attempts subsequently reported `verified-transport-failed`, with zero revision 2 receiver receipts. The job reaped 23 children, verified six runtime PIDs absent, rebound six ports and removed the root. The four finalization and three real HTTPS cases passed. Verify reported the aggregate failure only. The underlying transport cause remains unknown.
+
+The [readiness merge at `858017f`](https://github.com/deveshsangwan/html-inbox/commit/858017fa7b7a3c333ad98b78d482556a60e47cc6) brings in #114 at `cba620ede911ed5592a4de13a2be0ed5c84935e1`. Only benchmark scripts and workflows changed. The product and lifecycle inputs are identical to the preceding Linux test revision. [Normal CI at 858017f](https://github.com/deveshsangwan/html-inbox/actions/runs/48972452495) passed all 16 Actions jobs on merge `e2da004`. CodeRabbit passed and Macroscope skipped. [Ubuntu 24](https://github.com/deveshsangwan/html-inbox/actions/runs/48972452495/job/150626142621) passed the credential rotation case at TAP 495. The preceding timeout remains unexplained. [Windows source](https://github.com/deveshsangwan/html-inbox/actions/runs/48972452495/job/150626142573) passed all four deletion controls. [Windows browser](https://github.com/deveshsangwan/html-inbox/actions/runs/48972452495/job/150626142556) reported only the three intentional shutdown failure injections.
+
+## Compound deletion failures and child teardown
+
+At `462af1b977e00250db0fd3fec06329af712ce282`, a failure before quarantine keeps its message, error kind and code when releasing the lock also fails. The existing worker protocol carries the release error in the cause field, with a separate message limit. The public IPC tests inject a primary message longer than 2,048 characters and check that an identity conflict stays distinct from an ordinary error and from committed cleanup failure. The four-child test joins all workers before reporting errors.
+
+Two admission attempts exited 75 and 143 before test execution. The supervised run used a disposable archive of the candidate. Its Node 24.19.0 control build used the worker from `858017f` and replaced the test join with the former immediate `Promise.all`. The first command below exited 1 with three failures and zero cancellations. The held-sibling check observed early settlement, the ordinary IPC case received EIO instead of EPERM and the identity case lost its error kind. The Windows-only metadata inspection case skipped on Linux.
+
+After restoring both candidate files byte for byte, the Node 24 typecheck and build above exited 0. The last two commands each exited 0 on Node 20.20.2 and 24.19.0. Each runtime passed 85 deletion and viewer tests with the one Windows-only skip, plus the selected credential rotation test. Each credential fixture reaped 23 children, verified six absent runtime PIDs, rebound six ports and removed its root. The supervised run exited 0 with all descendants joined, no forced termination and empty temporary inventory.
+
+```sh
+node --test --test-reporter=tap --test-name-pattern='^a failed deletion waits|^public deletion preserves both failures' packages/cli/dist/document-deletion-worker.test.js
+node --test --test-reporter=tap packages/cli/dist/document-deletion.test.js packages/cli/dist/document-deletion-worker.test.js packages/cli/dist/viewer-document-deletion.test.js
+node --test --test-reporter=tap --test-name-pattern='^explicit retry resolves a rotated route' packages/cli/dist/sync-worker-credentials.test.js
+```
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Runner | `387944fd2b779370498d80781f6bf3e91dbb54c827a7fced4f6c62d6d10fa2a0` |
+| Negative control log | `1e6e1a1f9b6ea23541e15b1e638911d3469803868427bdb65686d82dd8542349` |
+| Run receipt | `5be2334d8e3cf3abc843362607280f11528f7ccd64c41f37cf947cfcd9ab56cf` |
+
+[Hosted verification at 4b8da36](https://github.com/deveshsangwan/html-inbox/actions/runs/48974609328) passed all 16 Actions jobs on merge `3464462`. [Windows source](https://github.com/deveshsangwan/html-inbox/actions/runs/48974609328/job/150632985739) passed 436 tests, including TAP 74–78 for four-child coordination, the held sibling and all three compound failure cases. The Windows-only inspection case ran. The gated overlap, directory replacement and single-attempt EPERM checks passed at TAP 136, 140 and 146. [Windows browser](https://github.com/deveshsangwan/html-inbox/actions/runs/48974609328/job/150632985732) passed 95 with three skips and only the three intentional shutdown errors.
+
+## Denied rename and failed cleanup
+
+At `8bad8db68d8535b9a3f7aa48648b6215454d6fd5`, the worker preserves a denied rename after verifying storage even if another deleter has removed the document since unlock. A failed lock payload write and a failed purge each retain a subsequent unlock failure. After commit, the existing bounded IPC chain carries the cleanup error and committed metadata, the purge error, then the release error. Nested primary context is included in the bounded message, so very long messages can still truncate it. The in-process diagnostic keeps the primary stack.
+
+In a disposable archive of that revision, replacing only the worker with `4b8da36` and building on Node 24.19.0 made all four selected controls fail with no cancellations. The old worker returned EIO instead of EPERM for a failed lock write, omitted the nested identity detail, lost the unlock cause after purge failure and returned a missing-document result after the sibling committed.
+
+```sh
+node --test --test-reporter=tap --test-name-pattern='^rename EPERM survives|^a failed purge and unlock|^public deletion preserves both failures across IPC during (lock-write|nested-identity)-and-unlock' packages/cli/dist/document-deletion-worker.test.js packages/cli/dist/document-deletion.test.js
+```
+
+After byte-for-byte restoration of the candidate worker, Node 24 typecheck and build passed. The three-suite deletion command in the previous section passed 89 tests on each of Node 20.20.2 and 24.19.0, with one Windows-only skip. The outer waiting terminal exited 143 while queued. The same supervised session continued, entered the serial gate once, and exited 0. All descendants joined, with no forced termination and empty temporary inventory.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Runner | `6cbfd867d8df439f919d3b4a04567a59d7cda22501c634623c8f3db2a759b3cb` |
+| Negative control log | `68cca2cd0776a444edabefb21f11a31c44f38d2b302fae1ade07d122eb8e62ba` |
+| Run receipt | `62312e37c47e812c8f7298bfc13dbbb2e99d3e05c4a475fcaf35725cc1a01099` |
+
+The ordinary merge at `649859ad491d8c74d574c164ace83ba92c6ad532` brought in PR114 at `4fdaeddee62734362e791b4682b74b31693cdff9`. Only benchmark files and the Verify workflow changed. The tested product and deletion test inputs are identical to `8bad8db`.
+
 ## Review boundaries
 
-- A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock, so a stranded lock remains outside its coverage.
+- A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock. In that window a concurrent `ensureViewer` could see a healthy viewer just before rollback stops it. A stranded lock remains outside this test's coverage.
+- A Windows deletion contender still checks directory identity with `lstat` and checks for disappearance while waiting. The controlled comparison counts directory enumeration and metadata opens only. Other readers do not acquire this deletion lock.
 - Fixture teardown waits for acquisition to settle. A permanently hung operation can keep the hook pending. An acquisition rejection conservatively retains its directory even if the other resources close cleanly. The shutdown log distinguishes owner-initiated and native reader close.
 - The earlier `329a90b` runner recorded joined children without counting forced termination. The `b7f89aa` runner recorded an empty forced-termination list.
 - [Ubuntu Node 20 shard 1/2 at e02be01](https://github.com/deveshsangwan/html-inbox/actions/runs/48961735013/job/150592272349) timed out observing the viewer finalization marker. The parent budget begins after launch, while the child's 5,000 ms foreground budget starts at durable commit. The marker requires real viewer readiness, a confirmed delivery lookup, and marker publication. The failing log leaves the missing or delayed step unresolved.
