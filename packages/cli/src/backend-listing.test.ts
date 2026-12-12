@@ -141,7 +141,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   const heldReads: Array<(error?: Error) => void> = [];
   let failingReads = 0;
   let activeFailingReads = 0;
-  let healthyReads = 0;
+  let healthyAdmissions = 0;
   let activeHealthyReads = 0;
   let isCountingAdmissions = false;
   let healthyEnumerations = 0;
@@ -185,9 +185,13 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
     const file = String(args[0]);
 
-    if (isCountingAdmissions && path.dirname(file) === healthyDocuments && healthyEnumeration.includes(path.basename(file))) {
-      admittedRecords += 1;
-      await admissionsCounted;
+    if (path.dirname(file) === healthyDocuments && healthyEnumeration.includes(path.basename(file))) {
+      healthyAdmissions += 1;
+
+      if (isCountingAdmissions) {
+        admittedRecords += 1;
+        await admissionsCounted;
+      }
     }
 
     return lstat(...args);
@@ -228,7 +232,6 @@ test("a failed listing keeps its first error and skips queued reads while a wait
       }
     }
 
-    healthyReads += 1;
     activeHealthyReads += 1;
 
     try {
@@ -251,7 +254,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     pending.push(healthy);
     await healthyEnumerated;
     await setImmediate();
-    assert.equal(healthyReads, 0, "the second listing waits while the first holds all eight permits");
+    assert.equal(healthyAdmissions, 0, "the second listing waits while the first holds all eight permits");
     assert.equal(isHealthySettled, false);
 
     // This worker finishes, claims another record and queues behind the waiting listing.
@@ -308,7 +311,27 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   const readFile = fs.readFile;
   const heldReads: Array<() => void> = [];
   const enumerationSignals = new Map<string, () => void>();
-  const settlementOrder: string[] = [];
+  const lstat = fs.lstat;
+  const waitingRecords = new Map([
+    [path.join(firstHome, "documents", firstExpected[0].id), "first"],
+    [path.join(secondHome, "documents", secondExpected[0].id), "second"],
+  ]);
+  const admissions: string[] = [];
+  let reportAdmission = () => {};
+  const firstAdmission = new Promise<void>((resolve) => { reportAdmission = resolve; });
+  let releaseAdmission = () => {};
+  const admissionGate = new Promise<void>((resolve) => { releaseAdmission = resolve; });
+
+  t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
+    const waiter = waitingRecords.get(String(args[0]));
+    if (waiter) {
+      admissions.push(waiter);
+      reportAdmission();
+      await admissionGate;
+    }
+
+    return lstat(...args);
+  });
   let reportEightHeld = () => {};
   const eightHeld = new Promise<void>((resolve) => { reportEightHeld = resolve; });
 
@@ -343,12 +366,9 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   const holding = new LocalDocumentBackend(holdingHome).listDocuments();
   const pending = [holding];
 
-  const startWaitingListing = async (home: string, label: string) => {
+  const startWaitingListing = async (home: string) => {
     const enumerated = new Promise<void>((resolve) => { enumerationSignals.set(path.join(home, "documents"), resolve); });
-    const listing = new LocalDocumentBackend(home).listDocuments().then((documents) => {
-      settlementOrder.push(label);
-      return documents;
-    });
+    const listing = new LocalDocumentBackend(home).listDocuments();
 
     pending.push(listing);
     await enumerated;
@@ -358,14 +378,20 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
 
   await eightHeld;
   try {
-    const first = await startWaitingListing(firstHome, "first");
-    const second = await startWaitingListing(secondHome, "second");
+    const first = await startWaitingListing(firstHome);
+    const second = await startWaitingListing(secondHome);
 
     // One permit circulates: every waiter of the earlier listing is served before any waiter of the later one.
+    assert.deepEqual(admissions, []);
     heldReads[0]();
+    await firstAdmission;
+    assert.deepEqual(admissions, ["first"]);
+
+    releaseAdmission();
     assert.deepEqual(await Promise.all([first.listing, second.listing]), [firstExpected, secondExpected]);
-    assert.deepEqual(settlementOrder, ["first", "second"]);
+    assert.deepEqual(admissions, ["first", "second"]);
   } finally {
+    releaseAdmission();
     for (const release of heldReads) {
       release();
     }
@@ -376,7 +402,7 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   assert.equal((await holding).length, 8);
 });
 
-test("a listing rejects with the exact value its warning callback throws, even undefined", { timeout: 10_000 }, async (t) => {
+test("a malformed metadata warning preserves an undefined rejection", { timeout: 10_000 }, async (t) => {
   const home = await temporaryHome(t);
   await seed(home, 3);
   await fs.writeFile(path.join(home, "documents", "document-001", "metadata.json"), "{");
