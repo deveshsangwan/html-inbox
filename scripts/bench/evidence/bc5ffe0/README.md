@@ -32,4 +32,15 @@ for node in "$NODE24" "$NODE20"; do
 done
 ```
 
-To verify archived CLI or full reports offline, extract the archive and supply the extracted profile directory, measured SHA, runtime major and corresponding profile name to `verify_report.py`. Omit `--workspace` for that check. The peer smoke has its own raw rows and summary. The workflow profiles do not include a standalone peer report.
+The local qualification driver and step supervisor were external to the measured checkout. Their SHA-256 digests were `d74682d7557484338bb8e4e0072546209ccbb5c3b3de4c5a243198e2a2019578` for `round10.sh` and `4971795c097768e355bdc781aa803d7fd1b0e9b4d3d3a73be8101dae041e942e` for `owned_step.py`. The archive records their outcomes. The reproduction commands above run the maintained suite directly.
+
+The current verifier can check all six extracted reports offline. The standalone `peer-smoke` profile was added after the measured revision. From the repository root, set `reports` to the extracted directory and run the following commands.
+
+```sh
+commit=bc5ffe0df323d728a797b96ea3ce0da9b5bfdfb7
+for major in 20 24; do
+  python3 scripts/bench/verify_report.py "$reports/cli$major" "$commit" "$major" pull_request
+  python3 scripts/bench/verify_report.py "$reports/full$major" "$commit" "$major" workflow_dispatch
+  python3 scripts/bench/verify_report.py "$reports/peer$major" "$commit" "$major" peer-smoke
+done
+```
