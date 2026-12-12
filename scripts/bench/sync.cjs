@@ -4,31 +4,35 @@ const { readFile, rm, stat } = require("node:fs/promises");
 const path = require("node:path");
 const { createSyncHttpsCredentials } = require("../../packages/cli/dist/sync-https-fixtures.js");
 const { createSyncIngestionServer } = require("../../packages/cli/dist/sync-http-server.js");
-const { SyncClient } = require("../../packages/cli/dist/sync-client.js");
 const { reconcileSyncRoutes } = require("../../packages/cli/dist/sync-reconciliation.js");
-const { ManagedSyncStore } = require("../../packages/cli/dist/sync-store.js");
 const { outboxKey, receiptKey } = require("../../packages/cli/dist/sync-ledger.js");
-const { stateFingerprint, canonicalKey } = require("../../packages/cli/dist/sync-model.js");
+const { canonicalKey, stateFingerprint } = require("../../packages/cli/dist/sync-model.js");
+const { ManagedSyncStore } = require("../../packages/cli/dist/sync-store.js");
 const { opaqueToken } = require("../../packages/cli/dist/sync-wire.js");
 
 const ledgerWrites = new WeakMap();
 
 function observedStore(home) {
   const writes = { bytes: 0 };
-  const store = new ManagedSyncStore(home, { testHooks: { async onEvent(event) {
-    if (event === "ledger-renamed") {
-      writes.bytes += (await stat(path.join(home, "sync", "ledger.json"))).size;
-    }
-  } } });
+  const testHooks = {
+    async onEvent(event) {
+      if (event === "ledger-renamed") {
+        writes.bytes += (await stat(path.join(home, "sync", "ledger.json"))).size;
+      }
+    },
+  };
+  const store = new ManagedSyncStore(home, { testHooks });
   ledgerWrites.set(store, writes);
+
   return store;
 }
 
 function storageCounters(store) {
   const counters = store.counters;
+  const writes = ledgerWrites.get(store);
   return {
     commits: counters.events["ledger-renamed"] ?? 0,
-    ledgerReplacementBytes: ledgerWrites.get(store).bytes,
+    ...(writes ? { ledgerReplacementBytes: writes.bytes } : {}),
     htmlOpens: counters.htmlOpens,
     htmlBytesRead: counters.htmlBytes,
     hashPasses: counters.hashPasses,
@@ -36,124 +40,136 @@ function storageCounters(store) {
   };
 }
 
-function observeClientCalls(trace) {
-  const saved = ["json", "putBody"].map(name => [name, Object.getOwnPropertyDescriptor(SyncClient.prototype, name)]);
-  let completed = 0;
-  let sawFailure = false;
-  const observe = (method, failed, error) => {
-    completed += 1;
-    if (failed && !sawFailure) {
-      sawFailure = true;
-      trace.emit("client-call", "failure", { method, completed, code: trace.errorCode(error) });
-    } else if (completed % 25 === 0) {
-      trace.emit("client-call", "completed", { method, completed, failed });
-    }
-  };
-  const restore = () => {
-    for (const [name, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(SyncClient.prototype, name, descriptor);
-    }
-  };
-
-  try {
-    for (const [name, descriptor] of saved) {
-      if (!descriptor || typeof descriptor.value !== "function") continue;
-
-      Object.defineProperty(SyncClient.prototype, name, { ...descriptor, value: function (...args) {
-        let result;
-        try {
-          result = Reflect.apply(descriptor.value, this, args);
-        } catch (error) {
-          observe(name, true, error);
-          throw error;
-        }
-
-        // Side observations keep the exact original promise and settlement value/error.
-        void result.then(() => observe(name, false), error => observe(name, true, error));
-        return result;
-      } });
-    }
-  } catch {
-    restore();
-    trace.emit("client-observer", "unavailable");
-  }
-
-  return restore;
-}
-
 function difference(after, before) {
   return Object.fromEntries(Object.entries(after).map(([key, value]) => [key, value - before[key]]));
 }
 
-function htmlBytes(size) {
-  const head = "<!doctype html><html><head><title>Peer benchmark</title></head><body>";
+// Equal-size bodies with a per-document label, so swapped bodies or receipts fail the checks.
+function peerInput(index, size) {
+  const head = `<!doctype html><html><head><title>Peer benchmark</title></head><body>document-${index} `;
   const tail = "</body></html>";
   assert.ok(size >= head.length + tail.length, "Peer fixture size is too small");
 
-  return Buffer.from(head + "x".repeat(size - head.length - tail.length) + tail);
+  return { originalBytes: Buffer.from(head + "x".repeat(size - head.length - tail.length) + tail),
+    title: `Peer benchmark ${index}`, type: "report", sourceFileName: "fixture.html" };
 }
 
-async function assertDocuments(store, count, bytes) {
+async function assertDocuments(store, inputs) {
+  const expected = new Map(inputs.map((input) => [input.title, input.originalBytes]));
   const documents = await store.listDocuments();
-  assert.equal(documents.length, count);
+  assert.deepEqual(documents.map((metadata) => metadata.title).sort(), [...expected.keys()].sort());
+
   for (const metadata of documents) {
     const document = await store.getDocument(metadata.id);
     assert.ok(document);
-    assert.deepEqual(document.originalBytes, bytes);
+    assert.deepEqual(document.originalBytes, expected.get(metadata.title));
   }
 }
 
-// Both peers run in this process, so caller CPU measurements include sender and receiver.
-async function runSync({ root, count, size = 10240, samples = 3, record, mode = "sync", trace }) {
-  const phase = trace ? trace.phase : (_name, operation) => operation();
-  let restoreClient;
-  const cleanups = [];
-  const tls = await phase("tls-create", () => createSyncHttpsCredentials({ after: (cleanup) => cleanups.push(cleanup) }));
-  try {
-    if (trace) restoreClient = observeClientCalls(trace);
+// The receiver must hold each document's own bytes, and records plus committed receipts on this route
+// revision that carry the sender's canonical identities and body/metadata hashes.
+async function assertReceived(source, destination, route, inputs) {
+  await assertDocuments(destination, inputs);
+  const sourceLedger = await source.snapshot();
+  const sent = sourceLedger.records;
+  const received = await destination.snapshot();
+  const expectedKeys = Object.keys(sent).sort();
+  assert.equal(expectedKeys.length, inputs.length);
+  assert.deepEqual(Object.keys(received.records).sort(), expectedKeys);
+  for (const [key, record] of Object.entries(sent)) {
+    assert.equal(received.records[key].sha256, record.sha256, key);
+    assert.equal(received.records[key].metadataSha256, record.metadataSha256, key);
+  }
 
-    const ca = await readFile(tls.caPath);
-    const key = await readFile(tls.trusted.keyPath);
-    const cert = await readFile(tls.trusted.certPath);
-    const bytes = htmlBytes(size);
-    const input = { originalBytes: bytes, title: "Peer benchmark", type: "report", sourceFileName: "fixture.html" };
+  assert.equal(Object.keys(sourceLedger.receipts).length, expectedKeys.length);
+  const receiptKeys = [];
+  for (const receipt of Object.values(received.receipts)) {
+    const { originState } = receipt;
+    const key = canonicalKey(originState.originInboxId, originState.originDocumentId);
+    assert.equal(receipt.receiverInboxId, received.inboxId);
+    assert.equal(receipt.destinationInboxId, route.destinationInboxId);
+    assert.equal(receipt.storageIncarnation, received.storageIncarnation);
+    assert.ok(sent[key], key);
+    assert.equal(receipt.fingerprint, stateFingerprint(sent[key]), key);
+    assert.equal(stateFingerprint(received.records[key]), receipt.fingerprint, key);
+    assert.equal(receipt.routeId, route.id);
+    assert.equal(receipt.revision, route.revision);
+    assert.equal(receipt.disposition, "committed", key);
+    assert.equal(originState.sha256, sent[key]?.sha256, key);
+    assert.equal(originState.metadataSha256, sent[key]?.metadataSha256, key);
+
+    const record = sent[key];
+    assert.equal(originState.signature, record.signature, key);
+    assert.deepEqual(received.records[key].metadata, record.metadata, key);
+    assert.equal(received.records[key].signature, record.signature, key);
+    assert.deepEqual(sourceLedger.receipts[receiptKey(receipt)], receipt, key);
+
+    const obligation = sourceLedger.outbox[outboxKey(route.id, route.revision, key)];
+    assert.equal(obligation?.disposition, "confirmed", key);
+    assert.equal(obligation.fingerprint, receipt.fingerprint, key);
+    assert.equal(obligation.receiverStorageIncarnation, receipt.storageIncarnation, key);
+    assert.equal(obligation.receiptDisposition, receipt.disposition, key);
+    receiptKeys.push(key);
+  }
+  assert.deepEqual(receiptKeys.sort(), expectedKeys);
+
+  return received;
+}
+
+// Both peers run in this process, so caller CPU measurements include sender and receiver.
+async function runSync({ root, count, size = 10240, samples = 3, record, mode = "sync" }) {
+  const cleanups = [];
+  // Managed-only runs never open a connection, so they skip generating TLS credentials.
+  const tls = mode === "sync" ? await createSyncHttpsCredentials({ after: (cleanup) => cleanups.push(cleanup) }) : null;
+  // Sync runs label their source-store setup separately, so managed samples come from managed runs only.
+  const setup = mode === "sync" ? "peer/source-" : "managed/";
+  try {
+    const inputs = Array.from({ length: count }, (_, index) => peerInput(index, size));
 
     for (let sample = 0; sample < samples; sample += 1) {
-      const source = observedStore(path.join(root, `source-${sample}`));
-      const destinationHome = path.join(root, `receiver-${sample}`);
-      const destination = observedStore(destinationHome);
-      await record(`managed/enroll/${count}`, async () => {
+      const sourceHome = path.join(root, `source-${sample}`);
+      const source = mode === "sync" ? observedStore(sourceHome) : new ManagedSyncStore(sourceHome);
+      await record(`${setup}enroll/${count}`, async () => {
         await source.enroll();
         return { source: storageCounters(source) };
       });
-      // Receiver enrollment is setup; only source enrollment is an operation sample.
-      await phase("receiver-enroll", () => destination.enroll());
-      await record(`managed/publish/${count}`, async () => {
+      await record(`${setup}publish/${count}`, async () => {
         const before = storageCounters(source);
         for (let index = 0; index < count; index += 1) {
-          await source.publish(input, `document-${index}`);
+          await source.publish(inputs[index], `document-${index}`);
         }
 
         return { source: difference(storageCounters(source), before), bodyBytes: count * size };
       });
-      await phase("source-body-assertions", () => assertDocuments(source, count, bytes));
-      await record(`managed/status/${count}`, async () => {
+      await assertDocuments(source, inputs);
+      await record(`${setup}status/${count}`, async () => {
         const ledger = await source.snapshot();
         assert.equal(Object.keys(ledger.records).length, count);
         return { records: Object.keys(ledger.records).length };
       });
 
-      if (mode === "managed") continue;
+      // Each verified sample's stores are removed outside timing, so disk use does not grow with samples.
+      if (mode === "managed") {
+        await rm(sourceHome, { recursive: true, force: true });
+        continue;
+      }
 
+      // Receiver enrollment is setup; only source enrollment is an operation sample.
+      const destinationHome = path.join(root, `receiver-${sample}`);
+      const destination = observedStore(destinationHome);
+      await destination.enroll();
+      const ca = await readFile(tls.caPath);
+      const key = await readFile(tls.trusted.keyPath);
+      const cert = await readFile(tls.trusted.certPath);
       const sourcePeerId = randomUUID();
       const destinationPeerId = randomUUID();
       const token = opaqueToken();
       const credentials = () => ({ token, ca });
       const server = createSyncIngestionServer({ store: destination, peerId: destinationPeerId, key, cert, credentials });
       try {
-        const { url } = await phase("server-start", () => server.start());
-        const sourceLedger = await phase("setup-source-snapshot", () => source.snapshot());
-        const destinationLedger = await phase("setup-receiver-snapshot", () => destination.snapshot());
+        const { url } = await server.start();
+        const sourceLedger = await source.snapshot();
+        const destinationLedger = await destination.snapshot();
         const route = {
           id: randomUUID(), revision: 1, direction: "outbound", peerId: destinationPeerId, peerUrl: url,
           sourceInboxId: sourceLedger.inboxId, destinationInboxId: destinationLedger.inboxId,
@@ -161,114 +177,65 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
           allowedOrigins: [{ ...sourceLedger.originKeys[0] }], credentialRef: "synthetic_token",
           tlsTrustRef: "synthetic_ca", state: "active", lastError: null,
         };
-        const outbound = await phase("setup-source-route", () => source.configureRoute(route));
-        await phase("setup-receiver-route", () => destination.configureRoute({ ...route, direction: "inbound", peerId: sourcePeerId, peerUrl: "https://127.0.0.1:1" }));
+        const outbound = await source.configureRoute(route);
+        await destination.configureRoute({ ...route, direction: "inbound", peerId: sourcePeerId, peerUrl: "https://127.0.0.1:1" });
 
         async function reconcile(label, expectedTransfers) {
           const beforeSource = storageCounters(source);
           const beforeDestination = storageCounters(destination);
           const beforeWire = server.status().counters;
-          let currentPhase = "reconciliation";
-          trace?.emit(currentPhase, "start", { pass: label });
-          try {
-            const result = await reconcileSyncRoutes({ store: source, peerId: sourcePeerId, credentials, routeIds: [outbound.id], deadlineMs: 300_000 });
-            trace?.emit(currentPhase, "return", { pass: label });
-            if (trace) {
-              trace.emit("reconciliation-result", "observed", { pass: label,
-                routes: result.routes.map(route => ({
-                  status: ["confirmed", "pending", "blocked", "detached", "aborted"].includes(route.status) ? route.status : "unknown",
-                  transferred: trace.number(route.transferred), confirmed: trace.number(route.confirmed),
-                  pending: trace.number(route.pending), blocked: trace.number(route.blocked),
-                  code: trace.code(route.lastError),
-                })),
-                counters: { requests: trace.number(result.counters.requests), requestBytes: trace.number(result.counters.requestBytes),
-                  responseBytes: trace.number(result.counters.responseBytes) },
-              });
-            }
+          const result = await reconcileSyncRoutes({ store: source, peerId: sourcePeerId, credentials, routeIds: [outbound.id], deadlineMs: 300_000 });
+          assert.equal(result.routes.length, 1);
+          assert.equal(result.routes[0].status, "confirmed", JSON.stringify(result));
+          assert.equal(result.routes[0].transferred, expectedTransfers, label);
+          const afterWire = server.status().counters;
 
-            currentPhase = "equivalence-assertions";
-            trace?.emit(currentPhase, "start", { pass: label });
-            assert.equal(result.routes.length, 1);
-            assert.equal(result.routes[0].status, "confirmed", JSON.stringify(result));
-            assert.equal(result.routes[0].transferred, expectedTransfers, label);
-            const afterWire = server.status().counters;
-            const sourceLedger = await source.snapshot();
-            const receiverLedger = await destination.snapshot();
-            assert.equal(Object.keys(sourceLedger.records).length, count);
-            assert.equal(Object.keys(receiverLedger.records).length, count);
-            assert.equal(Object.keys(sourceLedger.receipts).length, count);
-            const receiverReceipts = new Map(Object.values(receiverLedger.receipts).map(receipt => [receipt.fingerprint, receipt]));
-            for (const record of Object.values(sourceLedger.records)) {
-              const key = canonicalKey(record.originInboxId, record.originDocumentId);
-              const received = receiverLedger.records[key];
-              assert.ok(received);
-              assert.deepEqual(received.metadata, record.metadata);
-              assert.equal(received.signature, record.signature);
-              assert.equal(stateFingerprint(received), stateFingerprint(record));
-              const receipt = receiverReceipts.get(stateFingerprint(record));
-              assert.ok(receipt);
-              assert.deepEqual(sourceLedger.receipts[receiptKey(receipt)], receipt);
-              const obligation = sourceLedger.outbox[outboxKey(route.id, route.revision, key)];
-              assert.ok(obligation);
-              assert.equal(obligation.disposition, "confirmed");
-              assert.equal(obligation.fingerprint, receipt.fingerprint);
-              assert.equal(obligation.receiverStorageIncarnation, receipt.storageIncarnation);
-              assert.equal(obligation.receiptDisposition, receipt.disposition);
+          const sourceDelta = difference(storageCounters(source), beforeSource);
+          const receiverDelta = difference(storageCounters(destination), beforeDestination);
+          if (label === "no-op") {
+            for (const counter of ["htmlOpens", "htmlBytesRead", "hashPasses", "bodyTransfers"]) {
+              assert.equal(sourceDelta[counter], 0, `sender ${counter}`);
+              assert.equal(receiverDelta[counter], 0, `receiver ${counter}`);
             }
-
-            trace?.emit(currentPhase, "return", { pass: label });
-            return {
-              transferred: result.routes[0].transferred,
-              source: difference(storageCounters(source), beforeSource),
-              receiver: difference(storageCounters(destination), beforeDestination),
-              wire: difference(afterWire, beforeWire),
-            };
-          } catch (error) {
-            trace?.emit(currentPhase, "failure", { pass: label, code: trace.errorCode(error) });
-            throw error;
           }
+
+          return {
+            transferred: result.routes[0].transferred,
+            source: sourceDelta,
+            receiver: receiverDelta,
+            wire: difference(afterWire, beforeWire),
+          };
         }
 
+        // Receiver state is verified after every pass, outside the timed interval.
         await record(`peer/initial/${count}`, () => reconcile("initial", count));
-        await phase("receiver-body-assertions", () => assertDocuments(destination, count, bytes), { pass: "initial" });
-        const ledger = await phase("receiver-receipt-assertions", async () => {
-          const ledger = await phase("receiver-receipt-snapshot", () => destination.snapshot(), { pass: "initial" });
-          assert.equal(Object.keys(ledger.receipts).length, count);
-          return ledger;
-        }, { pass: "initial" });
+        await assertReceived(source, destination, route, inputs);
         await record(`peer/noop/${count}`, () => reconcile("no-op", 0));
+        const ledger = await assertReceived(source, destination, route, inputs);
 
         if (count > 0) {
           const recordToRepair = Object.values(ledger.records)[0];
           assert.equal(typeof recordToRepair.bodyFile, "string");
-          await phase("repair-remove-body", () => rm(path.join(destinationHome, "sync", "bodies", recordToRepair.bodyFile)));
+          await rm(path.join(destinationHome, "sync", "bodies", recordToRepair.bodyFile));
           await record(`peer/repair/${count}`, () => reconcile("repair", 1));
-          await phase("receiver-body-assertions", () => assertDocuments(destination, count, bytes), { pass: "repair" });
-          await phase("receiver-receipt-assertions", async () => {
-            const repaired = await phase("receiver-receipt-snapshot", () => destination.snapshot(), { pass: "repair" });
-            assert.equal(Object.keys(repaired.receipts).length, count);
-          }, { pass: "repair" });
+          await assertReceived(source, destination, route, inputs);
         }
-      } finally {
-        await phase("server-close", async () => {
-          await server.close();
-          assert.equal(server.status().listening, false);
-          assert.equal(server.status().sockets, 0);
-        });
+      } catch (error) {
+        // A close failure must not replace the sample's original error.
+        await server.close().catch(() => {});
+        throw error;
       }
+      await server.close();
+      assert.equal(server.status().listening, false);
+      assert.equal(server.status().sockets, 0);
+      await rm(sourceHome, { recursive: true, force: true });
+      await rm(destinationHome, { recursive: true, force: true });
     }
-  } finally {
-    trace?.emit("tls-cleanup", "start");
-    try {
-      for (const cleanup of cleanups.reverse()) await cleanup();
-      trace?.emit("tls-cleanup", "return");
-    } catch (error) {
-      trace?.emit("tls-cleanup", "failure", { code: trace.errorCode(error) });
-      throw error;
-    } finally {
-      restoreClient?.();
-    }
+  } catch (error) {
+    for (const cleanup of cleanups.reverse()) await cleanup().catch(() => {});
+    throw error;
   }
+  for (const cleanup of cleanups.reverse()) await cleanup();
 }
 
 module.exports = { runSync };

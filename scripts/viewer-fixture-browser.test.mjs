@@ -47,7 +47,10 @@ test("local fixture joins owned record cleanup before removing its root", async 
   const outcome = closing.then(() => undefined, (error) => error);
 
   try {
-    await entered.promise;
+    await Promise.race([
+      entered.promise,
+      closing.then(() => assert.fail("fixture teardown settled before owned record cleanup started")),
+    ]);
     // Drain callbacks from native listener close while record cleanup is gated.
     await setImmediate();
     assert.equal(hasStartedRootRemoval, false, "fixture root removal started while owned cleanup was gated");
@@ -122,6 +125,7 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
   let teardown;
   let home;
   let hasFailedRollback = false;
+  let hasStartedReporting = false;
   let hasSettledStartup = false;
   let hasFinishedReporting = false;
   const startupError = new Error("viewer configuration failed");
@@ -141,6 +145,7 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
   });
   const reporting = t.mock.method(records, "readViewerRecord", async (...args) => {
     if (hasFailedRollback) {
+      hasStartedReporting = true;
       reportingEntered.release();
       await releaseReporting.promise;
     }
@@ -164,7 +169,12 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
     });
 
   try {
-    await reportingEntered.promise;
+    await Promise.race([
+      reportingEntered.promise,
+      startup.then((error) => {
+        throw error ?? new Error("startup returned before rollback reporting started");
+      }),
+    ]);
     await setImmediate();
     assert.equal(hasSettledStartup, false, "startup rejection escaped before rollback reporting settled");
     const root = path.dirname(home);
@@ -187,7 +197,10 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
   } finally {
     releaseReporting.release();
     await startup;
-    await reportingFinished.promise;
+    if (hasStartedReporting) {
+      await reportingFinished.promise;
+    }
+
     process.exitCode = previousExitCode;
     t.mock.restoreAll();
     if (home) await fs.rm(path.dirname(home), { recursive: true, force: true });
@@ -276,7 +289,7 @@ test("fixture teardown keeps a viewer startup cause when a plain server also fai
 
   await assert.rejects(closeFixtureResources(root, {
     servers: [http.createServer()],
-    failedViewerStartup: { error: startupError },
+    failedStartup: { error: startupError },
   }), (error) => {
     assert(error instanceof AggregateError);
     assert(error.message.includes(root));
@@ -287,3 +300,143 @@ test("fixture teardown keeps a viewer startup cause when a plain server also fai
   });
   assert((await fs.stat(root)).isDirectory());
 });
+
+for (const acquisition of ["viewer", "static server", "browser"]) {
+  for (const shouldReject of [false, true]) {
+    const outcome = shouldReject ? "rejects" : "resolves";
+    test(`teardown joins a pending ${acquisition} that ${outcome} after abort`, async (t) => {
+      const controller = new AbortController();
+      const entered = gate();
+      const release = gate();
+      const acquisitionError = new Error(`${acquisition} acquisition failed`);
+      const servers = [];
+      const removals = [];
+      let root;
+      let teardown;
+      let launches = 0;
+      let contexts = 0;
+      let browserCloses = 0;
+
+      const mkdtemp = fs.mkdtemp;
+      t.mock.method(fs, "mkdtemp", async (...args) => {
+        const directory = await mkdtemp(...args);
+        if (args[0] === path.join(tmpdir(), "html-inbox-browser-")) {
+          root = directory;
+        }
+
+        return directory;
+      });
+      const rm = fs.rm;
+      t.mock.method(fs, "rm", (...args) => {
+        if (args[0] === root) {
+          removals.push({ listeners: servers.filter((server) => server.listening).length, browserCloses });
+        }
+
+        return rm(...args);
+      });
+      syncBuiltinESMExports();
+
+      async function finishAcquisition() {
+        entered.release();
+        await release.promise;
+
+        if (shouldReject) {
+          throw acquisitionError;
+        }
+      }
+
+      const createServer = http.createServer;
+      t.mock.method(http, "createServer", (...args) => {
+        const server = createServer(...args);
+        servers.push(server);
+
+        if (acquisition === "static server") {
+          const listen = server.listen.bind(server);
+          t.mock.method(server, "listen", (...listenArgs) => {
+            void finishAcquisition().then(() => listen(...listenArgs), (error) => server.emit("error", error));
+            return server;
+          });
+        }
+
+        return server;
+      });
+
+      if (acquisition === "viewer") {
+        const save = records.saveViewerConfiguration;
+        t.mock.method(records, "saveViewerConfiguration", async (...args) => {
+          await finishAcquisition();
+          return save(...args);
+        });
+      }
+
+      const controlledBrowser = {
+        async launch() {
+          launches++;
+          if (acquisition === "browser") {
+            await finishAcquisition();
+          }
+
+          return {
+            async close() { browserCloses++; },
+            async newContext() {
+              contexts++;
+              return (await browserType.launch()).newContext();
+            },
+          };
+        },
+      };
+      const fixtureContext = { signal: controller.signal, after(callback) { teardown = callback; } };
+      const mode = acquisition === "static server" ? "static" : "local";
+      const startup = createBrowserFixture(fixtureContext, mode, async () => [], { browserType: controlledBrowser });
+      const startupFailure = startup.then(() => undefined, (error) => error);
+      let closing;
+
+      try {
+        await Promise.race([entered.promise, startup.then(() => assert.fail("acquisition gate was bypassed"))]);
+        controller.abort();
+        let hasFinishedTeardown = false;
+        closing = teardown().then(() => undefined, (error) => error).finally(() => { hasFinishedTeardown = true; });
+
+        // Drain ready teardown callbacks while the acquisition is still held.
+        await setImmediate();
+        assert.equal(hasFinishedTeardown, false);
+        assert.deepEqual(removals, []);
+        assert((await fs.stat(root)).isDirectory());
+        release.release();
+
+        const failure = await startupFailure;
+        const cleanupFailure = await closing;
+        assert.equal(launches, acquisition === "browser" ? 1 : 0);
+        assert.equal(contexts, 0, "startup advanced after abort");
+        assert.equal(servers.length, mode === "local" ? 2 : 1);
+        assert(servers.every((server) => !server.listening));
+
+        if (shouldReject) {
+          assert.equal(failure, acquisitionError);
+          assert(cleanupFailure instanceof AggregateError);
+          assert(cleanupFailure.errors.includes(acquisitionError));
+          assert(cleanupFailure.message.includes(root));
+          assert.deepEqual(removals, []);
+          assert((await fs.stat(root)).isDirectory());
+        } else {
+          assert(failure instanceof Error, "aborted startup handed out a fixture");
+          assert.equal(cleanupFailure, undefined);
+          assert.deepEqual(removals, [{ listeners: 0, browserCloses: acquisition === "browser" ? 1 : 0 }]);
+          await assert.rejects(fs.stat(root), { code: "ENOENT" });
+        }
+      } finally {
+        release.release();
+        await startupFailure;
+        await closing;
+        // A failed assertion may precede the normal cleanup call or a late handoff.
+        await teardown?.().catch(() => {});
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+
+        if (root) {
+          await rm(root, { recursive: true, force: true });
+        }
+      }
+    });
+  }
+}
