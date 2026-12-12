@@ -14,4 +14,6 @@ To reproduce the retired trace, use a disposable checkout of `4e860912ca001f7ad4
 
 The [original diagnostic runs](https://github.com/deveshsangwan/html-inbox/blob/4e860912ca001f7ad499b56fc7c1506779ccd227/scripts/bench/evidence/issue-97-diagnostics-v1/README.md) used harness `b11f4ec`. Traces were excluded from every speed comparison. The 256-line and 64 KiB caps per child applied only to tagged phase records. A missing marker cannot locate a stall.
 
-The archived untraced comparisons timed snapshot and receipt equivalence checks inside each reconciliation sample, with document body checks afterward. The current runner performs both sets of checks after the operation. Both versions include one awaited stat per ledger replacement. The historical no-op candidate performed 200 fewer sender stats than its parent. The timing contribution of these checks was never isolated.
+The archived untraced comparisons timed snapshot and receipt equivalence checks inside each reconciliation sample, with document body checks afterward. Each replacement also awaited a stat. The historical no-op candidate performed 200 fewer sender stats than its parent. The timing contribution of these checks was never isolated.
+
+Current peer runs count the serialized buffer length after each successful rename. They check snapshots, receipts and no-op body counters after timing. Compare timings only when both arms use identical instrumentation. A build predating the byte counter needs the same earlier observer on both arms. The historical timing results do not transfer to this harness.

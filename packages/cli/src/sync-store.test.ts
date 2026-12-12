@@ -362,7 +362,7 @@ async function acknowledgementFixture(t: TestContext, count = 2) {
   const source = await enrolled(t);
   const receiver = await enrolled(t);
   for (let index = 0; index < count; index += 1) {
-    await source.store.publish(input, `ack-${index}`);
+    await source.store.publish({ ...input, title: `Receipt π ${index}` }, `ack-${index}`);
   }
 
   const link = await routeBetween(source.store, receiver.store);
@@ -381,21 +381,26 @@ async function acknowledgementFixture(t: TestContext, count = 2) {
 test("acknowledgement batches replace once and exact retries preserve ledger bytes after restart", async (t) => {
   const f = await acknowledgementFixture(t);
   const before = f.source.store.counters.events["ledger-renamed"] ?? 0;
+  const beforeBytes = f.source.store.counters.ledgerReplacementBytes;
   await f.source.store.acknowledgeBatch(f.auth, [...f.receipts, f.receipts[0]]);
   assert.equal((f.source.store.counters.events["ledger-renamed"] ?? 0) - before, 1);
+
+  const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
+  const bytes = await readFile(ledgerPath);
+  assert.match(bytes.toString("utf8"), /π.*\n$/);
+  assert.equal(f.source.store.counters.ledgerReplacementBytes - beforeBytes, bytes.length);
   for (const state of f.states) {
     const status = await f.source.store.deliveryStatus(f.route.id, state.originInboxId, state.originDocumentId);
     assert.equal(status.status, "committed");
     assert.equal(status.isCommitted, true);
   }
 
-  const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
-  const bytes = await readFile(ledgerPath);
   const restarted = new ManagedSyncStore(f.source.home);
   await restarted.acknowledgeBatch(f.auth, f.receipts);
   await restarted.acknowledge(f.auth, f.receipts[0]);
   await restarted.acknowledgeBatch(f.auth, Array(SYNC_LIMITS.manifestPage).fill(f.receipts[0]));
   assert.equal(restarted.counters.events["ledger-renamed"] ?? 0, 0);
+  assert.equal(restarted.counters.ledgerReplacementBytes, 0);
   assert.deepEqual(await readFile(ledgerPath), bytes);
 
   const state = f.states[1];
@@ -594,9 +599,13 @@ for (const event of ["ledger-temp-written", "ledger-temp-fsynced", "ledger-renam
       const fault = createOneShotStorageFault(event, () => { throw injected; });
       const writer = new ManagedSyncStore(f.source.home, { testHooks: fault.hooks });
       await writer.recover();
+      const beforeBytes = writer.counters.ledgerReplacementBytes;
       await assert.rejects(writer.acknowledgeBatch(f.auth, f.receipts), (error: unknown) => error === injected);
       assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
+
       const isCommitted = event === "ledger-renamed" || event === "ledger-dir-fsynced";
+      const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
+      assert.equal(writer.counters.ledgerReplacementBytes - beforeBytes, isCommitted ? (await stat(ledgerPath)).size : 0);
       if (isCommitted) {
         await assert.rejects(f.source.store.acknowledgeBatch(f.auth, f.receipts), /uncertain/);
       }
@@ -613,6 +622,7 @@ for (const event of ["ledger-temp-written", "ledger-temp-fsynced", "ledger-renam
       const before = writer.counters.events["ledger-renamed"] ?? 0;
       await writer.acknowledgeBatch(f.auth, f.receipts);
       assert.equal((writer.counters.events["ledger-renamed"] ?? 0) - before, isCommitted ? 0 : 1);
+      assert.equal(writer.counters.ledgerReplacementBytes - beforeBytes, (await stat(ledgerPath)).size);
     });
   }
 }

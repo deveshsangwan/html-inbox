@@ -47,7 +47,9 @@ Process rows for managed and sync cover the whole helper process: TLS setup, sto
 
 On a no-op pass both peers must report zero body opens, bytes read, hashes and transfers. They can still write ledger state. During initial delivery, offers commit individually. Throughput for large batches of new receipts remains unmeasured.
 
-Report v3 requires `ledgerReplacementBytes` on peer enrollment and publication and on both sides of each reconciliation pass. This field sums ledger sizes after each rename and is zero exactly when there were no commits. Offline verification also accepts unversioned and v2 archives without this field and validates it when present. The observer awaits one stat per commit before directory fsync. More commits incur more observation work. The [archived acknowledgement measurements](evidence/issue-97-plan.md) also timed snapshot and receipt checks, so compare timings only within the same harness revision.
+Report v3 requires `ledgerReplacementBytes` on peer enrollment and publication and on both sides of each reconciliation pass. Each successful rename counts the serialized UTF-8 buffer including its newline, even if directory fsync later fails. The per-store total measures logical replacements and says nothing about physical writes. Offline verification accepts supported older reports without this field and validates it when present.
+
+Current runs check no-op body counters after timing. The [archived acknowledgement measurements](evidence/issue-97-plan.md) timed a stat per commit and snapshot and receipt checks. Use identical instrumentation on both sides of a timing comparison, including when measuring an older build.
 
 ## Reading a report
 

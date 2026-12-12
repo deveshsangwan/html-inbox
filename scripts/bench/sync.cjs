@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { readFile, rm, stat } = require("node:fs/promises");
+const { readFile, rm } = require("node:fs/promises");
 const path = require("node:path");
 const { createSyncHttpsCredentials } = require("../../packages/cli/dist/sync-https-fixtures.js");
 const { createSyncIngestionServer } = require("../../packages/cli/dist/sync-http-server.js");
@@ -10,29 +10,11 @@ const { canonicalKey, stateFingerprint } = require("../../packages/cli/dist/sync
 const { ManagedSyncStore } = require("../../packages/cli/dist/sync-store.js");
 const { opaqueToken } = require("../../packages/cli/dist/sync-wire.js");
 
-const ledgerWrites = new WeakMap();
-
-function observedStore(home) {
-  const writes = { bytes: 0 };
-  const testHooks = {
-    async onEvent(event) {
-      if (event === "ledger-renamed") {
-        writes.bytes += (await stat(path.join(home, "sync", "ledger.json"))).size;
-      }
-    },
-  };
-  const store = new ManagedSyncStore(home, { testHooks });
-  ledgerWrites.set(store, writes);
-
-  return store;
-}
-
-function storageCounters(store) {
+function storageCounters(store, mode = "sync") {
   const counters = store.counters;
-  const writes = ledgerWrites.get(store);
   return {
     commits: counters.events["ledger-renamed"] ?? 0,
-    ...(writes ? { ledgerReplacementBytes: writes.bytes } : {}),
+    ...(mode === "sync" ? { ledgerReplacementBytes: counters.ledgerReplacementBytes } : {}),
     htmlOpens: counters.htmlOpens,
     htmlBytesRead: counters.htmlBytes,
     hashPasses: counters.hashPasses,
@@ -128,18 +110,18 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
 
     for (let sample = 0; sample < samples; sample += 1) {
       const sourceHome = path.join(root, `source-${sample}`);
-      const source = mode === "sync" ? observedStore(sourceHome) : new ManagedSyncStore(sourceHome);
+      const source = new ManagedSyncStore(sourceHome);
       await record(`${setup}enroll/${count}`, async () => {
         await source.enroll();
-        return { source: storageCounters(source) };
+        return { source: storageCounters(source, mode) };
       });
       await record(`${setup}publish/${count}`, async () => {
-        const before = storageCounters(source);
+        const before = storageCounters(source, mode);
         for (let index = 0; index < count; index += 1) {
           await source.publish(inputs[index], `document-${index}`);
         }
 
-        return { source: difference(storageCounters(source), before), bodyBytes: count * size };
+        return { source: difference(storageCounters(source, mode), before), bodyBytes: count * size };
       });
       await assertDocuments(source, inputs);
       await record(`${setup}status/${count}`, async () => {
@@ -156,7 +138,7 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
 
       // Receiver enrollment is setup; only source enrollment is an operation sample.
       const destinationHome = path.join(root, `receiver-${sample}`);
-      const destination = observedStore(destinationHome);
+      const destination = new ManagedSyncStore(destinationHome);
       await destination.enroll();
       const ca = await readFile(tls.caPath);
       const key = await readFile(tls.trusted.keyPath);
@@ -192,21 +174,12 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
           assert.equal(result.routes[0].transferred, expectedTransfers, label);
           const afterWire = server.status().counters;
 
-          const sourceDelta = difference(storageCounters(source), beforeSource);
-          const receiverDelta = difference(storageCounters(destination), beforeDestination);
-          if (label === "no-op") {
-            for (const counter of ["htmlOpens", "htmlBytesRead", "hashPasses", "bodyTransfers"]) {
-              assert.equal(sourceDelta[counter], 0, `sender ${counter}`);
-              assert.equal(receiverDelta[counter], 0, `receiver ${counter}`);
-            }
-          }
-
           return {
             deadlineMs,
             historyReady: result.routes[0].historyReady,
             transferred: result.routes[0].transferred,
-            source: sourceDelta,
-            receiver: receiverDelta,
+            source: difference(storageCounters(source), beforeSource),
+            receiver: difference(storageCounters(destination), beforeDestination),
             wire: difference(afterWire, beforeWire),
           };
         }
@@ -214,7 +187,12 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
         // Receiver state is verified after every pass, outside the timed interval.
         await record(`peer/initial/${count}`, () => reconcile("initial", count));
         await assertReceived(source, destination, route, inputs);
-        await record(`peer/noop/${count}`, () => reconcile("no-op", 0));
+        const noop = await record(`peer/noop/${count}`, () => reconcile("no-op", 0));
+        for (const counter of ["htmlOpens", "htmlBytesRead", "hashPasses", "bodyTransfers"]) {
+          assert.equal(noop.source[counter], 0, `sender ${counter}`);
+          assert.equal(noop.receiver[counter], 0, `receiver ${counter}`);
+        }
+
         const ledger = await assertReceived(source, destination, route, inputs);
 
         if (count > 0) {
