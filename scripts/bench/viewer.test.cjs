@@ -13,4 +13,7 @@ test('viewer index requires an empty state or the complete set of fixture links'
   assert.throws(() => assertViewerIndex('Benchmark 0', 2), assert.AssertionError);
   assert.throws(() => assertViewerIndex(first + first, 2), assert.AssertionError);
   assert.throws(() => assertViewerIndex(first + empty, 1), assert.AssertionError);
+  assert.throws(() => assertViewerIndex(`<!--${first}-->`, 1), assert.AssertionError);
+  assert.throws(() => assertViewerIndex(`<!--${empty}-->`, 0), assert.AssertionError);
+  assert.throws(() => assertViewerIndex(first.replace('href', 'data-href'), 1), assert.AssertionError);
 });
