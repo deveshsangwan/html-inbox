@@ -212,6 +212,8 @@ export function initializeViewer(): void {
   }
 
   function initializeKeyboardNavigation(input: HTMLInputElement) {
+    input.setAttribute("aria-keyshortcuts", "/");
+
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
         return;
@@ -270,20 +272,6 @@ export function initializeViewer(): void {
     publishCommand: HTMLTextAreaElement | null,
   ) {
     const isStatic = searchForm.hasAttribute("data-client-search");
-    const submitAndRefocus = (control: HTMLElement) => {
-      // A fragment restores keyboard focus to the initiating control after the GET.
-      const originalAction = searchForm.action;
-      const action = new URL(originalAction);
-      action.hash = control.id;
-      searchForm.action = action.href;
-
-      try {
-        searchForm.requestSubmit();
-      } finally {
-        // History navigation can restore this same form for the next search.
-        searchForm.action = originalAction;
-      }
-    };
 
     input.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
@@ -300,15 +288,27 @@ export function initializeViewer(): void {
       if (isStatic) {
         searchForm.requestSubmit();
       } else if (input.defaultValue) {
-        // A draft can be cleared in place. Applied filters require a new GET.
-        submitAndRefocus(input);
+        // Use the same inbox and focus destination as the visible Clear link.
+        searchForm.querySelector<HTMLAnchorElement>(".search__clear")?.click();
       }
     });
 
     const inboxFilter = document.querySelector("#inbox-filter");
 
     if (inboxFilter instanceof HTMLSelectElement) {
-      inboxFilter.addEventListener("change", () => submitAndRefocus(inboxFilter));
+      inboxFilter.addEventListener("change", () => {
+        const originalAction = searchForm.action;
+        const action = new URL(originalAction);
+        action.hash = inboxFilter.id;
+        searchForm.action = action.href;
+
+        try {
+          searchForm.requestSubmit();
+        } finally {
+          // History navigation can restore this same form for the next search.
+          searchForm.action = originalAction;
+        }
+      });
     }
 
     if (!isStatic) {
@@ -362,6 +362,7 @@ export function initializeViewer(): void {
       };
 
       restoreSearch();
+      window.addEventListener("popstate", restoreSearch);
       window.addEventListener("pageshow", (event) => {
         if (event.persisted) {
           restoreSearch();

@@ -137,6 +137,7 @@ test("hub GET search works with JavaScript disabled through Search and Enter", {
   const search = page.getByRole("searchbox", { name: "Search documents" });
 
   await page.goto(origin);
+  assert.equal(await search.getAttribute("aria-keyshortcuts"), null);
   await inbox.selectOption("home");
   await search.fill("report");
   assert.equal(await page.locator("[data-search-text]").count(), 3);
@@ -185,11 +186,15 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
   }
 });
 
-test("the hub publish command shows the selected inbox and all flags on phones", { timeout: 30_000 }, async (t) => {
-  const { page, origin } = await createFilterFixture(t);
-  await page.goto(`${origin}/?inbox=scratch`);
+test("the hub publish command fits a maximum-length inbox without automatic sizing", { timeout: 30_000 }, async (t) => {
+  const name = "a".repeat(63);
+  const { page, origin } = await createFilterFixture(t, {}, name);
+  await page.goto(`${origin}/?inbox=${name}`);
   const command = page.getByRole("textbox", { name: "Publish command" });
-  const expected = 'html-inbox publish ./document.html --inbox scratch --title "My document" --type report';
+  const expected = `html-inbox publish ./document.html --inbox ${name} --title "My document" --type report`;
+
+  // Exercise the rows fallback on browsers that support field-sizing too.
+  await command.evaluate((element) => element.style.setProperty("field-sizing", "fixed"));
 
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 700 });
@@ -210,6 +215,8 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
   const search = page.getByRole("searchbox", { name: "Search documents" });
   await page.goto(`${origin}/?inbox=home&q=report`);
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+  const clearUrl = await page.locator(".search__clear").evaluate((link) => link.href);
+  assert.equal(await search.getAttribute("aria-keyshortcuts"), "/");
 
   for (const width of [320, 513, 685, 768, 930, 390]) {
     await page.setViewportSize({ width, height: 700 });
@@ -231,6 +238,7 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
 
   await waitForReload(page, () => search.press("Escape"));
   await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
+  assert.equal(page.url(), clearUrl);
   assert.equal(await search.evaluate((element) => element === document.activeElement), true);
   await inbox.focus();
   await inbox.press("/");
@@ -288,7 +296,7 @@ async function assertFilterResults(page, inbox, query, titles, count) {
   assert.equal(await page.locator("[data-document-count]").textContent(), count);
 }
 
-async function createFilterFixture(t, contextOptions = {}) {
+async function createFilterFixture(t, contextOptions = {}, emptyInbox = "scratch") {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-filter-browser-")));
   let browser;
   let hub;
@@ -299,7 +307,7 @@ async function createFilterFixture(t, contextOptions = {}) {
   });
 
   const sources = [];
-  for (const name of ["home", "office", "scratch"]) {
+  for (const name of ["home", "office", emptyInbox]) {
     const home = path.join(root, name);
     const instanceId = await getInboxInstanceId(home);
     const backend = new LocalDocumentBackend(home);

@@ -126,6 +126,8 @@ export function initializeDocumentDeletion(): void {
         const restorePosition = () => window.requestAnimationFrame(() => {
           focus?.focus({ preventScroll: true });
           window.scrollTo(0, scrollPosition(receipt.scrollY));
+          // Row heights can change while the confirmation dialog is open.
+          next?.scrollIntoView({ block: "nearest" });
         });
 
         if (document.readyState === "complete") {

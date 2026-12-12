@@ -278,6 +278,28 @@ test("static inbox restores the URL search after returning from a document", { t
   assert.equal(new URL(page.url()).searchParams.get("q"), "operations.html");
 });
 
+test("static search follows Back and Forward across the skip link", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl, requests } = await createBrowserFixture(t, "static", publishReports);
+  await page.goto(inboxUrl);
+  const requestCount = requests.length;
+  const search = page.getByRole("searchbox");
+  await search.fill("note");
+  await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+  await page.waitForURL((url) => url.hash === "#main-content");
+  await search.fill("missing");
+
+  await page.goBack();
+  assert.equal(await search.inputValue(), "note");
+  assert.equal(await page.getByRole("link", { name: "Deployment notes" }).isVisible(), true);
+  assert.equal(await page.locator("[data-document-count]").textContent(), "1 of 2 documents");
+
+  await page.goForward();
+  assert.equal(await search.inputValue(), "missing");
+  assert.match(await page.locator("[data-client-empty]").innerText(), /Nothing matches "missing"/);
+  assert.equal(await page.locator("[data-search-text]:visible").count(), 0);
+  assert.equal(requests.length, requestCount);
+});
+
 test("generated static inbox searches title, type, and file without server queries", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl, requests } = await createBrowserFixture(t, "static", publishReports);
   await page.goto(`${inboxUrl}?q=REPORT%20REPORT`);

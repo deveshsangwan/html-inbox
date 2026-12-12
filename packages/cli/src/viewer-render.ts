@@ -122,7 +122,7 @@ function renderLibrary(
               ? `<a class="empty-state__action" href="${clearPath}">Clear search</a>`
               : hasUnavailableInboxes
                 ? ""
-                : `<textarea class="publish-command" aria-label="Publish command" readonly rows="4" spellcheck="false">html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</textarea>`
+                : `<textarea class="publish-command" aria-label="Publish command" readonly rows="${publishInbox ? 7 : 4}" spellcheck="false">html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</textarea>`
           }
         </section>`
       : `<ol class="document-list" aria-label="Published documents">${documents
@@ -155,7 +155,7 @@ function renderLibrary(
         <form class="search" role="search" method="get" action="${homePath}" autocomplete="off" ${options.clientSearch ? "data-client-search" : ""}>
           <label class="visually-hidden" for="document-search">Search documents</label>
           <div class="search__control">
-            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200" aria-keyshortcuts="/">
+            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200">
             <button class="search__button" type="submit" data-search-submit>Search</button>
             ${
               options.clientSearch
