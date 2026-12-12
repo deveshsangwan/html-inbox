@@ -486,8 +486,9 @@ class RunnerTests(unittest.TestCase):
             with self.subTest(signal=signum.name, group=group):
                 self.kill_recorded_processes()
                 self.pids.unlink(missing_ok=True)
-                output = self.root / signum.name
-                runner_pid = self.root / f'{signum.name}.pid'
+                target = 'group' if group else 'driver'
+                output = self.root / f'{target}-{signum.name}'
+                runner_pid = output.with_suffix('.pid')
                 header = '#!/usr/bin/env python3\nimport json, os, signal, socket, sys, time\n'
                 settings = f'PIDS = {str(self.pids)!r}\nHANG_PROBE = False\n'
                 scenario = f"""
