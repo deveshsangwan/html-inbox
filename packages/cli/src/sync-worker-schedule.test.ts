@@ -859,6 +859,58 @@ test("a ticket preserves its earlier credential error when the next route runs o
   assert.equal(ledger.routeRetries[second.id], undefined);
 });
 
+for (const firstReadMs of [55, 100]) {
+  test(`a blocked peer's ${firstReadMs} ms read cannot starve periodic repair`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t, false, { passMs: 100 });
+    await f.route();
+    await f.route();
+    const [blocked, healthy] = Object.values((await f.store.snapshot()).routes);
+    await f.store.recordRouteRun(routeAuthorization(blocked), "unauthorized", true);
+    await f.store.recordRouteRun(routeAuthorization(healthy), null);
+    const original = (await f.store.snapshot()).routeRetries;
+    assert.equal(original[blocked.id].blocked, true);
+    assert.equal(original[healthy.id].nextAttemptAt, 0);
+
+    const credentials = t.mock.method(runtimeConfig, "resolveRuntimeCredentials");
+    const snapshot = ManagedSyncStore.prototype.snapshot;
+    for (const period of [1, 2]) {
+      const before = f.passes();
+      let reads = 0;
+      // Charge only route reads after the pass event, excluding the timer's
+      // observation and the lifecycle admission that precedes each pass.
+      const read = t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+        const ledger = await snapshot.call(this);
+        if (f.passes() > before) {
+          reads++;
+          const cost = period === 1 && reads === 1 ? firstReadMs : 55;
+          f.clock.wall += cost;
+          f.clock.monotonic += cost;
+        }
+
+        return ledger;
+      });
+
+      await f.advance(30_000);
+      read.mock.restore();
+      assert.equal(f.passes(), before + 1);
+      assert.equal(reads, period === 1 && firstReadMs === 100 ? 1 : 2);
+      const ledger = await f.store.snapshot();
+      assert.equal(ledger.worker.lastError, "deadline-expired");
+      assert.deepEqual(ledger.routeRetries[blocked.id], original[blocked.id]);
+      if (period === 1) {
+        assert.equal(credentials.mock.callCount(), 0);
+        assert.deepEqual(ledger.routeRetries[healthy.id], original[healthy.id]);
+      } else {
+        assert.equal(credentials.mock.callCount(), 1, "the healthy peer must receive the second period's first read");
+        assert.equal(credentials.mock.calls[0].arguments[1][0].id, healthy.id);
+        assert.equal(ledger.routeRetries[healthy.id].lastError, "runtime-credential-unavailable");
+      }
+    }
+
+    assert.equal(f.events.includes("gap"), false);
+  });
+}
+
 test("periodic repair continues past a route that consumes the whole pass budget", { timeout: 15_000 }, async (t) => {
   const f = await fixture(t, false, { passMs: 100 });
   await f.route();

@@ -400,7 +400,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     }
 
     const routeIds = passOrder(ledger, ticket);
-    let attemptedRoute = false;
+    let hasPriorRouteRead = false;
     options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
     for (const [index, routeId] of routeIds.entries()) {
       if (closing || ticket?.controller.signal.aborted) break;
@@ -436,15 +436,16 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
       const attemptedAt = Date.now();
       if (attemptedAt >= deadlineAt) {
-        // Give this route a full budget next time if a peer used part of
-        // this pass. Rotate past a read that consumed a whole pass by itself.
-        if (!ticket && attemptedRoute) nextBackgroundRoute = routeId;
+        // Even an ineligible peer's read can use part of the budget. Rotate
+        // past this read only if it exhausted the pass on its own.
+        if (!ticket && hasPriorRouteRead) nextBackgroundRoute = routeId;
 
         // Defer only the work seen before the read, never a concurrent change.
         recordFailure(routeId, ledger, beforeRead);
         break;
       }
 
+      hasPriorRouteRead = true;
       const route = latest.routes[routeId];
       if (!route || latest.worker.retryPaused || !ticket && !latest.worker.enabled || route.state !== "active" && route.state !== "reconnecting") {
         continue;
@@ -456,7 +457,6 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
       // A scan can stop before it reaches a new route. Consume discovery
       // only when that revision actually gets a background attempt.
-      attemptedRoute = true;
       if (!ticket && !latest.routeRetries[routeId]) attemptedRevisions.set(routeId, route.revision);
 
       try {
