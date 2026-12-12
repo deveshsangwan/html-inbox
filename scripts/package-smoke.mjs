@@ -52,15 +52,16 @@ try {
     "npm",
     [
       "install",
-      // Both npm global switches can redirect the install away from the disposable cwd.
-      "--no-global",
+      // Explicit, so inherited global, location or workspace settings cannot install outside the consumer.
+      "--global=false",
       "--location=project",
-      "--prefix=.",
-      "--offline",
+      `--prefix=${consumerRoot}`,
+      "--workspaces=false",
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
       "--package-lock=false",
+      "--offline",
       tarballPath,
     ],
     consumerRoot,
