@@ -510,7 +510,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
         requestMs: completion?.requestMs ?? null, remainingBeforeAction: remainingBeforeAction ?? null,
         acknowledgementClosed, responseClosed,
         completionAborted: completion?.signal?.aborted ?? null,
-        completionRemainingMs: completion?.deadlineAt ? completion.deadlineAt - Date.now() : null,
+        completionRemainingMs: remainingBeforeAction ?? (completion?.deadlineAt ? completion.deadlineAt - Date.now() : null),
         cliExitCode: cli.child.exitCode, cliSignal: cli.child.signalCode,
         sourceState: sourceStatus.processState, destinationState: destinationStatus.processState,
         ticketCount: sourceStatus.tickets.length,
