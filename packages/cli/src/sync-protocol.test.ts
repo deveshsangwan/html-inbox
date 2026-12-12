@@ -9,6 +9,7 @@ import platformTest, { type TestContext } from "node:test";
 import { SyncClient } from "./sync-client";
 import { createSyncHttpsCredentials, startSyncHttpsProxy, type SyncHttpsCredentials } from "./sync-https-fixtures";
 import { createSyncIngestionServer } from "./sync-http-server";
+import type { SyncLedger } from "./sync-ledger";
 import { canonicalKey, parseArray, parseObject, sha256, signOriginState, stateFingerprint, type SyncRoute, type OriginGrant, type OriginState } from "./sync-model";
 import { startSyncApplication } from "./sync-protocol-fixture";
 import { startProtocolFaultChild } from "./sync-protocol-fault-child";
@@ -198,7 +199,7 @@ test("a receiver incarnation change before acknowledgement rejects the whole hol
   const f = await pairWithHeldDocuments(t, ids);
   const store = f.a.store;
   const acknowledge = store.acknowledgeHoldings.bind(store);
-  let rejection: unknown;
+  const rejections: { error: unknown; ledger: SyncLedger }[] = [];
   store.acknowledgeHoldings = async (auth, incarnation, members) => {
     store.acknowledgeHoldings = acknowledge;
     assert.ok(Array.isArray(members));
@@ -210,16 +211,24 @@ test("a receiver incarnation change before acknowledgement rejects the whole hol
     try {
       await acknowledge(auth, incarnation, members);
     } catch (error) {
-      rejection = error;
+      // Capture the failed transaction before reconciliation records the failure on each obligation.
+      rejections.push({ error, ledger: await store.snapshot() });
       throw error;
     }
   };
 
   const failed = await f.run(f.a, f.outbound);
-  assert.ok(rejection instanceof Error);
-  assert.match(rejection.message, /replaced receiver storage incarnation/);
+  assert.equal(rejections.length, 1);
+  const [{ error, ledger }] = rejections;
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /replaced receiver storage incarnation/);
+  assert.deepEqual(Object.keys(ledger.receipts), []);
+  assert.deepEqual(Object.values(ledger.outbox).map((entry) => entry.disposition), ["pending", "pending"]);
+
   assert.equal(failed.routes[0].status, "blocked");
-  assert.equal(failed.routes[0].pending, ids.length);
+  assert.equal(failed.routes[0].lastError, "local-validation-or-storage-failed");
+  assert.equal(failed.routes[0].pending, 0);
+  assert.equal(failed.routes[0].blocked, ids.length);
   assert.deepEqual(Object.keys((await store.snapshot()).receipts), []);
 
   await store.retry(routeAuthorization(f.outbound));
