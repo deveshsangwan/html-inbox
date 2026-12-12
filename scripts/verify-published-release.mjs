@@ -10,44 +10,47 @@ export async function verifyPublishedRelease({ version, tag, expectedIntegrity, 
   }
 
   const signal = AbortSignal.timeout(budgetMs);
-  try {
-    while (true) {
-      try {
-        const manifest = await readNpmRegistryJson(`/html-inbox/${version}`, signal);
-        if (manifest?.name !== "html-inbox" || manifest.version !== version || manifest.dist?.integrity !== expectedIntegrity) {
-          throw new Error("Published package identity or integrity differs from the verified archive");
-        }
-
-        const tags = await readNpmDistTags(signal);
-        if (Object.hasOwn(tags, tag)) {
-          if (!isStableVersion(tags[tag])) {
-            throw new Error(`npm returned an invalid stable version for the ${tag} tag`);
-          }
-
-          if (isVersionOlder(version, tags[tag])) {
-            throw new Error(`npm tag ${tag} already points past ${version}; inspect npm before retrying publication`);
-          }
-
-          if (tags[tag] === version) {
-            return;
-          }
-        }
-      } catch (error) {
-        if (!(error instanceof RegistryUnavailableError)) {
-          throw error;
-        }
+  let lastObservation = "no registry response";
+  while (!signal.aborted) {
+    try {
+      const manifest = await readNpmRegistryJson(`/html-inbox/${version}`, signal);
+      if (manifest?.name !== "html-inbox" || manifest.version !== version || manifest.dist?.integrity !== expectedIntegrity) {
+        throw new Error("Published package identity or integrity differs from the verified archive");
       }
 
-      // A missing version, missing tag or previous tag can be visible during propagation.
-      await delay(retryMs, undefined, { signal });
-    }
-  } catch (error) {
-    if (signal.aborted) {
-      throw new Error(`Published version or its ${tag} tag is still unconfirmed after ${budgetMs} ms; inspect npm before retrying publication`, { cause: error });
+      const tags = await readNpmDistTags(signal);
+      const observed = tags[tag];
+      if (observed === version) {
+        return;
+      }
+
+      if (observed !== undefined && !isStableVersion(observed)) {
+        throw new Error(`npm returned an invalid stable version for the ${tag} tag`);
+      }
+
+      if (observed !== undefined && isVersionOlder(version, observed)) {
+        throw new Error(`npm tag ${tag} already points past ${version}; inspect npm before retrying publication`);
+      }
+
+      lastObservation = observed === undefined ? `missing ${tag}` : `${tag} still points to ${observed}`;
+    } catch (error) {
+      if (!(error instanceof RegistryUnavailableError)) {
+        throw error;
+      }
+
+      lastObservation = error.message;
     }
 
-    throw error;
+    try {
+      await delay(retryMs, undefined, { signal });
+    } catch (error) {
+      if (error.name !== "AbortError" || !signal.aborted) {
+        throw error;
+      }
+    }
   }
+
+  throw new Error(`Published version or its ${tag} tag is still unconfirmed after ${budgetMs} ms (${lastObservation}); inspect npm before retrying publication`);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

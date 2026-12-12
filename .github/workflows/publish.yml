@@ -78,8 +78,20 @@ jobs:
           node scripts/package-smoke.mjs "$archive"
           sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
 
+      - name: Select the compatibility runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Smoke the same archive on Node 20
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+
       - name: Upload verified artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: html-inbox-v${{ steps.release.outputs.version }}
           path: html-inbox-${{ steps.release.outputs.version }}.tgz

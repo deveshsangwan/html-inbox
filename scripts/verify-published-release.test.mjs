@@ -43,7 +43,7 @@ test("confirmation waits for the public version and selected tag, then accepts a
     [404, {}], [408, {}], [429, {}], [503, {}],
     [200, maintenance], [200, {}],
     [200, maintenance], [200, { node20: "0.7.0" }],
-    [200, maintenance], [200, { node20: maintenance.version, latest: "1.0.0", next: "1.1.0-rc.1+ci" }],
+    [200, maintenance], [200, { node20: maintenance.version, latest: "1.0.0", "x-ray": "1.1.0-rc.1+ci" }],
   ];
 
   const { signals } = await serveRegistry(t, (request, response) => {
@@ -93,6 +93,10 @@ test("confirmation rejects a mismatched archive and malformed tag values without
 
   packageMetadata = manifest;
   for (const [body, error] of [
+    [JSON.stringify({ latest: "0.6.3", "1.2.3": "0.6.3" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", "*": "0.6.3" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", "v1.x": "0.6.3" }), /malformed tag map/],
+    [JSON.stringify({ latest: "0.6.3", "~1.2.3-beta.1": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ "latest ": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ "bad/name": "0.6.3" }), /malformed tag map/],
     [JSON.stringify({ error: "registry unavailable" }), /malformed tag map/],
@@ -158,6 +162,12 @@ test("the workflow verifier hashes the named archive and rejects changed bytes",
     assert.match(error.stderr, /Upload may have completed.*html-inbox@0\.6\.3/);
     return true;
   });
+});
+
+test("timeout retains the last transient registry response across the retry wait", async t => {
+  await serveRegistry(t, (request, response) => response.writeHead(503).end());
+
+  await assert.rejects(verifyPublishedRelease({ ...release, budgetMs: 1_000 }), /still unconfirmed.*HTTP 503.*inspect npm/);
 });
 
 for (const slowPath of [manifestPath, tagsPath]) {

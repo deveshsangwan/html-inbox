@@ -63,7 +63,7 @@ The normal release path is the [GitHub publishing workflow](#publish-with-github
 
 Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
-Build, smoke-test and publish the same archive in one fail-stop procedure. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Set three inputs first:
+Run the following procedure in Bash. It builds, smoke-tests and publishes the same archive. It runs in a fresh clone of the canonical repository at the reviewed commit, so nothing in your own checkout (edits, ignored files, build output or installed dependencies) can reach the archive. Set three inputs first:
 - the reviewed release commit: the full SHA whose required checks passed;
 - its release branch;
 - the policy tag: `latest`, or `node20` only for 0.7.x maintenance after 1.0.
@@ -100,12 +100,17 @@ inbox_release_tag=<latest or node20>
   }
   version=$(node -p "require('./packages/cli/package.json').version")
   check_release_source
-  corepack pnpm install --frozen-lockfile
-  npm pack ./packages/cli --pack-destination "$build_directory"
+  without_npm_session() (
+    unset NODE_AUTH_TOKEN NPM_TOKEN NPM_CONFIG_USERCONFIG
+    export npm_config_userconfig=/dev/null
+    "$@"
+  )
+  without_npm_session corepack pnpm install --frozen-lockfile
+  without_npm_session npm pack ./packages/cli --pack-destination "$build_directory"
   archive="$build_directory/html-inbox-${version}.tgz"
   tested_digest=$(archive_digest)
-  node scripts/package-smoke.mjs "$archive"
-  npm publish "$archive" --dry-run --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
+  without_npm_session node scripts/package-smoke.mjs "$archive"
+  without_npm_session npm publish "$archive" --dry-run --ignore-scripts --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
   printf 'Type publish to release %s as %s from %s: ' "$version" "$inbox_release_tag" "$inbox_release_commit"
   read -r confirmation
   test "$confirmation" = publish
@@ -115,7 +120,7 @@ inbox_release_tag=<latest or node20>
   printf 'Commit %s, html-inbox@%s, tag %s\nArchive %s\nIntegrity sha512-%s\n' \
     "$inbox_release_commit" "$version" "$inbox_release_tag" "$archive" "$tested_digest"
   echo 'If upload or verification fails, inspect this version on npm before retrying publication.'
-  npm publish "$archive" --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
+  npm publish "$archive" --ignore-scripts --access public --tag "$inbox_release_tag" --registry=https://registry.npmjs.org/
   cd "$build_directory"
   publish_digest=$(archive_digest)
   test "$publish_digest" = "$tested_digest"
@@ -123,13 +128,15 @@ inbox_release_tag=<latest or node20>
 )
 ```
 
+The procedure disables the npm user configuration and clears token variables for install, pack, smoke and the dry run. Those commands still run under your account and can access its files. Use the isolated GitHub jobs for stronger separation.
+
 Keep the printed archive and digest if the upload result is uncertain. From the directory containing that archive, use the printed version and tag to repeat only the verifier command above. Confirm the saved archive still has the printed digest before using it for recovery. After verification and archival, remove the temporary clone and build directory.
 
 Complete any npm authentication or 2FA challenge. Local publication does not claim GitHub provenance. A dry run validates the archive; it does not prove that npm will authorize the real publish.
 
 ## Publish with GitHub Actions
 
-The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. The build job installs dependencies and runs tests without permission to request an identity token. A separate publishing job on a fresh GitHub-hosted Linux runner uses Node.js 24 and `id-token: write`. It downloads the archive outside the checkout and compares its SHA-512 to the build job’s pre-smoke digest before publishing with scripts disabled. It needs no npm token secret.
+The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. The build job installs dependencies and runs tests without permission to request an identity token. It smoke-tests the same archive on Node 24 and Node 20 and checks its digest after each run. A separate publishing job on a fresh GitHub-hosted Linux runner uses Node.js 24 and `id-token: write`. It downloads the archive outside the checkout and compares its SHA-512 to the build job’s pre-smoke digest before publishing with scripts disabled. It needs no npm token secret.
 
 The package owner must configure a trusted publisher once in [html-inbox package settings](https://www.npmjs.com/package/html-inbox/access). Use these exact values:
 
@@ -173,6 +180,6 @@ npm exec --yes --registry=https://registry.npmjs.org/ --package="html-inbox@${in
 
 Compare `dist.integrity` with the tested archive's SHA-512 integrity. Confirm that the selected tag (`latest`, or `node20` for 0.7.x maintenance after 1.0) points to the intended stable version. Record a matching `v<version>` Git tag at the reviewed release commit and attach the tested archive to release notes when creating a GitHub release.
 
-If npm reports an error after uploading, query the exact version before retrying. A version that already exists cannot be overwritten or republished. Preserve the tested artifact and command output while determining whether the upload completed.
+If npm reports an error after uploading, query the exact version before retrying. If the branch has advanced, the tip check blocks the old run. Resolve the original upload status first. Any new publication requires a reviewed current tip with passing checks. A version that already exists cannot be overwritten or republished. Preserve the tested artifact and command output while determining whether the upload completed.
 
 npm may accept the upload before the version becomes publicly available. A missing version or tag, an older tag, a transport interruption, HTTP 408/429 or a server error can justify waiting for propagation. A redirect, denied request, malformed response, tag already ahead of the release, or mismatched package stops verification. The publish workflow allows five minutes in total for registry requests, response bodies and retry waits. It compares the public package name, version and SHA-512 integrity with the verified archive and checks the selected dist-tag's exact version string. If verification times out after a successful upload, check the registry again; do not rerun publication just to repeat verification.

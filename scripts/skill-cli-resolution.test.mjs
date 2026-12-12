@@ -3,6 +3,7 @@ import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { isCompatibilityMinorQualified } from "./release-policy.mjs";
 import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
@@ -188,7 +189,7 @@ for (const shell of shells) {
   });
 
   for (const skillName of ["html-inbox", "html-inbox-remote"]) {
-    test(`${path.basename(shell)} ${skillName} rejects an installed 0.7.0 and verifies the fallback before dispatch`, async (t) => {
+    test(`${path.basename(shell)} ${skillName} resolves installed 0.7.0 according to its release gate`, async (t) => {
       const skill = await readResolution(skillName);
       const args = ["viewer", "status", "--inbox", "development"];
       const probes = [["html-inbox", "--version"], ["npx", "--yes", "html-inbox@0.5.0", "--version"]];
@@ -198,7 +199,10 @@ for (const shell of shells) {
         const result = await runResolvedCli(skill, args, { ...fixture, shell });
         const commands = (await fixture.commands()).map(({ executable, args }) => [executable, ...args]);
 
-        if (fallbackVersion === "0.5.0") {
+        if (isCompatibilityMinorQualified) {
+          assert.equal(result.code, 0, result.stderr);
+          assert.deepEqual(commands, [["html-inbox", "--version"], ["html-inbox", ...args]]);
+        } else if (fallbackVersion === "0.5.0") {
           assert.equal(result.code, 0, result.stderr);
           assert.deepEqual(commands, [...probes, ["npx", "--yes", "html-inbox@0.5.0", ...args]]);
         } else {

@@ -70,6 +70,7 @@ try {
     await readFile(path.join(repositoryRoot, "packages", "cli", "package.json"), "utf8"),
   );
   assert.equal(installedPackage.version, sourcePackage.version, "Archive must match the reviewed source version");
+  // libnpmpublish consults manifest.tag before the default tag supplied by npm.
   assert.equal(installedPackage.tag, undefined, "Archive must not override the selected npm tag");
   assert.deepEqual(installedPackage.publishConfig, {
     access: "public",

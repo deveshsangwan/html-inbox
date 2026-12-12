@@ -206,6 +206,9 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
     'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
     'node scripts/package-smoke.mjs "$archive"',
     'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
+    "node-version: 20",
+    'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"',
+    'sha512sum --strict --check "$RUNNER_TEMP/release.sha512"',
     "actions/upload-artifact@",
     "actions/download-artifact@",
     "path: ${{ runner.temp }}/download",
@@ -249,13 +252,19 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     inbox_release_tag=latest
     mktemp() { echo "$fixture"; }
     git() { if [ "$1" = rev-parse ]; then echo reviewed; fi; }
-    corepack() { :; }
+    check_build_environment() {
+      test "$npm_config_userconfig" = /dev/null
+      test -z "${NODE_AUTH_TOKEN-}${NPM_TOKEN-}${NPM_CONFIG_USERCONFIG-}"
+    }
+    corepack() { check_build_environment; }
     node() {
       case "$1" in
         -p) test "$PWD" = "$fixture/source" && echo 0.6.3 ;;
         -e) echo digest ;;
         scripts/release-policy.mjs) test "$EXPECTED_VERSION" = 0.6.3 ;;
-        scripts/package-smoke.mjs) test "$2" = "$fixture/html-inbox-0.6.3.tgz" ;;
+        scripts/package-smoke.mjs)
+          check_build_environment
+          test "$2" = "$fixture/html-inbox-0.6.3.tgz" ;;
         source/scripts/verify-published-release.mjs)
           test "$PWD" = "$fixture"
           echo "verify $RELEASE_VERSION $RELEASE_TAG" ;;
@@ -263,15 +272,26 @@ test("the local release recipe keeps the reviewed version and prints recovery de
       esac
     }
     npm() {
-      if [ "$1" = publish ] && [ "$3" != --dry-run ]; then
-        echo "upload $2"
-        return "$upload_status"
+      if [ "$1" = pack ]; then
+        check_build_environment
+        return
       fi
+      [[ " $* " == *" --ignore-scripts "* ]]
+      if [ "$3" = --dry-run ]; then
+        check_build_environment
+        return
+      fi
+      test "$NPM_CONFIG_USERCONFIG" = fixture
+      echo "upload $2"
+      return "$upload_status"
     }
   `;
   const run = uploadStatus => execFileAsync("/bin/bash", ["-c", `${fixtures}\n${recipe} <<<publish`], {
     cwd: directory,
-    env: { PATH: directory, fixture: realpathSync(directory), upload_status: String(uploadStatus) },
+    env: {
+      PATH: directory, fixture: realpathSync(directory), upload_status: String(uploadStatus),
+      NODE_AUTH_TOKEN: "fixture", NPM_TOKEN: "fixture", NPM_CONFIG_USERCONFIG: "fixture",
+    },
     timeout: 10_000,
   });
 
@@ -283,4 +303,50 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     assert.doesNotMatch(error.stdout, /verify 0\.6\.3/);
     return true;
   });
+});
+
+test("the hosted publish shell refuses changed bytes and a moved Git tip", {
+  skip: process.platform !== "linux",
+}, async t => {
+  const workflow = readFileSync(new URL("../.github/workflows/publish.yml", import.meta.url), "utf8");
+  const step = workflow.split("      - name: Publish verified artifact with npm trusted publishing")[1].split("      - name:")[0];
+  const publish = step.split("        run: |")[1];
+  assert.match(publish, /npm publish/);
+
+  const directory = mkdtempSync(path.join(tmpdir(), "html-inbox-publish-step-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const env = {
+    HOME: directory, RUNNER_TEMP: directory, PATH: "/usr/bin:/bin",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GITHUB_REF: "refs/heads/main",
+    RELEASE_VERSION: "0.6.3", RELEASE_TAG: "latest",
+  };
+  const options = { cwd: directory, env, timeout: 10_000 };
+  const git = (...args) => execFileAsync("git", args, options);
+  await git("init", "-q", "-b", "main", "origin");
+  const advance = () => git("-C", "origin", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+    "commit", "--allow-empty", "-q", "-m", "fixture");
+  await advance();
+  env.GITHUB_SHA = (await git("-C", "origin", "rev-parse", "HEAD")).stdout.trim();
+  await git("init", "-q", "checkout");
+  await git("-C", "checkout", "remote", "add", "origin", path.join(directory, "origin"));
+
+  mkdirSync(path.join(directory, "download"));
+  const archive = path.join(directory, "download", "html-inbox-0.6.3.tgz");
+  writeFileSync(archive, "smoke-tested bytes");
+  env.EXPECTED_SHA512 = (await execFileAsync("sha512sum", [archive], options)).stdout.split(" ")[0];
+
+  // Only the local Git origin and checksum tools are real. Never invoke npm.
+  const run = () => execFileAsync("/bin/bash", ["-e", "-c", `
+    npm() { echo "recorded $*"; }
+    ${publish}
+  `], { ...options, cwd: path.join(directory, "checkout") });
+  const { stdout } = await run();
+  assert.match(stdout, /recorded publish \.\/html-inbox-0\.6\.3\.tgz --ignore-scripts --access public --tag latest --registry=https:\/\/registry\.npmjs\.org\//);
+
+  writeFileSync(archive, "changed bytes");
+  await assert.rejects(run, error => error.code === 1 && error.stdout.includes("FAILED") && !error.stdout.includes("recorded publish"));
+
+  writeFileSync(archive, "smoke-tested bytes");
+  await advance();
+  await assert.rejects(run, error => error.code === 1 && !error.stdout.includes("recorded publish"));
 });
