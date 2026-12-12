@@ -6,6 +6,8 @@
 
 The [December evidence and scripts-enabled pack recipe](../../scripts/bench/evidence/startup/47b38db/README.md) compare `47b38db` with its merged #114 parent `460c6a2`. The earlier December comparison used `d6e6cd4` against `55b492f`. Both pairs produced the same baseline and candidate archives. The [PR description](https://github.com/deveshsangwan/html-inbox/pull/117) tracks later integration, CI and council reviews.
 
+The [archived qualification history through 9e83e10](../../scripts/bench/evidence/startup/history-through-9e83e10.md.gz) preserves the prior comparisons, receipts and CI failures. Its status and review instructions are historical.
+
 Retain the change for canonical startup. Direct help and version elapsed medians fell 54.3–57.3% in the archived run. The trade-off is higher CPU for the ordinary command we measured. Direct empty-library `list --json` used 4.8% more median CPU on Node 20 and 3.9% more on Node 24. Both December runs showed this cost. The evidence does not establish the effect on other commands or attribute the cost to a specific chunk.
 
 ## Preselected measurements
@@ -18,16 +20,9 @@ The current `scripts/bench/startup.py` supports Python 3.9 and later on Linux. I
 
 Use a focused companion to the #89 Linux wait4 runner for paired installed artifacts, 20 alternating samples per variant/command/runtime/launcher, after two untimed warmups. Keep stdout, stderr and exit code, require exact equivalence for help/version/errors, and record per-sample elapsed/CPU/peak RSS plus min/median/max. Filesystem caches are uncontrolled and warm; no cold-cache claim. CPU includes waited descendants, while peak RSS is the largest process high-water mark, not aggregate tree RSS. Launcher overhead must remain separately labeled. Save raw results with a durable report reference before reviews.
 
-## November qualification gates
+## Historical November qualification
 
-- Install frozen dependencies, typecheck and build under the repository's build runtime.
-- Inspect actual ncc output and all emitted assets; source imports do not prove improvement.
-- Run focused startup/parser, export/display, owner-preflight, deletion-worker, viewer and sync lifecycle tests on Node 20 and 24, then expected repository checks in the exclusive slot.
-- Run package smoke on both runtimes, including subsystem-load guards, ordinary commands, IPC deletion, concurrent detached viewer startup and cleanup. Qualify detached managed worker startup/stop using existing lifecycle tests or a focused installed companion.
-- Reject the production change if practical benefit does not exceed measurement noise.
-- Release the execution slot before fresh pinned Sol High and Claude Sonnet 5.5 Medium reviews with the full execution-contract rubric. Record findings and their disposition.
-
-## November measurement outcome
+The [original gates and review process](https://github.com/deveshsangwan/html-inbox/blob/9e83e1086ab5edc2a6dd458ccc5d2d10af87b088/docs/performance/93-startup.md#november-qualification-gates) applied to the November experiment. The December recipe and results above supersede those instructions.
 
 The original baseline was `610c931b7b22920cce59cf03e49c0de15ebaf2a2` on `perf/89-bench`. The November integration used `08d5b2b056515ad876ac8aec2a164eea82050fa0`. The [November council record](https://github.com/deveshsangwan/html-inbox/blob/2fb20928ed15b9d334c625d8759e6b88a95afd07/scripts/bench/evidence/startup/council.md) records the evidence available at the time. The [historical archive notes](../../scripts/bench/evidence/startup/README.md) explain the 15 November packaging correction and distinguish the earlier exploration reference `1ae641a`.
 

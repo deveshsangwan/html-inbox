@@ -12,6 +12,8 @@ The measured pair is [460c6a2](https://github.com/deveshsangwan/html-inbox/commi
 
 The full ranges for direct help and version did not overlap between variants. The candidate archive grew from 260,070 to 264,207 bytes. Linux wait4 includes CPU of waited descendants and reports the largest individual peak RSS. These results apply to warm filesystem caches on one host.
 
+Both variants ran as UID 1001 in a private Linux user namespace with setup capabilities retained. A later control showed that this configuration allowed removing a file from a mode-0500 directory. The subsequent functional qualification dropped those capabilities before running the suites and confirmed that removal was denied. The archived timings cover the original environment only.
+
 **Ordinary command cost.** Direct `list --json` elapsed ranges overlapped, but median CPU rose from 99.43 to 104.17 ms on Node 20 (+4.8%) and from 96.67 to 100.47 ms on Node 24 (+3.9%). The earlier [d6e6cd4](https://github.com/deveshsangwan/html-inbox/commit/d6e6cd4327d24d471d80bdfecec048558e566dbe) comparison against [55b492f](https://github.com/deveshsangwan/html-inbox/commit/55b492f476e4674049218ca4b563ef2ec53faf02) showed +4.5% and +4.1% respectively. Treat this as a repeatable cost for this workload. The earlier private raw JSONL hashes were `1534fa0060b043d5c1d88d845aa2a6ebdb4a536af30cd15cba7d392c1a796319` and `5ad82c334ef8862197590ba45f980244c9b2cbf56d66a9f58c644f0da5226636`. The linked archive contains the later run only.
 
 **Launcher limits.** Offline npm and npx help/version elapsed medians fell by 10.4–13.8%. The baseline used a dedicated consumer. The candidate reused the installed hub consumer, with a different directory depth, package name and manifest formatting. Both installs ran offline, with the candidate inheriting `npm_config_offline=true`. Small differences in launcher peak RSS cannot be attributed to the CLI alone. Use the version strings in each `environment.json` to distinguish npm 10.8.2 on Node 20 from 11.17.0 on Node 24. The npm and npx digests in that file and `runtime-inputs.json` cover their entry scripts only. Both npm distributions shipped identical entry scripts.
@@ -55,7 +57,7 @@ python3 -I scripts/bench/startup.py --base "$BASE_CONSUMER" --candidate "$CANDID
 
 The runner alternated variant order, validated two warmups per variant and cell, then kept 20 observations each. Stdout, stderr and exit status matched.
 
-The `children_reaped` field records a successful return through `wait4` for each direct child. It does not count surviving descendants or establish their CPU cost. The runner signals the process group before reaping its leader. The separate outer join is recorded in `quiescence.json`.
+The archived `children_reaped` field was a constant written after `wait4` returned for every direct child. It did not count surviving descendants or establish their CPU cost. The current startup runner reports only the observed fixture removal in `cleanup.json`. It still signals each process group before reaping its leader. The archived supervisor recorded the separate outer join in `quiescence.json`.
 
 The selected success metric was median direct elapsed time for help and version. The other operations were no arguments, invalid `--version --json` and `list --json` against an empty library.
 

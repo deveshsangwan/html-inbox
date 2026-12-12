@@ -223,7 +223,7 @@ def main():
                            for values in [[r[metric] for r in subset]]}
                 summary.append(dict(variant=variant, launcher=launcher, operation=operation, n=len(subset), **metrics))
     (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-    (args.out / 'cleanup.json').write_text(json.dumps(dict(fixture_removed=not root.exists(), children_reaped=True)) + '\n')
+    (args.out / 'cleanup.json').write_text(json.dumps(dict(fixture_removed=not root.exists())) + '\n')
 
 
 if __name__ == '__main__':

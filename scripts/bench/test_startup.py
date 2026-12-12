@@ -94,8 +94,7 @@ class StandaloneTests(unittest.TestCase):
                 self.assertGreaterEqual(row[metric], 0)
                 self.assertEqual(group[metric]['median'], row[metric])
 
-        self.assertEqual(json.loads((self.out / 'cleanup.json').read_text()),
-                         {'fixture_removed': True, 'children_reaped': True})
+        self.assertEqual(json.loads((self.out / 'cleanup.json').read_text()), {'fixture_removed': True})
 
     def test_rejects_candidate_drift_after_warmups(self):
         candidate = """
