@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,17 @@ import listing
 
 
 class ListingRuntimeTests(unittest.TestCase):
+    def test_baseline_is_required_before_building(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'results'
+            result = subprocess.run([sys.executable, '-I', '-B', listing.__file__, '--out', out,
+                                     '--node20', 'unused', '--node24', 'unused'],
+                                    capture_output=True, text=True, timeout=10)
+
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('required: --base', result.stderr)
+            self.assertFalse(out.exists())
+
     def test_behavior_checks_variant_and_dependency_hashes_against_one_manifest(self):
         script = listing.REPO / 'scripts/bench/listing-behavior.cjs'
         with tempfile.TemporaryDirectory() as directory:
@@ -110,7 +122,7 @@ class ListingBuildTests(unittest.TestCase):
 
         with patch.object(subprocess, 'check_output', return_value=b'parent'), \
                 patch.object(subprocess, 'run', side_effect=compile_variant):
-            return listing.build_variants(self.out)
+            return listing.build_variants(self.out, 'abc123')
 
     def test_separate_builds(self):
         builds = self.exercise_build()

@@ -12,7 +12,6 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[2]
-HISTORICAL_BASE = '610c931b7b22920cce59cf03e49c0de15ebaf2a2'
 
 
 def digest(file):
@@ -44,7 +43,7 @@ def backend_variants(candidate, base):
     return variants
 
 
-def build_variants(out, base=HISTORICAL_BASE):
+def build_variants(out, base):
     builds = {}
 
     # Both the scratch compiler and the retained builds resolve from here, even
@@ -100,8 +99,7 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--node20', required=True)
     parser.add_argument('--node24', required=True)
-    parser.add_argument('--base', default=HISTORICAL_BASE,
-                        help='Git revision supplying backend.ts (default: historical 610c931)')
+    parser.add_argument('--base', required=True, help='Git revision supplying the baseline backend.ts')
     parser.add_argument('--samples', type=int, default=3)
     args = parser.parse_args()
 

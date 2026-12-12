@@ -140,3 +140,11 @@ ok 247 - catalog replacement retries stop after a bounded number of changing fil
 ok 248 - catalog compares the full dev before accepting an open record
 ok 249 - catalog compares the full ino before accepting an open record
 ```
+
+### December implementation review, round 8
+
+Claude Opus 5.5 High scored [29ebf53](https://github.com/deveshsangwan/html-inbox/commit/29ebf53b31d9124364e1451c95ab4c33733d3a56) 9.2/10 and GPT-6.3 Astra High scored it 9.7/10. Both passed the assigned component, quality and evidence. [Windows Source](https://github.com/deveshsangwan/html-inbox/actions/runs/48984622046/job/150665131163) ran all six sibling-drain tests (TAP 6–11) and the three catalog controls (TAP 251–253) on Node 24.23.0.
+
+The sibling tests now distinguish fulfillment from rejection before comparing results or error identity. The behavior probe verifies that all three symlinks lead to existing fixture targets even with a relative invocation. The archived probes used absolute arguments. The runner now requires an explicit baseline, superseding the historical default described in earlier rounds. This changes its fingerprint after the [December measurement](december-12/README.md). The workload and measured source remain pinned. Storage-specific latency and total request memory remain open decisions.
+
+Keep the shared hardening block identical through #122 integration. Its comment explains the listing constraint and the [scope notes](README.md#decision-and-scope) describe the general rule. The cross-listing regression retains its explicit gates to make the sequence of permit transfers and worker failures observable.
