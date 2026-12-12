@@ -4,6 +4,8 @@ Four simultaneous listings of 5,000 records used **77.9% less peak RSS on Node 2
 
 ## Tradeoffs
 
+Eight is a memory-first choice. The 32-reader loop had the lower median elapsed time in 13 of 18 runtime, count and mode combinations. All 13 had overlapping three-sample ranges. The largest median penalty for eight was 19.8% for four direct listings of 1,000 records on Node 20. At that size it also took 15.3% longer for Node 20 HTTP and 14.6% longer for four direct lists on Node 24. A single listing at 5,000 on Node 20 took 15.3% longer with eight.
+
 - At 5,000 records the eight-reader loop reduced median process CPU for four listings by 20.6% and 15.9% against unbounded. Its median batch time was 4.4% and 13.9% lower. The Node 24 timing ranges overlap.
 - Against 32 readers, eight took 14.8% and 1.4% longer for four listings at 5,000. Their direct batch RSS medians were close. Eight kept the lower active-work limit and lower median single-list and HTTP peaks on both runtimes. The HTTP ranges for eight and 32 overlap. Garbage collection, request overlap and response allocations contribute to those peaks.
 - Eight sometimes lost to unbounded. At 1,000 records Node 20 HTTP elapsed rose 11.5% and Node 24 direct batch elapsed rose 12.6%. A single Node 24 listing at 5,000 took 3.2% longer. These ranges overlap. At 100 records on Node 20 a single list used 4.7% more process CPU. On Node 24 the 100-record HTTP case used 12.4% more peak RSS and 9.3% more process CPU with eight than with 32.
