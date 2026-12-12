@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 import { startHub } from "../packages/cli/dist/hub.js";
 import { writeHubConfig } from "../packages/cli/dist/hub-config.js";
 import { availablePort } from "../packages/cli/dist/test-fixtures.js";
-import { waitForFixtureClose } from "./fixture-child.mjs";
+import { superviseFixtureChild } from "./fixture-child.mjs";
 
 // Installed hub children that missed their close deadline. Every entry stays through suite teardown: a close
 // observed after this fixture destroyed its own pipe ends proves nothing about descendants still holding them.
@@ -86,63 +86,28 @@ async function startFixtureHub(root, configuration, onStarted, ensureActive) {
     env: isolatedChildEnvironment(root),
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const childErrors = [];
+  const processHandle = superviseFixtureChild(child);
   let readinessPublished = false;
-  let teardownRequested = false;
-  let nativeExit;
   let closeOutcome;
-  child.on("error", (error) => { childErrors.push(error); });
-  child.once("exit", (code, signal) => {
-    nativeExit = { code, signal, beforeTeardown: !teardownRequested };
-  });
-  const closed = new Promise((resolve) => child.once("close", (code, signal) => {
-    resolve({ code, signal, beforeTeardown: !teardownRequested });
-  }));
-  let stderr = "";
-  child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-16 * 1024); });
   let closing;
   const close = () => closing ??= (async () => {
-    const hadExited = nativeExit !== undefined || child.exitCode !== null || child.signalCode !== null;
-    if (!hadExited) {
-      teardownRequested = true;
-      signalChild(child, "SIGTERM", childErrors, "Installed hub did not accept its teardown signal");
-    }
+    const outcome = await processHandle.close();
+    const { nativeExit, nativeClose, hadExited, forced, errors } = outcome;
 
-    let forced = false;
-    const result = await waitForFixtureClose(closed, () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        forced = true;
-        signalChild(child, "SIGKILL", childErrors, "Installed hub did not accept forced cleanup");
-      }
-    });
-
-    if (!result) {
-      // Release the parent's references so an unkillable child cannot keep the test process alive.
+    const failures = [...errors];
+    if (nativeClose === "unjoined") {
       const record = { pid: child.pid, root, lateCloseAfterLocalPipeDestroy: null };
       unjoinedHubChildren.set(child.pid, record);
-      closed.then((late) => {
+      processHandle.closed.then((late) => {
         record.lateCloseAfterLocalPipeDestroy = late;
       });
-      child.stdout.destroy();
-      child.stderr.destroy();
-      child.unref();
-    }
-
-    closeOutcome = { pid: child.pid, root, readinessPublished, teardownRequested, hadExited,
-      nativeExit, nativeClose: result ?? "unjoined", forced, stderr,
-      errors: childErrors.map((error) => error instanceof Error
-        ? { ...error, name: error.name, message: error.message, stack: error.stack }
-        : { thrown: String(error) }) };
-
-    const failures = [...childErrors];
-    if (!result) {
       failures.push(new Error(`Installed hub child ${child.pid} is unjoined: no close within 6 s, including forced cleanup`));
     }
-    if (hadExited || result?.beforeTeardown || nativeExit?.beforeTeardown) {
+    if (hadExited || nativeExit?.beforeTeardown || (nativeClose !== "unjoined" && nativeClose.beforeTeardown)) {
       failures.push(new Error("Installed hub terminated before intentional fixture teardown"));
     }
-    if (result && (result.code !== 0 || result.signal !== null)) {
-      failures.push(new Error(`Installed hub shutdown was not code0/signalnull: ${result.code}/${result.signal}`));
+    if (nativeClose !== "unjoined" && (nativeClose.code !== 0 || nativeClose.signal !== null)) {
+      failures.push(new Error(`Installed hub shutdown was not code0/signalnull: ${nativeClose.code}/${nativeClose.signal}`));
     }
     if (readinessPublished && (!nativeExit || nativeExit.code !== 0 || nativeExit.signal !== null)) {
       failures.push(new Error("Ready installed hub did not emit a normal code0/signalnull exit"));
@@ -152,10 +117,14 @@ async function startFixtureHub(root, configuration, onStarted, ensureActive) {
     }
 
     // Node's reporter omits a t.after error once the test body has failed, so the diagnostic carries the reasons.
-    closeOutcome.failures = failures.map((failure) => failure instanceof Error ? failure.message : String(failure));
+    closeOutcome = {
+      ...outcome, root, readinessPublished,
+      errors: errors.map((error) => ({ name: error.name, message: error.message, stack: error.stack })),
+      failures: failures.map((failure) => failure.message),
+    };
 
     if (failures.length) {
-      const error = new AggregateError(failures, failures.map((failure) => failure.message).join("; "));
+      const error = new AggregateError(failures, closeOutcome.failures.join("; "));
       error.outcome = closeOutcome;
 
       throw error;
@@ -177,7 +146,7 @@ async function startFixtureHub(root, configuration, onStarted, ensureActive) {
         reject(error);
       };
       child.once("error", failReadiness);
-      child.once("close", (code, signal) => failReadiness(new Error(`Installed hub exited before readiness (${signal ?? code}).\n${stderr}`)));
+      child.once("close", (code, signal) => failReadiness(new Error(`Installed hub exited before readiness (${signal ?? code}).\n${processHandle.stderr}`)));
       child.stdout.on("data", (chunk) => {
         if (readinessSettled) return;
 
@@ -194,7 +163,7 @@ async function startFixtureHub(root, configuration, onStarted, ensureActive) {
           }
         }
       });
-      timer = setTimeout(() => failReadiness(new Error(`Installed hub did not announce readiness.\n${stderr}`)), 5000);
+      timer = setTimeout(() => failReadiness(new Error(`Installed hub did not announce readiness.\n${processHandle.stderr}`)), 5000);
     });
     return handle;
   } catch (error) {
@@ -238,16 +207,6 @@ function isolatedChildEnvironment(root) {
     XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "data"),
     XDG_STATE_HOME: path.join(root, "state"), XDG_CACHE_HOME: path.join(root, "cache"),
     TMPDIR: root, TMP: root, TEMP: root };
-}
-
-function signalChild(child, signal, errors, refusal) {
-  try {
-    if (!child.kill(signal)) {
-      errors.push(new Error(refusal));
-    }
-  } catch (error) {
-    errors.push(error);
-  }
 }
 
 async function closeHubFixture(t, browser, hub, root, setupFailure) {

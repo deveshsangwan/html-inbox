@@ -15,7 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { waitForFixtureClose } from "./fixture-child.mjs";
+import { superviseFixtureChild } from "./fixture-child.mjs";
 import { createPackageTailscaleFixture } from "./package-tailscale-fixture.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -641,27 +641,20 @@ async function startInstalledViewer(executable, cwd, env) {
     env: fixtureEnvironment(env),
     stdio: ["ignore", "ignore", "pipe"],
   });
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  let failure;
-  let stderr = "";
-  child.once("error", (error) => { failure = error; });
-  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-
-  // Memoized, so a later cleanup call reuses the first outcome instead of waiting again.
+  const processHandle = superviseFixtureChild(child);
   let closing;
   const close = () => closing ??= (async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
+    const { nativeClose, errors, forced } = await processHandle.close();
+    if (nativeClose === "unjoined") {
+      errors.push(new Error(`Installed foreground viewer ${child.pid} is unjoined: no close within 6 s, including forced cleanup`));
+    }
+    if (forced) {
+      errors.push(new Error("Installed foreground viewer required forced shutdown"));
     }
 
-    const isJoined = await waitForFixtureClose(closed.then(() => true), () => child.kill("SIGKILL"));
-
-    // An unjoined viewer may still own the fixture, so keep it and stop holding this process open.
-    if (!isJoined) {
+    if (errors.length) {
       shouldRetainFixture = true;
-      child.stderr.destroy();
-      child.unref();
-      throw new Error(`Installed foreground viewer ${child.pid} is unjoined: no close within 6 s, including forced cleanup`);
+      throw new AggregateError(errors, "Installed foreground viewer cleanup failed");
     }
   })();
 
@@ -669,8 +662,8 @@ async function startInstalledViewer(executable, cwd, env) {
   try {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
-      if (failure || child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(`Installed viewer exited before readiness.\n${failure ?? stderr}`);
+      if (processHandle.failure || child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`Installed viewer exited before readiness.\n${processHandle.failure ?? processHandle.stderr}`);
       }
 
       const record = await readFile(path.join(env.HTML_INBOX_HOME, "viewer.json"), "utf8")
@@ -689,7 +682,7 @@ async function startInstalledViewer(executable, cwd, env) {
       await delay(50);
     }
 
-    throw new Error(`Installed viewer did not become ready at ${origin}.\n${stderr}`);
+    throw new Error(`Installed viewer did not become ready at ${origin}.\n${processHandle.stderr}`);
   } catch (error) {
     try {
       await close();
