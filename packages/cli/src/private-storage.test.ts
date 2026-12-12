@@ -22,9 +22,10 @@ for (const kind of ["file", "directory"] as const) {
       await fs.mkdir(target);
     }
 
-    // Set the private mode explicitly so a restrictive umask cannot change the premise.
+    // Start at exactly the private mode regardless of the process umask.
     await fs.chmod(target, privateMode);
 
+    // The CommonJS build reads lstat from this shared module object.
     const originalLstat = fs.lstat;
     let completedChanges = 0;
 

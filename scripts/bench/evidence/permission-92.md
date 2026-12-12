@@ -22,10 +22,13 @@ still undo the repair. In [listing](../../../packages/cli/src/backend.ts),
 losing the directory's `ENOENT` can turn a silent missing document into an
 incomplete-document warning when the subsequent file checks fail.
 
-There is a separate, untested ownership concern. If the caller can inspect a
-foreign-owned private file but lacks permission to change its mode, skipping
-`chmod` also skips its `EPERM` failure. The replacement tests use POSIX mode
-semantics and skip Windows, where `chmod` does not enforce owner-only ACLs.
+Ownership can change the result even with a stable path. If a caller can
+inspect a foreign-owned private file and `chmod` would reject with `EPERM`,
+the mode-only shortcut deterministically hides that error. This follows from
+the skipped call. We did not run a foreign-owner experiment.
+
+The POSIX replacement tests skip Windows, where `chmod` does not enforce
+owner-only ACLs. Carry the tests forward while the path contract applies.
 Descriptor-based hardening needs separate review of which object to change
 after a rename or unlink.
 
@@ -53,7 +56,8 @@ checkout. [Pinned runner and operating limits](https://github.com/deveshsangwan/
 python3 scripts/bench/permissions.py --out "$OUT" --node20 "$NODE20" --node24 "$NODE24"
 ```
 
-The archive preserves the full report, earlier comparisons, review dispositions,
-interrupted runs and restoration checks. The November 24 archive also contains
-the failed offline-install attempt and the successful no-install run with its
-raw TAP, commands and fingerprints. [Historical report](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92.md) · [Raw evidence](https://github.com/deveshsangwan/html-inbox/tree/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92)
+The November offline install lacked an NCC tarball. The successful runs used
+private copies of installed dependencies with a matching lockfile. pnpm warned
+about the relocated workspace. The archive includes both attempts, earlier
+reviews and raw evidence. Preserve the archive commits in the ancestry of
+each integration merge so these links remain usable. [Historical report](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92.md) · [Raw evidence](https://github.com/deveshsangwan/html-inbox/tree/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92)
