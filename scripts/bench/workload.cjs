@@ -154,6 +154,9 @@ async function main() {
     const fixtures = [html(size, shape), '<html><a href="javascript:alert(1)">x</a></html>',
       '<html><template><img src="remote.png"></template></html>', '<select><html></select>',
       '<html><svg><style><a href="javascript:x">x</a></style></svg></html>'];
+    const bytes = Buffer.byteLength(fixtures[0]);
+    assert.equal(bytes, size, 'Parser fixture has the wrong byte length');
+
     // The measured validator gets exactly one warm-up call per fixture with or without a candidate.
     for (const fixture of fixtures) {
       const expected = candidate ? baseline(fixture) : null;
@@ -164,7 +167,7 @@ async function main() {
     for (let i = 0; i < samples; i++) {
       await record(`parser/${shape}/${size}`, () => {
         assert.deepEqual(validate(fixtures[0]), { ok: true, errors: [], warnings: [] });
-        return { bytes: size, behavior: 'exact validation result', scope: 'in-process validator, prebuilt input; warm after behavior checks' };
+        return { bytes, behavior: 'exact validation result', scope: 'in-process validator, prebuilt input; warm after behavior checks' };
       });
     }
     return;
