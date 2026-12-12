@@ -207,7 +207,12 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
       throw combineDeletionFailures(error, releaseError);
     }
 
-    await checkStorageIdentity(storage);
+    try {
+      await checkStorageIdentity(storage);
+    } catch (identityError) {
+      // Keep the viewer's identity conflict while preserving the denial and any failed lock release.
+      throw combineDeletionFailures(identityError, error);
+    }
 
     // Acquisition already returns null for absence. A sibling committing after unlock
     // cannot turn a lock failure or a denied rename into a missing document.
@@ -340,15 +345,15 @@ async function createDocumentLock(storage: StorageIdentity, lockPath: string) {
   throw creation.error;
 }
 
-function combineDeletionFailures(error: unknown, releaseError: unknown) {
-  // IPC has room for cleanup, its primary failure and the unlock failure. It omits AggregateError.errors.
+function combineDeletionFailures(error: unknown, cause: unknown) {
+  // IPC carries only two cause levels and omits AggregateError.errors.
   const primary = error instanceof Error ? error : new Error(String(error));
   const message = primary.cause === undefined ? primary.message : `${primary.message} (${String(primary.cause)})`;
   const failure = primary instanceof DocumentIdentityError
-    ? new DocumentIdentityError(message, { cause: releaseError })
+    ? new DocumentIdentityError(message, { cause })
     : primary instanceof SyntaxError
-      ? new SyntaxError(message, { cause: releaseError })
-      : new Error(message, { cause: releaseError });
+      ? new SyntaxError(message, { cause })
+      : new Error(message, { cause });
 
   failure.stack = primary.stack;
 
