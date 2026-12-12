@@ -26,16 +26,20 @@ During [listing](https://github.com/deveshsangwan/html-inbox/blob/74a843d6425ab5
 losing the directory's `ENOENT` can turn a silent missing document into an
 incomplete-document warning when the subsequent file checks fail.
 
-Ownership can change the result even with a stable path. If a caller can
-inspect a foreign-owned private file and `chmod` would reject with `EPERM`,
-the mode-only shortcut deterministically hides that error. This follows from
-the skipped call. We did not run a foreign-owner experiment.
+Even on a stable path, the shortcut hides any error the skipped
+[`chmod`](https://man7.org/linux/man-pages/man2/chmod.2.html) would have
+raised. Examples include `EPERM` for a caller without authority over a
+foreign-owned file and `EROFS` on a read-only filesystem. We did not test
+either condition.
 
 The POSIX replacement tests skip Windows, where `chmod` does not enforce
 owner-only ACLs. Carry the tests forward while the path contract applies.
-Neither 0.7.x nor 1.x gets this shortcut. Changing the contract would require
-separate approval and a measured benefit. Revisit the tests if a descriptor
-or no-follow design changes which object to repair after a rename or unlink.
+Neither 0.7.x nor 1.x gets this shortcut. A change to the contract would
+require separate 1.x approval and a measured benefit. One possibility to
+investigate is avoiding updates to the
+[file status change timestamp (`ctime`)](https://man7.org/linux/man-pages/man3/chmod.3p.html).
+We measured neither metadata writes nor their cost. A descriptor or no-follow
+design would need to specify which object to repair after a rename or unlink.
 
 ## Evidence and reproduction
 
@@ -59,9 +63,9 @@ temporarily edits the source and replaces `packages/cli/dist`. Keep other
 builds and Git writes out of that checkout. Discard it after a timeout.
 
 The runner requires the exact `private-storage.ts` bytes from `39549d7`.
-The digest covers all compiled files, including tests. At `e6d94ef` it was
-`2e8c2f279b7e03eb47d3982e9ece7ba4e33f441c074f687d5a9aa67dfa7eda49`.
-For other revisions use the [receipt for the same commit](https://github.com/deveshsangwan/html-inbox/pull/118).
+The digest covers all three builds, including compiled tests. Even an
+unrelated test change can alter it. Compare only with the receipt for
+your exact commit under [December 12 checks](https://github.com/deveshsangwan/html-inbox/pull/118#december-12-checks).
 
 ```sh
 set -eu
