@@ -138,6 +138,21 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(BehaviorCheckError, 'wrong viewer document rotation'):
             verify(self.directory, V2_COMMIT, 20, 'workflow_dispatch')
 
+    def test_storage_phases_follow_each_fresh_store(self):
+        rows = self.load_report('full20', V2_ARCHIVE)
+        for label, first, second in [('managed/100', 1, 2), ('sync/0', 3, 4), ('sync/100', 4, 5),
+                                     ('sync/100', 5, 6)]:
+            with self.subTest(label=label, first=first):
+                row = next(row for row in rows if row['label'] == label)
+                original = row['stdout']
+                operations = original.splitlines()
+                operations[first], operations[second] = operations[second], operations[first]
+                row['stdout'] = '\n'.join(operations)
+                self.write_samples(rows)
+                with self.assertRaisesRegex(BehaviorCheckError, 'wrong storage phase order'):
+                    verify(self.directory, V2_COMMIT, 20, 'workflow_dispatch')
+                row['stdout'] = original
+
     def test_process_metrics_behavior_and_summary(self):
         rows = self.load_report('cli20')
         for key, value in [('peak_rss_kib', None), ('input_blocks', -1), ('cpu_ms', float('inf')),
@@ -208,8 +223,10 @@ class ReportTests(unittest.TestCase):
         environment['report_version'] = REPORT_VERSION
         environment['parser'] = json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version']
         path.write_text(json.dumps(environment))
-        with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']):
+        with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']), \
+                patch('verify_report.subprocess.check_output', return_value=environment['node'] + '\n') as probe:
             verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
+            probe.assert_called_once_with([node, '--version'], env={}, text=True, timeout=10)
             setup = next(row for row in rows if row['label'] == 'setup/100')
             for row, field, value in [(version, 'stdout', 'wrong\n'), (version, 'command', ['/wrong/node', str(BUNDLE)]),
                                       (setup, 'command', [*setup['command'][:-1], '2'])]:
@@ -224,6 +241,11 @@ class ReportTests(unittest.TestCase):
 
             path.write_text(json.dumps({**environment, 'parser': 'wrong'}))
             with self.assertRaisesRegex(BehaviorCheckError, 'parser version differs'):
+                verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
+
+            versions = {**environment['versions'], 'node': '20.0.999'}
+            path.write_text(json.dumps({**environment, 'node': 'v20.0.999', 'versions': versions}))
+            with self.assertRaisesRegex(BehaviorCheckError, 'node version differs'):
                 verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
 
             path.write_text(json.dumps(environment))
