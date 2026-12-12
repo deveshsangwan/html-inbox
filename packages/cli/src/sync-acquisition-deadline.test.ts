@@ -460,6 +460,16 @@ async function runWorkerScenario(root: string, t: TestContext) {
       throw new Error("owned worker ticket did not complete within test bound");
     }
 
+    async function checkWakeSuppression(current: Awaited<ReturnType<typeof startWorker>>) {
+      current.requestWake();
+      // Join the wake's active drain before changing the idle clock. Calling
+      // tick after ticket completion could instead start a new observation.
+      const flight = current.tick();
+      await runTicket(current);
+      await flight;
+      assert.equal(queueHits, 1);
+    }
+
     worker = await startWorker();
     const first = await runTicket(worker);
     // Pending requires time through final result selection; observation does not make the real deadlines deterministic.
@@ -469,20 +479,18 @@ async function runWorkerScenario(root: string, t: TestContext) {
     assert.equal(firstRetry.attempts, 1);
     assert.equal(firstRetry.blocked, false);
     assert.ok(firstRetry.nextAttemptAt > Date.now());
-    worker.requestWake();
-    await runTicket(worker);
-    assert.equal(queueHits, 1);
+    await checkWakeSuppression(worker);
     assert.deepEqual((await new ManagedSyncStore(sourceHome).snapshot()).routeRetries[route.id], firstRetry);
     const previousOwner = worker.record.processId;
     await worker.close();
     worker = await startWorker();
     assert.notEqual(worker.record.processId, previousOwner);
     assert.ok(Date.now() < firstRetry.nextAttemptAt, "native restart must finish within existing backoff to prove suppression");
-    worker.requestWake();
-    await runTicket(worker);
-    assert.equal(queueHits, 1);
+    await checkWakeSuppression(worker);
     assert.deepEqual((await source.snapshot()).routeRetries[route.id], firstRetry);
-    console.log(JSON.stringify({ realWakeAndRestartSuppressed: true, queueHits, firstRetry, remainingBackoffMs: firstRetry.nextAttemptAt - Date.now() }));
+    const remainingBackoffMs = firstRetry.nextAttemptAt - Date.now();
+    assert.ok(remainingBackoffMs > 0, "the post-restart wake and ticket must both settle within the original backoff");
+    console.log(JSON.stringify({ realWakeAndRestartSuppressed: true, queueHits, firstRetry, remainingBackoffMs }));
 
     // Only idle scheduling time moves. Injected queue waits and ticket pass deadlines use real elapsed time.
     for (let attempts = 2; attempts <= 20; attempts += 1) {
