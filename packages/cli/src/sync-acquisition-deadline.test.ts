@@ -395,12 +395,17 @@ async function runWorkerScenario(root: string, t: TestContext) {
       recentAdmissions: { ordinal: number; elapsedMs: number; requestMarginMs: number | null; queueSelected: boolean; parentAborted: boolean }[];
     };
     let ticketObservation: TicketObservation | undefined;
+    let suppression: { deadlineAt: number; openMarginsMs: number[] } | undefined;
     const originalOpen = ManagedSyncStore.prototype.openRouteAttempt;
     const queueFault = mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async function (this: ManagedSyncStore,
       ...args: Parameters<typeof originalOpen>) {
       if (this === receiver) return originalOpen.call(this, ...args);
 
       admissions += 1;
+      if (suppression && suppression.openMarginsMs.length < 4) {
+        suppression.openMarginsMs.push(suppression.deadlineAt - Date.now());
+      }
+
       if (ticketObservation) {
         if (ticketObservation.recentAdmissions.length === 4) ticketObservation.recentAdmissions.shift();
         ticketObservation.recentAdmissions.push({ ordinal: admissions, elapsedMs: performance.now() - ticketObservation.startedAt,
@@ -460,33 +465,67 @@ async function runWorkerScenario(root: string, t: TestContext) {
       throw new Error("owned worker ticket did not complete within test bound");
     }
 
-    async function checkWakeSuppression(current: Awaited<ReturnType<typeof startWorker>>) {
+    async function checkWakeSuppression(current: Awaited<ReturnType<typeof startWorker>>, expectedHits: number,
+      retryAt?: number) {
+      const admissionsBefore = admissions;
+      const guardMarginMs = retryAt === undefined ? null : retryAt - Date.now();
+      if (guardMarginMs !== null) {
+        assert.ok(guardMarginMs > 0, `suppression requires real backoff at entry (remaining ${guardMarginMs} ms)`);
+      }
+
+      suppression = retryAt === undefined ? undefined : { deadlineAt: retryAt, openMarginsMs: [] };
       current.requestWake();
-      // Join the wake's active drain before changing the idle clock. Calling
-      // tick after ticket completion could instead start a new observation.
+      // Capture the active drain before submitting the ticket. A later
+      // tick could start an idle observation instead of joining this wake.
       const flight = current.tick();
-      await runTicket(current);
-      await flight;
-      assert.equal(queueHits, 1);
+      try {
+        await runTicket(current);
+      } finally {
+        await flight;
+        const joinMarginMs = retryAt === undefined ? null : retryAt - Date.now();
+        t.diagnostic(`wake suppression ${JSON.stringify({ expectedHits, queueHits, admissionsBefore, admissions,
+          guardMarginMs, openMarginsMs: suppression?.openMarginsMs, joinMarginMs })}`);
+        suppression = undefined;
+      }
+
+      assert.equal(queueHits, expectedHits, "suppressed wake and ticket must not reach the queue");
+      assert.equal(admissions, admissionsBefore, "suppression must precede route admission");
     }
 
     worker = await startWorker();
+    // Exercise restart within the upper end of the first normal jitter range.
+    // The store still samples its own clock under lock. All later draws are native.
+    const record = ManagedSyncStore.prototype.recordRouteRun;
+    let usedFirstDraw = false;
+    const firstDraw = mock.method(ManagedSyncStore.prototype, "recordRouteRun", function(this: ManagedSyncStore,
+      ...args: Parameters<typeof record>) {
+      if (!usedFirstDraw && this !== receiver && args[1] === "local-acquisition-deadline") {
+        usedFirstDraw = true;
+        return record.call(this, args[0], args[1], args[2], 1);
+      }
+
+      return record.apply(this, args);
+    });
     const first = await runTicket(worker);
+    firstDraw.mock.restore();
     // Pending requires time through final result selection; observation does not make the real deadlines deterministic.
     assert.equal(first.routes[0]?.status, "pending");
     assert.equal(first.routes[0]?.lastError, "local-acquisition-deadline");
+    assert.ok(usedFirstDraw);
     const firstRetry = (await source.snapshot()).routeRetries[route.id];
     assert.equal(firstRetry.attempts, 1);
     assert.equal(firstRetry.blocked, false);
     assert.ok(firstRetry.nextAttemptAt > Date.now());
-    await checkWakeSuppression(worker);
+    await checkWakeSuppression(worker, 1, firstRetry.nextAttemptAt);
     assert.deepEqual((await new ManagedSyncStore(sourceHome).snapshot()).routeRetries[route.id], firstRetry);
     const previousOwner = worker.record.processId;
     await worker.close();
     worker = await startWorker();
     assert.notEqual(worker.record.processId, previousOwner);
-    assert.ok(Date.now() < firstRetry.nextAttemptAt, "native restart must finish within existing backoff to prove suppression");
-    await checkWakeSuppression(worker);
+    const restartMarginMs = firstRetry.nextAttemptAt - Date.now();
+    t.diagnostic(`native restart remaining backoff ms: ${restartMarginMs}`);
+    assert.ok(restartMarginMs > 0, "native restart must finish within existing backoff to prove suppression");
+    await checkWakeSuppression(worker, 1, firstRetry.nextAttemptAt);
     assert.deepEqual((await source.snapshot()).routeRetries[route.id], firstRetry);
     const remainingBackoffMs = firstRetry.nextAttemptAt - Date.now();
     assert.ok(remainingBackoffMs > 0, "the post-restart wake and ticket must both settle within the original backoff");
@@ -510,13 +549,10 @@ async function runWorkerScenario(root: string, t: TestContext) {
     }
 
     const exhausted = (await source.snapshot()).routeRetries[route.id];
-    worker.requestWake();
-    await runTicket(worker);
+    await checkWakeSuppression(worker, 20);
     await worker.close();
     worker = await startWorker();
-    worker.requestWake();
-    await runTicket(worker);
-    assert.equal(queueHits, 20);
+    await checkWakeSuppression(worker, 20);
     assert.deepEqual((await source.snapshot()).routeRetries[route.id], exhausted);
     queueFault.mock.restore();
     await source.retry(authorization);
