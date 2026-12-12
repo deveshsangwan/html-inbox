@@ -15,6 +15,7 @@ import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { ManagedSyncStore } from "./sync-store";
 import { startOwnedSyncWorker } from "./sync-worker";
+import { writePrivateJson } from "./sync-worker-fault-fixtures";
 import { readWorkerRecordOffline } from "./sync-worker-records";
 import { opaqueToken } from "./sync-wire";
 
@@ -146,8 +147,43 @@ async function caughtUpFixture(t: TestContext) {
     return { worker, writer, advance, observation };
   }
 
-  return { home, source, route, start };
+  return { home, source, receiver, route, retain, start };
 }
+
+test("periodic reconciliation restores acknowledged bytes with no outbox, wake or receiver pull", { timeout: 30_000 }, async (t) => {
+  const f = await caughtUpFixture(t);
+  const originalBytes = Buffer.from("<!doctype html><title>Periodic custody</title>");
+  const document = await f.source.publish({ originalBytes, title: "Periodic custody", type: "report", sourceFileName: "repair.html" });
+  const sender = f.retain(await startOwnedSyncWorker(f.home));
+  await sender.tick();
+  await sender.close();
+
+  const idle = await f.source.snapshot();
+  const received = await f.receiver.snapshot();
+  const [copy] = Object.values(received.records);
+  assert.ok(copy.bodyFile);
+  assert.equal(copy.originDocumentId, document.id);
+  assert.equal(received.worker.enabled, false);
+  assert.equal((await f.source.deliveryStatus(f.route.id, idle.inboxId, document.id)).isCommitted, true);
+  assert.deepEqual(Object.values(idle.outbox).map(entry => entry.disposition), ["confirmed"]);
+
+  // Simulate completed-outbox cleanup only after joining the sender, as in the explicit-wake fixture.
+  await writePrivateJson(path.join(f.home, "sync", "ledger.json"), { ...idle, outbox: {} });
+  await rm(path.join(received.ownerAnchor.home, "sync", "bodies", copy.bodyFile));
+  assert.equal(await f.receiver.getDocument(copy.localId), null);
+  const runtime = await f.start("paused");
+  await runtime.writer.setRetryPaused(false);
+  await runtime.advance(reconcileMs - 250);
+  assert.equal(runtime.observation().passes, 0);
+  assert.deepEqual((await f.source.snapshot()).outbox, {});
+  assert.equal(await f.receiver.getDocument(copy.localId), null);
+
+  await runtime.advance(250);
+  assert.equal(runtime.observation().passes, 1);
+  assert.equal(runtime.observation().gaps, 0);
+  assert.deepEqual((await f.receiver.getDocument(copy.localId))?.originalBytes, originalBytes);
+  assert.equal((await f.source.deliveryStatus(f.route.id, idle.inboxId, document.id)).isCommitted, true);
+});
 
 test("a new attempt without retry state waits for periodic recovery after expiry or admission failure", { timeout: 30_000 }, async (t) => {
   const f = await caughtUpFixture(t);
