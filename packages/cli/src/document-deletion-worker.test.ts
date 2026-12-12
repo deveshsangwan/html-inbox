@@ -118,12 +118,13 @@ for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and
   });
 }
 
-for (const phase of ["lock-write-and-recheck", "rename-and-recheck", "rename-denied"]) {
+for (const phase of ["lock-write-and-recheck", "rename-before-unlock", "rename-and-recheck", "rename-denied"]) {
   test(`public deletion preserves the denial across storage revalidation during ${phase}`, async (t) => {
     const fixture = await workerFixture(t);
     const deleter = await createDocumentDeleter(fixture);
     const directory = path.join(fixture.home, "documents", fixture.metadata.id);
     const before = await storageSnapshot(directory);
+    const hasFailedUnlock = phase === "lock-write-and-recheck" || phase === "rename-before-unlock";
     interceptWorker(t, fixture, phase);
 
     await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
@@ -143,7 +144,7 @@ for (const phase of ["lock-write-and-recheck", "rename-and-recheck", "rename-den
         assert.match(error.message, /injected persistent identity failure/);
       }
 
-      if (phase === "lock-write-and-recheck") {
+      if (hasFailedUnlock) {
         assert.ok(denial.cause instanceof DocumentIdentityError);
       } else {
         assert.equal(denial.cause, undefined);
@@ -155,7 +156,7 @@ for (const phase of ["lock-write-and-recheck", "rename-and-recheck", "rename-den
     assert.deepEqual(await storageSnapshot(directory), before);
     const remaining = await fs.readdir(path.join(fixture.home, "documents", ".trash"));
 
-    if (phase === "lock-write-and-recheck") {
+    if (hasFailedUnlock) {
       assert.equal(remaining.length, 1);
       assert.match(remaining[0], /^\.delete-.*\.lock$/);
     } else {
@@ -164,7 +165,7 @@ for (const phase of ["lock-write-and-recheck", "rename-and-recheck", "rename-den
   });
 }
 
-for (const phase of ["before-commit", "after-commit"]) {
+for (const phase of ["before-commit", "missing-before-unlock", "after-commit"]) {
   test(`an unverifiable unlock retains the lock and reports failure ${phase}`, async (t) => {
     const fixture = await workerFixture(t);
     const deleter = await createDocumentDeleter(fixture);
@@ -179,7 +180,7 @@ for (const phase of ["before-commit", "after-commit"]) {
         assert.deepEqual(error.metadata, fixture.metadata);
       } else {
         assert.equal(error instanceof DocumentCleanupError, false);
-        assert.equal("code" in error && error.code, "EPERM");
+        assert.equal("code" in error && error.code, phase === "missing-before-unlock" ? "ENOENT" : "EPERM");
       }
 
       assert.ok(error.cause instanceof DocumentIdentityError);
@@ -192,7 +193,8 @@ for (const phase of ["before-commit", "after-commit"]) {
     });
 
     const documents = path.join(fixture.home, "documents");
-    assert.equal(await exists(path.join(documents, fixture.metadata.id)), !committed);
+    assert.equal(await exists(path.join(documents, fixture.metadata.id)), phase === "before-commit");
+    assert.equal(await exists(fixture.movedHome), phase === "missing-before-unlock");
     const remaining = await fs.readdir(path.join(documents, ".trash"));
     assert.equal(remaining.length, 1);
     assert.match(remaining[0], /^\.delete-.*\.lock$/);
@@ -447,6 +449,16 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
     };
     fs.rename = async (...args) => {
       checkRelative(args[0]); checkRelative(args[1]);
+      if (config.phase === "rename-before-unlock") {
+        hasPersistentIdentityFailure = true;
+        failBeforeRename();
+      }
+      if (config.phase === "missing-before-unlock") {
+        // A missing source can be reconciled only if the lock was released.
+        await originalRename(args[0], config.movedHome);
+        identityReadsUntilFault = 1;
+        throw Object.assign(new Error("injected missing document"), { code: "ENOENT" });
+      }
       if (config.phase === "before-commit") {
         identityReadsUntilFault = 1;
         failBeforeRename();

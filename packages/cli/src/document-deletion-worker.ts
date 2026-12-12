@@ -201,17 +201,23 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     await checkStorageIdentity(storage);
     await rename(documentDirectory, quarantineDirectory);
   } catch (error) {
+    let unlockFailure: Error | undefined;
+
     try {
       await releaseLock?.();
     } catch (releaseError) {
-      throw combineDeletionFailures(error, releaseError);
+      unlockFailure = combineDeletionFailures(error, releaseError);
     }
 
     try {
       await checkStorageIdentity(storage);
     } catch (identityError) {
-      // Keep the viewer's identity conflict while preserving the denial and any failed lock release.
-      throw combineDeletionFailures(identityError, error);
+      // A persistent identity conflict takes precedence for HTTP, even if it first blocked unlock.
+      throw combineDeletionFailures(identityError, unlockFailure ?? error);
+    }
+
+    if (unlockFailure) {
+      throw unlockFailure;
     }
 
     // Acquisition already returns null for absence. A sibling committing after unlock
