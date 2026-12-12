@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -114,7 +115,15 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   const compatibilityCheckout = checkout("0.7.0");
 
   let registryMode = "available";
+  let versionStatus = 404;
+  let versionLookups = 0;
   const registry = createServer((request, response) => {
+    if (request.url === `/html-inbox/${version}`) {
+      versionLookups += 1;
+      response.writeHead(versionStatus).end();
+      return;
+    }
+
     if (registryMode === "unavailable" || request.url !== "/-/package/html-inbox/dist-tags") {
       response.writeHead(503).end();
       return;
@@ -122,11 +131,12 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
 
     const bodies = {
       ahead: JSON.stringify({ latest: "0.6.4" }),
+      published: JSON.stringify({ latest: version }),
       maintenance: JSON.stringify({ latest: "1.0.0", node20: "0.7.1" }),
       malformed: "<html>not dist-tags</html>",
       "wrong-shape": "null",
     };
-    const body = bodies[registryMode] ?? JSON.stringify({ latest: version });
+    const body = bodies[registryMode] ?? JSON.stringify({ latest: "0.6.2" });
     response.writeHead(200, { "content-type": "application/json" }).end(body);
   });
   await new Promise((resolve) => registry.listen(0, "127.0.0.1", resolve));
@@ -181,8 +191,20 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   assert.match(maintenance.stderr, /waits for branch protection/);
   assertNoOutput();
 
+  registryMode = "published";
+  assert.match((await run()).stderr, /tag already points to html-inbox@0\.6\.3/);
+  assertNoOutput();
+  assert.equal(versionLookups, 0);
+
   registryMode = "available";
+  for (versionStatus of [200, 302, 403, 503]) {
+    assert.match((await run()).stderr, new RegExp(`Cannot confirm html-inbox@0.6.3 is unpublished .*HTTP ${versionStatus}`));
+    assertNoOutput();
+  }
+
+  versionStatus = 404;
   assert.equal((await run()).isAccepted, true);
+  assert.equal(versionLookups, 5);
   assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
   rmSync(outputPath);
 
@@ -259,7 +281,7 @@ test("the local release recipe keeps the reviewed version and prints recovery de
   const recipe = /inbox_release_tag=<latest or node20>\n([\s\S]+?)\n```/.exec(docs.replaceAll("\r\n", "\n"))[1];
   const directory = mkdtempSync(path.join(tmpdir(), "html-inbox-release-recipe-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  mkdirSync(path.join(directory, "source"));
+  mkdirSync(path.join(directory, "source/packages/cli"), { recursive: true });
 
   // Empty PATH keeps every external operation inside these shell fixtures.
   const fixtures = `
@@ -317,6 +339,8 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     npm() {
       if [ "$1" = pack ]; then
         check_build_environment
+        test "$PWD" = "$fixture/source/packages/cli"
+        test "$*" = "pack --pack-destination $fixture"
         return
       fi
       [[ " $* " == *" --ignore-scripts "* ]]
@@ -366,6 +390,51 @@ test("the local release recipe keeps the reviewed version and prints recovery de
     assert.doesNotMatch(error.stdout, /verify 0\.6\.3/);
     return true;
   });
+});
+
+test("the public consumer recipe checks downloaded bytes before an isolated install", {
+  skip: process.platform === "win32",
+}, async t => {
+  const docs = readFileSync(new URL("../docs/releasing.md", import.meta.url), "utf8");
+  const recipe = /inbox_release_integrity=<tested sha512 integrity>\n([\s\S]+?)\n```/.exec(docs.replaceAll("\r\n", "\n"))[1];
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "html-inbox-consumer-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  symlinkSync(process.execPath, path.join(root, "node"));
+
+  // No real npm on PATH. The recipe runs the real digest check and the fixture binary.
+  const commands = `
+    mktemp() { /bin/mkdir "$consumer_root"; echo "$consumer_root"; }
+    rm() { test "$3" = "$consumer_root" && /bin/rm -rf -- "$consumer_root"; }
+    npm() {
+      test "$PWD" = "$consumer_root"
+      test "$npm_config_cache" = "$PWD/cache"
+      test "$npm_config_userconfig" = /dev/null
+      case "$1" in
+        pack)
+          test "$*" = "pack --ignore-scripts --registry=https://registry.npmjs.org/ html-inbox@0.6.3"
+          test ! -e node_modules
+          printf verified > html-inbox-0.6.3.tgz
+          echo downloaded ;;
+        install)
+          test "$*" = "install --offline --ignore-scripts --no-audit --no-fund ./html-inbox-0.6.3.tgz"
+          /bin/mkdir -p node_modules/.bin
+          printf '%s\\n' '#!/bin/bash' 'echo executed >&2' 'echo 0.6.3' > node_modules/.bin/html-inbox
+          /bin/chmod +x node_modules/.bin/html-inbox
+          echo installed ;;
+        *) exit 2 ;;
+      esac
+    }
+  `;
+  const run = integrity => execFileAsync("/bin/bash", ["-ec", commands + recipe], {
+    cwd: root,
+    env: { PATH: root, consumer_root: path.join(root, "consumer"), inbox_release_version: "0.6.3", inbox_release_integrity: integrity },
+    timeout: 10_000,
+  });
+
+  const result = await run("sha512-" + createHash("sha512").update("verified").digest("base64"));
+  assert.equal(result.stdout, "downloaded\ninstalled\n");
+  assert.equal(result.stderr, "executed\n");
+  await assert.rejects(() => run("sha512-wrong"), error => error.code === 1 && error.stdout === "downloaded\n" && !error.stderr);
 });
 
 test("the hosted publish shell refuses changed bytes and a moved Git tip", {

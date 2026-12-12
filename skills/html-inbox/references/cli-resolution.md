@@ -18,9 +18,9 @@ Keep `HTML_INBOX_HOME`, `HTML_INBOX_NAME`, `HTML_INBOX_CATALOG_HOME`, `HTML_INBO
 
 Run the resolver block by itself before issuing the first library command. Inspect the selected prefix in that shell. In Bash or zsh, use `printf '%s\n' "${inbox_cli[@]}"` and check for `npx`. In PowerShell, check whether `$inboxPrefix.Count` is nonzero.
 
-For every fallback selection, including a missing executable or an installed 0.7.x development build, confirm the selected library is unenrolled before proceeding. A new library that does not yet exist is unenrolled. A missing executable, inaccessible path or failed status check does not establish that a library is new. For a hub, check every mounted library and stop if any source is enrolled or uncertain.
+Before using the 0.5.0 fallback **or an installed 0.2.x through 0.5.x CLI**, confirm that the selected library is unenrolled. Check every mounted source before using a hub. A genuinely new library or one known to have been used only with the 0.5.0 fallback is unenrolled. A missing executable, inaccessible path or failed status command does not establish that history.
 
-For an existing library, use known setup history or an explicit unenrolled result from the trusted, compatible 0.6.x CLI that manages that same library. Use its `sync status` only if available and authorized. A rejected development build or the fallback cannot establish compatibility. If enrolled or uncertain, stop and report the need for a compatible CLI. The resolver checks versions only.
+If setup history is insufficient, first verify the intended existing home and the exact same inbox binding. Only an authorized, trusted, compatible 0.6.x CLI can perform this check. On that home, `sync status` exits 1 with the diagnostic `html-inbox: Sync command requires an enrolled inbox` when unenrolled. It does not return a successful unenrolled status. Successful sync status means enrolled. Any other error, missing home or uncertainty about the binding leaves enrollment unknown. Stop on enrolled or unknown sources. The version resolver, a rejected development build and the fallback cannot establish enrollment.
 
 ## Bash or zsh
 

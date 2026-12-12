@@ -1,6 +1,7 @@
 // Match npm's SemVer limits without installing dependencies in the publishing job.
 const maxVersionLength = 256;
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+const maxMetadataBytes = 1024 * 1024;
 
 export class RegistryUnavailableError extends Error {}
 
@@ -23,15 +24,29 @@ function isRegistryVersion(value) {
   return !match[2]?.split(".").some(part => /^0[0-9]+$/.test(part));
 }
 
-// Node fetch keeps no local npm cache. Keep the signal attached through the body read.
-export async function readNpmRegistryJson(path, signal) {
-  let response;
+async function requestRegistry(path, signal) {
   try {
-    response = await fetch(`https://registry.npmjs.org${path}`, { cache: "no-store", redirect: "manual", signal });
+    return await fetch(`https://registry.npmjs.org${path}`, { cache: "no-store", redirect: "manual", signal });
   } catch (cause) {
     throw new RegistryUnavailableError(`npm lookup for ${path} failed: ${cause.message}`, { cause });
   }
+}
 
+export async function assertVersionUnpublished(version, tags, signal) {
+  if (Object.values(tags).includes(version)) {
+    throw new Error(`An npm tag already points to html-inbox@${version}`);
+  }
+
+  // The version may exist even if no dist-tag currently references it.
+  const response = await requestRegistry(`/html-inbox/${version}`, signal);
+  await response.body?.cancel().catch(() => {});
+  if (response.status !== 404) {
+    throw new Error(`Cannot confirm html-inbox@${version} is unpublished (HTTP ${response.status}); inspect npm before publishing`);
+  }
+}
+
+export async function readNpmRegistryJson(path, signal) {
+  const response = await requestRegistry(path, signal);
   if (!response.ok) {
     // A reset during cleanup must not override the HTTP status we already received.
     await response.body?.cancel().catch(() => {});
@@ -44,15 +59,33 @@ export async function readNpmRegistryJson(path, signal) {
     throw new Error(message);
   }
 
-  let body;
-  try {
-    body = await response.text();
-  } catch (cause) {
-    throw new RegistryUnavailableError(`npm response for ${path} was interrupted`, { cause });
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error(`Empty npm response at ${path}`);
+  }
+
+  // Fetch decompresses before handing us bytes. Content-Length can be smaller or absent.
+  const body = Buffer.alloc(maxMetadataBytes);
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read().catch(cause => {
+      throw new RegistryUnavailableError(`npm response for ${path} was interrupted`, { cause });
+    });
+    if (done) {
+      break;
+    }
+
+    if (length + value.byteLength > maxMetadataBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`npm response at ${path} exceeds ${maxMetadataBytes} decoded bytes`);
+    }
+
+    body.set(value, length);
+    length += value.byteLength;
   }
 
   try {
-    return JSON.parse(body);
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(0, length)));
   } catch (cause) {
     throw new SyntaxError(`Malformed npm JSON at ${path}`, { cause });
   }

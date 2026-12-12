@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { verifyPublishedRelease } from "./verify-published-release.mjs";
 
 const release = { version: "0.6.3", tag: "latest", expectedIntegrity: "sha512-fixture" };
@@ -130,6 +131,7 @@ test("confirmation rejects a mismatched archive and malformed tag values without
     [JSON.stringify({ latest: "0.6.10" }), /already points past/],
     ["null", /not a tag object/],
     ["{", /Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/],
+    [Buffer.from([0x22, 0xff, 0x22]), /Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/],
   ]) {
     tagBody = body;
     await assert.rejects(confirm, error);
@@ -210,6 +212,50 @@ test("timeout retains the last transient registry response across the retry wait
 
   await assert.rejects(verifyPublishedRelease({ ...release, budgetMs: 1_000 }), /still unconfirmed.*HTTP 503.*inspect npm/);
 });
+
+for (const endpoint of [manifestPath, tagsPath]) {
+  test(`reject oversized decoded metadata at ${endpoint} without retrying`, async t => {
+    const paths = [];
+    let mode;
+    const limit = 1024 * 1024;
+    const padded = JSON.stringify(endpoint === manifestPath ? manifest : { latest: release.version }).padEnd(limit);
+    await serveRegistry(t, (request, response) => {
+      paths.push(request.url);
+      if (request.url !== endpoint) {
+        response.end(JSON.stringify(manifest));
+        return;
+      }
+
+      if (mode === "boundary") {
+        response.end(padded);
+        return;
+      }
+
+      if (mode === "compressed") {
+        const bytes = gzipSync(padded + " ");
+        response.writeHead(200, { "content-encoding": "gzip", "content-length": bytes.byteLength }).end(bytes);
+        return;
+      }
+
+      // Leave the chunked response open so only the byte limit can finish the read early.
+      response.write(padded);
+      response.write(" ");
+    });
+
+    for (mode of ["chunked", "compressed"]) {
+      await assert.rejects(verifyPublishedRelease({ ...release, budgetMs: 5_000, retryMs: 5 }), error => {
+        assert.match(error.message, /exceeds 1048576 decoded bytes/);
+        assert.ok(error.message.includes(endpoint));
+        return true;
+      });
+      assert.deepEqual(paths.splice(0), endpoint === manifestPath ? [manifestPath] : [manifestPath, tagsPath]);
+    }
+
+    mode = "boundary";
+    await verifyPublishedRelease({ ...release, budgetMs: 5_000 });
+    assert.deepEqual(paths, [manifestPath, tagsPath]);
+  });
+}
 
 for (const slowPath of [manifestPath, tagsPath]) {
   test(`one verification deadline cancels a partial HTTP body at ${slowPath}`, { timeout: 8_000 }, async t => {

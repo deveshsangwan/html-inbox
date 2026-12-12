@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isStableVersion, isVersionOlder, readNpmDistTags } from "./npm-registry.mjs";
+import { assertVersionUnpublished, isStableVersion, isVersionOlder, readNpmDistTags } from "./npm-registry.mjs";
 
 // Enable only with 0.7 package evidence on Node 20 and 24. Both skills must then
 // dispatch the installed CLI in the resolver matrix.
@@ -85,7 +85,8 @@ export function verifyReleasePolicy({
 // Compare real paths so a symlinked invocation still runs the check instead of exiting silently.
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const { version, engines } = JSON.parse(readFileSync("packages/cli/package.json", "utf8"));
-  const tags = await readNpmDistTags();
+  const signal = AbortSignal.timeout(30_000);
+  const tags = await readNpmDistTags(signal);
   const release = verifyReleasePolicy({
     version,
     engines,
@@ -96,5 +97,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     node20Version: tags.node20,
   });
 
+  await assertVersionUnpublished(release.version, tags, signal);
   appendFileSync(process.env.GITHUB_OUTPUT, `version=${release.version}\ntag=${release.tag}\n`);
 }
