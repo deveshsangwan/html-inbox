@@ -159,7 +159,7 @@ for (const mode of ["paused", "disabled-before-admission"] as const) {
     assert.deepEqual(blocked.admissions, []);
     assert.equal(blocked.gaps, 0);
     assert.equal(blocked.closed, false);
-    assert.ok(blocked.ledgerReads.length - before.ledgerReads.length >= 2, "paused/disabled startup still performs five-second full refreshes");
+    assert.ok(blocked.ledgerReads.length - before.ledgerReads.length >= 2, "paused/disabled startup still validates on idle ticks");
 
     if (mode === "paused") await runtime.writer.setRetryPaused(false);
     else await runtime.writer.setWorkerEnabled(true);

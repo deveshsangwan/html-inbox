@@ -256,8 +256,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   function kick() {
     if (!draining && !closing) {
       draining = Promise.resolve().then(drain).catch(async () => {
-        backgroundRequested = false;
-        observationRequested = false;
+        // The failing admission already consumed its wake. Preserve newer requests.
         for (const ticket of tickets.values()) {
           if (ticket.state === "running" || ticket.state === "queued") {
             ticket.state = "complete";
@@ -286,6 +285,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       if (observationRequested) {
         observationRequested = false;
         await observeSchedule();
+
         if (closing) return;
       }
 
@@ -343,8 +343,13 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
           break;
         }
 
+        if (latest.storageIncarnation !== record?.storageIncarnation || (latest.runtime?.revision ?? 0) !== record?.configRevision) {
+          requestClose();
+          return;
+        }
+
         const route = latest.routes[routeId];
-        if (!route || latest.worker.retryPaused || route.state !== "active" && route.state !== "reconnecting") {
+        if (!route || latest.worker.retryPaused || !ticket && !latest.worker.enabled || route.state !== "active" && route.state !== "reconnecting") {
           continue;
         }
 

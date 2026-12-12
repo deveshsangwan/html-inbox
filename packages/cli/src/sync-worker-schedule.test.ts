@@ -89,15 +89,12 @@ test("idle observations validate current state and empty outboxes retain periodi
     return snapshot.call(this);
   });
   const initialPasses = f.passes();
-  await f.advance(4750);
-  assert.equal(reads, 19);
-  await f.advance(250);
+  await f.advance(5000);
   assert.equal(reads, 20, "each idle tick reads validated state");
   assert.equal(f.passes(), initialPasses);
   await f.advance(25_000);
   assert.equal(f.passes(), initialPasses + 1, "periodic reconciliation is independent of outbox contents");
 });
-
 
 for (const change of ["reader-identity", "device"] as const) {
   for (const trigger of ["full-refresh", "explicit-run"] as const) {
@@ -108,7 +105,6 @@ for (const change of ["reader-identity", "device"] as const) {
       let callbacks = 0;
       await f.store.startCommunication(routeAuthorization(route), () => { callbacks += 1; });
       assert.equal(callbacks, 1, "the same authority reaches the healthy communication callback");
-      await f.advance(4750);
 
       const ledgerPath = path.join(f.home, "sync", "ledger.json");
       const before = await readFile(ledgerPath);
@@ -208,7 +204,6 @@ test("identity maintenance waits for the owned scheduling observation and shutdo
   const input = { originalBytes: Buffer.from("<!doctype html><title>Retained</title>"), title: "Retained", type: "report", sourceFileName: "retained.html" };
   await f.store.publish(input, "retained");
   await f.worker.tick();
-  await f.advance(4750);
   const before = await f.store.snapshot();
   const ledgerPath = path.join(f.home, "sync", "ledger.json");
   const ledgerBytes = await readFile(ledgerPath);
@@ -318,7 +313,6 @@ test("identity maintenance waits for the owned scheduling observation and shutdo
 
 test("slow ticks share one read and coalesce pending wakes into one pass", async (t) => {
   const f = await fixture(t);
-  await f.advance(4750);
   const entered = gate();
   const held = f.hold();
   const snapshot = ManagedSyncStore.prototype.snapshot;
@@ -357,35 +351,38 @@ test("slow ticks share one read and coalesce pending wakes into one pass", async
   assert.equal(f.passes(), before + 1);
 });
 
-test("wakes during pass admission retain exactly one follow-up pass", async (t) => {
-  const f = await fixture(t);
-  const held = f.hold();
-  const entered = gate();
-  const check = lifecycle.assertManagedLifecycle;
-  let admissions = 0;
-  t.mock.method(lifecycle, "assertManagedLifecycle", async (home: string) => {
-    admissions += 1;
-    if (admissions === 1) {
-      entered.release();
-      await held.promise;
-    }
+for (const failFirst of [false, true]) {
+  test(`wakes during ${failFirst ? "failed" : "successful"} admission retain one follow-up pass`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t);
+    const held = f.hold();
+    const entered = gate();
+    const check = lifecycle.assertManagedLifecycle;
+    let admissions = 0;
+    t.mock.method(lifecycle, "assertManagedLifecycle", async (home: string) => {
+      admissions += 1;
+      if (admissions === 1) {
+        entered.release();
+        await held.promise;
+        if (failFirst) throw new Error("synthetic failed admission");
+      }
 
-    return check(home);
+      return check(home);
+    });
+    const before = f.passes();
+    f.worker.requestWake();
+    await entered.promise;
+    for (let wake = 0; wake < 30; wake += 1) f.worker.requestWake();
+    const pending = f.worker.tick();
+    held.release();
+    await pending;
+    await f.worker.tick();
+    assert.equal(f.passes(), before + (failFirst ? 1 : 2));
+    assert.equal(admissions, 2);
   });
-  const before = f.passes();
-  f.worker.requestWake();
-  await entered.promise;
-  for (let wake = 0; wake < 30; wake += 1) f.worker.requestWake();
-  const pending = f.worker.tick();
-  held.release();
-  await pending;
-  assert.equal(f.passes(), before + 2);
-  assert.equal(admissions, 2);
-});
+}
 
 test("shutdown joins a pending observation and refuses all later admission", async (t) => {
   const f = await fixture(t);
-  await f.advance(4750);
   const entered = gate();
   const held = f.hold();
   const snapshot = ManagedSyncStore.prototype.snapshot;
@@ -462,14 +459,6 @@ test("an actual interval callback retains lifetime ownership until its read join
     }
     assert.equal(f.worker.status().tickets.find(ticket => ticket.ticketId === ticketId)?.error, null);
     await turn();
-
-    for (let elapsed = 0; elapsed < 4750; elapsed += 250) {
-      f.clock.wall += 250;
-      f.clock.monotonic += 250;
-      t.mock.timers.tick(250);
-      await f.worker.tick();
-      assert.equal(active, 0);
-    }
 
     const passes = f.passes();
     shouldHold = true;

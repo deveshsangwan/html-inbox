@@ -67,13 +67,15 @@ async function fixture(t: TestContext) {
     return reconcileSyncRoutes({ store, peerId: (await store.snapshot()).inboxId, credentials: () => ({ token, ca }), routeIds: routes.map((route) => route.id), deadlineMs: 10_000 });
   }
 
-  async function worker(store: ManagedSyncStore) {
+  async function worker(store: ManagedSyncStore, onPass?: () => void) {
     const tokenPath = path.join(root, `token-${randomUUID()}`);
     await writeFile(tokenPath, token, { mode: 0o600 });
     const defaults = defaultRuntimeConfig();
     await store.configureRuntime({ ...defaults, credentials: { token: tokenPath }, trust: { ca: tls.caPath }, timings: { ...defaults.timings, reconcileMs: 1000 } });
     await store.setWorkerEnabled(true);
-    const owned = await startOwnedSyncWorker((await store.snapshot()).ownerAnchor.home);
+    const owned = await startOwnedSyncWorker((await store.snapshot()).ownerAnchor.home, {
+      testHooks: { onEvent(event) { if (event.type === "pass") onPass?.(); } },
+    });
     cleanup.push(async () => { await owned.close(); await assertLoopbackClosed(owned.record.controlOrigin); });
     return owned;
   }
@@ -265,16 +267,45 @@ test("temporary session admission stays bounded and a one-second periodic worker
 
   assert.equal(bs.server.status().sessions, WIRE_LIMITS.sessions);
   await a.publish(input, "admission");
+  const started = performance.now();
+  let pass = 0;
+  const recent: { ms: number; pass: number; event: string; remainingMs?: number; aborted?: boolean }[] = [];
+  function note(event: string, options?: { deadlineAt?: number; signal?: AbortSignal }) {
+    if (recent.length === 24) recent.shift();
+
+    recent.push({ ms: Math.round(performance.now() - started), pass, event,
+      remainingMs: options?.deadlineAt === undefined ? undefined : options.deadlineAt - Date.now(), aborted: options?.signal?.aborted });
+  }
+
+  const json = SyncClient.prototype.json;
+  t.mock.method(SyncClient.prototype, "json", function(this: SyncClient, ...args: Parameters<typeof json>) {
+    // Exclude the fixture's own manual session release. Keep only operation names and timing.
+    if (this === client) return json.apply(this, args);
+
+    const [, endpoint, envelope, , , options] = args;
+    const operation = endpoint === "manifest" && typeof envelope === "object" && envelope && "op" in envelope
+      ? (envelope.op === "complete" ? "complete" : "manifest") : endpoint;
+    note(operation, options);
+    const result = json.apply(this, args);
+    void result.then(() => note(operation + "-fulfilled", options), () => note(operation + "-rejected", options));
+    return result;
+  });
+
   const recordRouteRun = ManagedSyncStore.prototype.recordRouteRun;
   let completedPasses = 0;
   t.mock.method(ManagedSyncStore.prototype, "recordRouteRun", async function(this: ManagedSyncStore, ...args: Parameters<typeof recordRouteRun>) {
+    note(args[1] === null ? "record-success" : "record-error");
     await recordRouteRun.apply(this, args);
+    note("recorded");
     if (args[1] === null && parseObject(args[0], "periodic route authorization").routeId === routes.outbound.id) {
       completedPasses += 1;
     }
   });
 
-  const worker = await f.worker(a);
+  const worker = await f.worker(a, () => {
+    pass += 1;
+    note("pass");
+  });
   const pressure = await until(() => a.snapshot(), (ledger) => !!ledger.routeRetries[routes.outbound.id], "bounded admission retry");
   assert.equal(pressure.routeRetries[routes.outbound.id].lastError, "session-capacity");
   assert.equal(pressure.routeRetries[routes.outbound.id].blocked, false);
@@ -291,10 +322,19 @@ test("temporary session admission stays bounded and a one-second periodic worker
     await until(async () => bs.server.status(), (status) => completedPasses >= completedAfterRecovery + 9 &&
       status.sessions === WIRE_LIMITS.sessions - 1 && status.counters.activeRequests === 0, "nine completed healthy periodic sessions", observationMs);
   } catch (error) {
+    function sample() {
+      const { sessions, transfers, sockets, cachedBytes, counters } = bs.server.status();
+      return { ms: Math.round(performance.now() - started), completedHealthyPasses: completedPasses - completedAfterRecovery,
+        remainingHeldLeaseMs: earliestHeldExpiry - Date.now(), worker: worker.status().processState,
+        sessions, transfers, sockets, cachedBytes, counters, recent: recent.slice() };
+    }
+
     try {
+      t.diagnostic(JSON.stringify({ timeout: sample(), observationMs }));
       const ledger = await a.snapshot();
-      t.diagnostic(JSON.stringify({ completedHealthyPasses: completedPasses - completedAfterRecovery, observationMs,
-        remainingHeldLeaseMs: earliestHeldExpiry - Date.now(), retry: ledger.routeRetries[routes.outbound.id], server: bs.server.status() }));
+      const retry = ledger.routeRetries[routes.outbound.id];
+      t.diagnostic(JSON.stringify({ afterSnapshot: sample(), retry: retry && { attempts: retry.attempts,
+        nextAttemptAt: retry.nextAttemptAt, blocked: retry.blocked, hasError: retry.lastError !== null } }));
     } finally {
       throw error;
     }
