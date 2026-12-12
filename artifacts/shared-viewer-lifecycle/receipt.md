@@ -23,6 +23,22 @@ node --test --test-reporter=tap scripts/viewer-fixture-browser.test.mjs scripts/
 node scripts/run-browser-tests.mjs
 ```
 
+## Integrated qualification
+
+The ordinary merge at `b7f89aa1a6f9c2482cca5fd2b5c0837721203591` included PR114 at `55b492f476e4674049218ca4b563ef2ec53faf02`. The same Node 24 typecheck, build and full browser commands above exited 0. The browser suite passed 96 and skipped the opt-in live CDN check. The expanded focused command below exited 0 with 119 passes on each runtime. It adds shutdown, mutation, ownership, startup race, Tailscale and hub browser coverage, including teardown during a pending isolation browser launch without an abort.
+
+```sh
+node --test --test-reporter=tap scripts/viewer-fixture-browser.test.mjs scripts/document-isolation-browser.test.mjs packages/cli/dist/viewer-mutation-shutdown.test.js packages/cli/dist/viewer-shutdown.test.js packages/cli/dist/viewer-startup-races.test.js packages/cli/dist/viewer-tailscale-lifecycle.test.js packages/cli/dist/viewer-record-shutdown-race.test.js scripts/hub-browser.test.mjs packages/cli/dist/viewer-owned-lifecycle.test.js packages/cli/dist/sync-maintenance.test.js packages/cli/dist/hub-http.test.js
+```
+
+The outer inventory check exited 1 after all five commands passed. The Linux subreaper joined all children without forced termination. No fixture root remained. One 262,144-byte Chromium temporary file remained in the private run directory. A separate cleanup command moved that file to private evidence, verified an empty temporary directory and exited 0. The original receipt is preserved.
+
+| Private evidence | SHA-256 |
+| --- | --- |
+| Original run receipt | `9c87a078df2e1a363ce8fceb45a58e4c56eb6f09e920981d162f35a721def6dd` |
+| Retained Chromium file | `8a39d2abd3999ab73c34db2476849cddf303ce389b35826850f9a700589b4a90` |
+| Separate cleanup receipt | `c4e116243fc427792e73e7f62497695a9071ac89ea3fd19e99e195f7859f30b4` |
+
 ## Historical evidence
 
 - The [original ordering regression and candidate qualification](https://github.com/deveshsangwan/html-inbox/blob/075cf84fa1959afbb27565f4048b025031415466/artifacts/shared-viewer-lifecycle/qualification.md) document the first red and green. The [complete archive](https://github.com/deveshsangwan/html-inbox/tree/075cf84fa1959afbb27565f4048b025031415466/artifacts/shared-viewer-lifecycle) contains all 131 historical files, including raw log archives, checksums, runners and independent review dispositions.
