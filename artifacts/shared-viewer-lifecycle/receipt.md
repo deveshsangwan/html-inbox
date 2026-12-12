@@ -112,6 +112,28 @@ node --test --test-reporter=tap --test-name-pattern='^explicit retry resolves a 
 | Negative control log | `1e6e1a1f9b6ea23541e15b1e638911d3469803868427bdb65686d82dd8542349` |
 | Run receipt | `5be2334d8e3cf3abc843362607280f11528f7ccd64c41f37cf947cfcd9ab56cf` |
 
+[Hosted verification at 4b8da36](https://github.com/deveshsangwan/html-inbox/actions/runs/48974609328) passed all 16 Actions jobs on merge `3464462`. [Windows source](https://github.com/deveshsangwan/html-inbox/actions/runs/48974609328/job/150632985739) passed 436 tests, including TAP 74–78 for four-child coordination, the held sibling and all three compound failure cases. The Windows-only inspection case ran. The gated overlap, directory replacement and single-attempt EPERM checks passed at TAP 136, 140 and 146. [Windows browser](https://github.com/deveshsangwan/html-inbox/actions/runs/48974609328/job/150632985732) passed 95 with three skips and only the three intentional shutdown errors.
+
+## Denied rename and failed cleanup
+
+At `8bad8db68d8535b9a3f7aa48648b6215454d6fd5`, the worker preserves a denied rename after verifying storage even if another deleter has removed the document since unlock. A failed lock payload write and a failed purge each retain a subsequent unlock failure. After commit, the existing bounded IPC chain carries the cleanup error and committed metadata, the purge error, then the release error. Nested primary context is included in the bounded message, so very long messages can still truncate it. The in-process diagnostic keeps the primary stack.
+
+In a disposable archive of that revision, replacing only the worker with `4b8da36` and building on Node 24.19.0 made all four selected controls fail with no cancellations. The old worker returned EIO instead of EPERM for a failed lock write, omitted the nested identity detail, lost the unlock cause after purge failure and returned a missing-document result after the sibling committed.
+
+```sh
+node --test --test-reporter=tap --test-name-pattern='^rename EPERM survives|^a failed purge and unlock|^public deletion preserves both failures across IPC during (lock-write|nested-identity)-and-unlock' packages/cli/dist/document-deletion-worker.test.js packages/cli/dist/document-deletion.test.js
+```
+
+After byte-for-byte restoration of the candidate worker, Node 24 typecheck and build passed. The three-suite deletion command in the previous section passed 89 tests on each of Node 20.20.2 and 24.19.0, with one Windows-only skip. The outer waiting terminal exited 143 while queued. The same supervised session continued, entered the serial gate once, and exited 0. All descendants joined, with no forced termination and empty temporary inventory.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Runner | `6cbfd867d8df439f919d3b4a04567a59d7cda22501c634623c8f3db2a759b3cb` |
+| Negative control log | `68cca2cd0776a444edabefb21f11a31c44f38d2b302fae1ade07d122eb8e62ba` |
+| Run receipt | `62312e37c47e812c8f7298bfc13dbbb2e99d3e05c4a475fcaf35725cc1a01099` |
+
+The ordinary merge at `649859ad491d8c74d574c164ace83ba92c6ad532` brought in PR114 at `4fdaeddee62734362e791b4682b74b31693cdff9`. Only benchmark files and the Verify workflow changed. The tested product and deletion test inputs are identical to `8bad8db`.
+
 ## Review boundaries
 
 - A signal during startup lock release can finish rollback after the lock has been released. The startup call rejects and joins that shutdown. A competing startup still has to establish that it can replace the viewer record. The release-failure test throws after releasing the real lock. In that window a concurrent `ensureViewer` could see a healthy viewer just before rollback stops it. A stranded lock remains outside this test's coverage.
