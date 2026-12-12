@@ -16,11 +16,18 @@ change a private fixture after the real `lstat` and before the helper resumes.
 | Replace the file with a `0777` file | Repairs to `0600` | Leaves `0777` |
 | Replace the directory with a `0777` directory | Repairs to `0700` | Leaves `0777` |
 
-These observations apply to those interleavings. They give no lasting
-permission or path-identity guarantee. The replacement assertions use POSIX
-mode semantics and are skipped on Windows. Windows ACLs and foreign-owner
-`EPERM` behavior were outside the experiment. A descriptor-based design would
-need a separate decision about which object to harden after a rename or unlink.
+Issue #92 requires preserving path replacement and error behavior. These cases
+pin what the helpers observe at a specific point. A change after `chmod` can
+still undo the repair. In [listing](../../../packages/cli/src/backend.ts),
+losing the directory's `ENOENT` can turn a silent missing document into an
+incomplete-document warning when the subsequent file checks fail.
+
+There is a separate, untested ownership concern. If the caller can inspect a
+foreign-owned private file but lacks permission to change its mode, skipping
+`chmod` also skips its `EPERM` failure. The replacement tests use POSIX mode
+semantics and skip Windows, where `chmod` does not enforce owner-only ACLs.
+Descriptor-based hardening needs separate review of which object to change
+after a rename or unlink.
 
 ## Evidence and reproduction
 
@@ -28,11 +35,15 @@ On Linux at `39549d75a6ae6ffc2777fad083c851a24bb99119`, Node 20.20.2 and
 24.19.0 each passed all four baseline cases and failed all four with the
 shortcut, for the reasons above. Only `private-storage.js` changed in the
 candidate build. Restoring the source reproduced all 398 baseline build files
-byte for byte. The correctness difference ended the experiment before any speed
-or syscall measurement. [Integrated comparison receipt](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92/november-24/outcome.json)
+byte for byte. The observed behavior ruled out this shortcut before timing
+or counting calls. [November receipt](https://github.com/deveshsangwan/html-inbox/blob/f2865f20668429462a8888a175fe866cd922bb1a/scripts/bench/evidence/permission-92/november-24/outcome.json)
 
-To repeat the historical comparison, use a fresh disposable POSIX checkout at
-the measured SHA with its frozen dependencies, Node 24.19.0 and pnpm 11.7.0
+After the tests began sharing fixture setup, the December 12 comparison at
+`9214c98e49d940ccd260f64de032e29a90ebea65` reproduced all four outcomes on
+both runtimes and restored all 398 files. [December TAP, candidate diff and verification](https://github.com/deveshsangwan/html-inbox/tree/4972b23f82282700b5836fef06810a2a5388a9f2/scripts/bench/evidence/permission-92/december-12)
+
+To repeat the November comparison, use a fresh disposable POSIX checkout at
+`39549d7` with its frozen dependencies, Node 24.19.0 and pnpm 11.7.0
 on PATH. Supply the absolute paths to both Node binaries and a fresh output
 directory. The runner temporarily edits the fixture checkout's source and
 rebuilds its dist directory. Keep concurrent builds and Git writes out of that

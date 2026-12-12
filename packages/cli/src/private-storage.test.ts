@@ -5,7 +5,9 @@ import test, { type TestContext } from "node:test";
 import { hardenPrivateDirectory, hardenPrivateFile } from "./private-storage";
 import { temporaryHome } from "./test-fixtures";
 
-// Change the path after the real lstat so each case observes what the next chmod does.
+// Issue #92 requires preserving path replacement and error behavior. Change the
+// path after the real lstat to characterize what the following chmod observes.
+// See scripts/bench/evidence/permission-92.md for the limits of this contract.
 for (const kind of ["file", "directory"] as const) {
   const privateMode = kind === "file" ? 0o600 : 0o700;
   const harden = kind === "file" ? hardenPrivateFile : hardenPrivateDirectory;
