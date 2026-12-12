@@ -234,8 +234,11 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
   assert.doesNotMatch(build, /id-token: write/);
   assert.match(publish, /needs: build/);
   assert.match(publish, /id-token: write/);
-  assert.match(publish, /uses: actions\/checkout@[^\n]+\n +with:\r?\n +persist-credentials: false/);
   assert.doesNotMatch(publish, /pnpm|npm install|package-smoke/);
+
+  for (const job of [build, publish]) {
+    assert.match(job, /uses: actions\/checkout@[^\n]+\n +with:\r?\n +persist-credentials: false/);
+  }
 
   const checks = [
     "sha512: ${{ steps.smoke.outputs.sha512 }}",
