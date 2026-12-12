@@ -1,12 +1,14 @@
 # Integrating managed reads with viewer ownership
 
-The immediate parent is #120 at `613235603f44a45887721d4ae261d83dc6ff472f`, including #114 at `460c6a2`. Scoped reads leave quarantine, restore, fork, maintenance locking, reader UUID checks and viewer shutdown with their existing owners. Rendering and asset bytes follow the integrated parent.
+The immediate parent is #120 at `858017fa7b7a3c333ad98b78d482556a60e47cc6`, including #114 at `cba620e`. Scoped reads leave quarantine, restore, fork, maintenance locking, reader UUID checks and viewer shutdown with their existing owners. Rendering and asset bytes follow the integrated parent.
 
 ## Integration order
 
 Land #116 before #122 so its shared listing pool regressions accompany the common worker and hardening code. The scoped adapter enters managed storage before legacy enumeration. Both legacy paths use the same module-level permits. There is no sibling merge on this branch.
 
 For private composition with #119 and #124, retain a single benchmark parser. Keep #122's delayed defaults, add `*SIGNATURE_WORKLOADS` to the choices, and keep #124's count 129 exclusive to sync. Preserve the parent runner's operation-count validation, fingerprints, signature implementation and both viewer first-request labels.
+
+The parent includes the Windows deletion lock-before-inspection change. The earlier Python run at `42921bf` stopped when the live-owner test could not confirm the fixture command line in the permission-error case. The parent now launches the interpreter directly, waits for its readiness byte and checks the PID passed to the mocked operation. This leaves the owner identity checks intact.
 
 ## Focused checks
 

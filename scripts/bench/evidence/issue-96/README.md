@@ -1,8 +1,10 @@
 # Evidence for managed reads in issue #96
 
-The [incremental comparison](incremental-119/README.md) measures #119 alone and with the #122 CLI changes through `9b3eef6` on one Linux host. All seven 100-document pairs finished sooner on each runtime. Median paired complete CLI export elapsed time changed by −39.08% on Node 20.20.2 and −34.60% on Node 24.19.0. The one-record results were mixed. Node 24 batch end RSS increased by 3 MiB. The bundle grew by 9,694 bytes.
+The [pidfd comparison](incremental-119/pidfd.md) includes the safety fixes through `42921bf` over #119 at `3315817`. At 100 records all seven complete CLI export pairs improved on each runtime. Median paired elapsed time fell by 41.18% and 28.36% on Node 20 and 24 respectively. The report includes raw pairs, I/O counters, memory and bundle costs.
 
-Each arm still opened the ledger 102 times for 100 bodies and checked 8,623,590 ledger bytes. The number of opens grows linearly. Total serialized bytes can grow quadratically with the record count. Later safety fixes, viewer integration and the pidfd timing runner have separate correctness checks. No timing claim transfers to those builds.
+The earlier [incremental comparison](incremental-119/README.md) measures #119 alone and with the #122 CLI changes through `9b3eef6` on one Linux host. All seven 100-document pairs finished sooner on each runtime. Median paired complete CLI export elapsed time changed by −39.08% on Node 20.20.2 and −34.60% on Node 24.19.0. The one-record results were mixed. Node 24 batch end RSS increased by 3 MiB. The bundle grew by 9,694 bytes.
+
+In that earlier run each arm still opened the ledger 102 times for 100 bodies and checked 8,623,590 ledger bytes. The number of opens grows linearly. Total serialized bytes can grow quadratically with the record count. Each comparison applies only to its own builds.
 
 [Focused reproduction and negative controls](focused-af5739b.md) record the earlier 53-case run. See the [current contract](../../../../docs/performance/96-managed-read-plan.md) and [integration notes](../../../../docs/performance/96-integration-120.md).
 
