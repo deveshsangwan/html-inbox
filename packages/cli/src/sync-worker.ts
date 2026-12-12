@@ -115,6 +115,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   let closing: Promise<void> | undefined;
   let backgroundRequested: BackgroundRequest | undefined = options.temporary ? undefined : { kind: "full" };
   let nextBackgroundRoute: string | undefined;
+  const interruptedRoutes = new Set<string>();
   let observationRequested = false;
   let servingTicket = false;
   let controlOrigin = "";
@@ -249,12 +250,21 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     }
   }
 
-  function cancel(ticketId: string) {
-    const ticket = tickets.get(parseUuid(ticketId));
-    if (ticket && (ticket.state === "queued" || ticket.state === "running")) {
-      ticket.state = "cancelled";
-      ticket.controller.abort(new Error("Foreground ticket cancelled; durable retries remain enabled"));
+  function cancelTicket(ticket: RunTicket) {
+    if (ticket.state !== "queued" && ticket.state !== "running") {
+      return;
     }
+
+    ticket.state = "cancelled";
+    ticket.controller.abort(new Error("Foreground ticket cancelled; durable retries remain enabled"));
+  }
+
+  function cancel(ticketId: string) {
+    const id = parseUuid(ticketId);
+    expireTickets(Date.now());
+
+    const ticket = tickets.get(id);
+    if (ticket) cancelTicket(ticket);
 
     return { ticketId, cancelled: ticket?.state === "cancelled" };
   }
@@ -334,15 +344,21 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     failedAttempts.set(routeId, { work, until: monotonicNow() + SYNC_DEFAULTS.retryMinMs });
   }
 
-  function passOrder(ledger: SyncLedger, ticket?: RunTicket) {
+  function passOrder(ledger: SyncLedger, ticket: RunTicket | undefined, background: BackgroundRequest | undefined) {
     if (ticket?.routeIds) return ticket.routeIds;
 
     const ids = Object.values(ledger.routes)
       .filter(route => route.state === "active" || route.state === "reconnecting")
       .map(route => route.id);
 
-    // A slow first route must not consume every periodic budget ahead of its peers.
-    const start = !ticket && nextBackgroundRoute ? ids.indexOf(nextBackgroundRoute) : 0;
+    if (!background) return ids;
+
+    // A peer's retry can fall inside an interrupted route's delay. Keep
+    // that route's turn until a scan can actually start its read.
+    const now = Date.now();
+    const resume = [...interruptedRoutes].find(id => background.kind === "full" || !isDeferred(ledger, id, now));
+    const first = resume ?? nextBackgroundRoute;
+    const start = first ? ids.indexOf(first) : 0;
     return start > 0 ? ids.slice(start).concat(ids.slice(0, start)) : ids;
   }
 
@@ -404,11 +420,11 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       // Even a blocked peer's read can leave too little time to finish this
       // route. Give it a full first turn unless it used a whole pass itself.
       if (routeReads > 1 && failedAt >= deadlineAt && failedAt - readStartedAt < config.timings.passMs) {
-        nextBackgroundRoute = routeId;
+        interruptedRoutes.add(routeId);
       }
     }
 
-    const routeIds = passOrder(ledger, ticket);
+    const routeIds = passOrder(ledger, ticket, background);
     options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
     for (const [index, routeId] of routeIds.entries()) {
       if (closing || ticket?.controller.signal.aborted) break;
@@ -422,13 +438,15 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         break;
       }
 
-      // The slow route may be last in a rotated scan. Its successor wraps
-      // to the start of that scan, which may differ from ledger order.
-      if (!ticket) nextBackgroundRoute = routeIds[(index + 1) % routeIds.length];
-
       // Skip unchanged failures before repeating a potentially slow read.
       // This hint can only defer work. Admission still needs a fresh snapshot.
       if (background?.kind === "retry" && isDeferred(ledger, routeId, beforeRead)) continue;
+
+      if (background) {
+        interruptedRoutes.delete(routeId);
+        // A slow last route wraps to the start of the rotated scan.
+        nextBackgroundRoute = routeIds[(index + 1) % routeIds.length];
+      }
 
       routeReads++;
       const latest = await store.snapshot().catch(error => {
@@ -527,7 +545,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     try {
       await done;
     } catch {
-      if (signal.aborted && ticket) ticket.error = "cancelled";
+      if (signal.aborted && ticket) ticket.error ??= "cancelled";
     } finally {
       stopController.signal.removeEventListener("abort", abortRoute);
       ticket?.controller.signal.removeEventListener("abort", abortRoute);
@@ -540,6 +558,11 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   }
 
   function pruneSchedulingHints(ledger: SyncLedger) {
+    for (const id of interruptedRoutes) {
+      const route = ledger.routes[id];
+      if (!route || (route.state !== "active" && route.state !== "reconnecting")) interruptedRoutes.delete(id);
+    }
+
     const now = monotonicNow();
     for (const [id, failure] of failedAttempts) {
       if (now >= failure.until || !ledger.routes[id]) failedAttempts.delete(id);
@@ -664,9 +687,10 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         clearInterval(timer);
       }
 
+      expireTickets(Date.now());
       stopController.abort(new Error("Worker stopping"));
       for (const ticket of tickets.values()) {
-        cancel(ticket.ticketId);
+        cancelTicket(ticket);
       }
 
       const failures: unknown[] = [];

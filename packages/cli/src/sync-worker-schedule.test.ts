@@ -583,9 +583,11 @@ test("cancellation and ticket expiry during pending admission cannot start a pas
   assert.equal(f.worker.status().tickets.find((ticket) => ticket.ticketId === expired)?.error, "deadline-expired");
 });
 
-for (const action of ["unpolled", "polled", "cancelled"] as const) {
+for (const action of ["unpolled", "polled", "cancelled", "late cancel", "polled late cancel", "late close"] as const) {
   test(`late rejected admission keeps the ${action} ticket outcome and records the failure`, { timeout: 10_000 }, async (t) => {
     const f = await fixture(t, true);
+    const route = await f.route();
+    const attempts = t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt");
     const held = f.hold();
     const entered = gate();
     t.mock.method(lifecycle, "assertManagedLifecycle", async () => {
@@ -596,21 +598,34 @@ for (const action of ["unpolled", "polled", "cancelled"] as const) {
 
     const ticketId = randomUUID();
     const deadlineAt = Date.now() + 1000;
-    f.worker.requestRun({ ticketId, deadlineAt, requestMs: 100 });
+    f.worker.requestRun({ ticketId, routeIds: [route.id], deadlineAt, requestMs: 100 });
     await entered.promise;
     const flight = f.worker.tick();
-    if (action === "cancelled") f.worker.cancel(ticketId);
+    if (action === "cancelled") assert.equal(f.worker.cancel(ticketId).cancelled, true);
 
     f.clock.wall = deadlineAt;
-    if (action === "polled") assert.equal(f.worker.status().tickets[0].error, "deadline-expired");
+    if (action === "polled" || action === "polled late cancel") {
+      assert.equal(f.worker.status().tickets[0].error, "deadline-expired");
+    }
+
+    if (action === "late cancel" || action === "polled late cancel") {
+      assert.equal(f.worker.cancel(ticketId).cancelled, false, "a queued ticket expires before cancellation at its deadline");
+    }
+
+    const closing = action === "late close" ? f.worker.close() : undefined;
     held.release();
     await flight;
+    await closing;
 
     const [ticket] = f.worker.status().tickets;
     assert.equal(ticket.state, action === "cancelled" ? "cancelled" : "complete");
     assert.equal(ticket.error, action === "cancelled" ? null : "deadline-expired");
+    assert.deepEqual(ticket.routes, []);
     assert.equal(f.passes(), 0);
-    assert.equal((await f.store.snapshot()).worker.lastError, "worker-pass-failed");
+    assert.equal(attempts.mock.callCount(), 0);
+    const ledger = await f.store.snapshot();
+    assert.equal(ledger.worker.lastError, "worker-pass-failed");
+    assert.deepEqual(ledger.routeRetries, {});
   });
 }
 
@@ -645,7 +660,7 @@ for (const boundary of ["snapshot", "credentials", "cancel"] as const) {
     assert.equal(f.worker.status().tickets[0].state, "running");
     const pending = f.worker.tick();
     f.clock.wall = deadlineAt;
-    if (boundary === "cancel") f.worker.cancel(ticketId);
+    if (boundary === "cancel") assert.equal(f.worker.cancel(ticketId).cancelled, true);
     held.release();
     await pending;
 
@@ -729,6 +744,45 @@ for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as
     assert.equal(f.events.includes("gap"), false);
   });
 }
+
+test("an intervening peer retry preserves a deferred partial turn", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, false, { passMs: 100 });
+  await f.route();
+  await f.route();
+  await f.route();
+  const [healthy, interrupted, peer] = Object.values((await f.store.snapshot()).routes);
+  await f.store.recordRouteRun(routeAuthorization(healthy), null);
+  await f.store.recordRouteRun(routeAuthorization(interrupted), "transient", false, 0);
+  await f.store.recordRouteRun(routeAuthorization(peer), "transient", false, 1);
+  const original = (await f.store.snapshot()).routeRetries;
+
+  const visits: string[] = [];
+  const resolve = runtimeConfig.resolveRuntimeCredentials;
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof resolve>) => {
+    const id = args[1][0].id;
+    visits.push(id);
+    const cost = id === peer.id ? 100 : 55;
+    f.clock.wall += cost;
+    f.clock.monotonic += cost;
+    return resolve(...args);
+  });
+
+  await f.advance(500);
+  assert.deepEqual(visits, [healthy.id, interrupted.id]);
+  await f.advance(500);
+  assert.deepEqual(visits, [healthy.id, interrupted.id, peer.id]);
+  assert.deepEqual((await f.store.snapshot()).routeRetries[interrupted.id], original[interrupted.id]);
+
+  // The first peer is eligible again. The interrupted retry now fits only
+  // if it retained its turn across the second peer's full-budget pass.
+  await f.store.recordRouteRun(routeAuthorization(healthy), null);
+  await f.advance(500);
+  assert.deepEqual(visits.slice(3), [interrupted.id, healthy.id], "resume the interrupted route after the peer retry");
+  const ledger = await f.store.snapshot();
+  assert.equal(ledger.routeRetries[interrupted.id].lastError, "runtime-credential-unavailable");
+  assert.deepEqual(ledger.routeRetries[peer.id], original[peer.id]);
+  assert.equal(f.events.includes("gap"), false);
+});
 
 test("unvisited discovery survives an earlier route exhausting the pass", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t, false, { passMs: 100 });
@@ -836,6 +890,41 @@ for (const source of ["ticket", "background", "next route read"] as const) {
     }
   });
 }
+
+test("cancelling a later attempt retains the first ticket error", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, true);
+  const first = await f.route();
+  const second = await f.route();
+  const entered = gate();
+  const held = f.hold();
+  const resolve = runtimeConfig.resolveRuntimeCredentials;
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof resolve>) => {
+    if (args[1][0].id === first.id) return resolve(...args);
+
+    return Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] });
+  });
+  let aborted = false;
+  t.mock.method(reconciliation, "reconcileSyncRoutes", async ({ signal }: reconciliation.ReconcileOptions) => {
+    entered.release();
+    await held.promise;
+    aborted = signal?.aborted === true;
+    throw new Error("synthetic interrupted reconciliation");
+  });
+
+  const ticketId = randomUUID();
+  f.worker.requestRun({ ticketId, routeIds: [first.id, second.id], deadlineAt: Date.now() + 5000, requestMs: 100 });
+  await entered.promise;
+  const pending = f.worker.tick();
+  assert.equal(f.worker.cancel(ticketId).cancelled, true);
+  held.release();
+  await pending;
+
+  const [ticket] = f.worker.status().tickets;
+  assert.ok(aborted);
+  assert.equal(ticket.state, "cancelled");
+  assert.equal(ticket.error, "runtime-credential-unavailable");
+  assert.equal((await f.store.snapshot()).routeRetries[second.id], undefined);
+});
 
 test("a ticket preserves its earlier credential error when the next route runs out of time", async (t) => {
   const f = await fixture(t, true, { passMs: 100 });
