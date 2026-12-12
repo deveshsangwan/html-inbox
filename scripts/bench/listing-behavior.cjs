@@ -66,6 +66,10 @@ async function checkDeniedReads(Backend, home, warnings) {
   }
 }
 
+async function recordModes(paths) {
+  return Promise.all(paths.map(async file => (await fs.stat(file)).mode & 0o777));
+}
+
 async function main() {
   const [home, ...directories] = process.argv.slice(2);
   const builds = await verifyBuilds(directories);
@@ -98,17 +102,30 @@ async function main() {
       const identityPath = path.join(documents, 'identity/metadata.json');
       const identity = JSON.parse(await fs.readFile(identityPath, 'utf8'));
       await fs.writeFile(identityPath, JSON.stringify({ ...identity, id: 'different' }));
+
+      // Creation modes are masked by umask. Prove that listing actually repairs all three paths.
+      const good = path.join(documents, 'good');
+      const metadata = path.join(good, 'metadata.json');
+      const html = path.join(good, 'index.html');
+      const paths = [good, metadata, html];
+      await fs.chmod(good, 0o755);
+      await fs.chmod(metadata, 0o644);
+      await fs.chmod(html, 0o644);
+      const initialModes = await recordModes(paths);
+      assert.deepEqual(initialModes, [0o755, 0o644, 0o644]);
+
       const records = await backend.listDocuments();
       assert.deepEqual(records.map(record => record.id), ['good']);
       assert.equal(warnings.length, 6);
+      const modes = await recordModes(paths);
+      assert.deepEqual(modes, [0o700, 0o600, 0o600]);
+
       assert.equal(await backend.getDocumentMetadata('absent'), null);
       assert.equal(await backend.getDocumentMetadata('../escape'), null);
-      const modes = await Promise.all(['good', 'good/metadata.json', 'good/index.html'].map(async name => (await fs.stat(path.join(documents, name))).mode & 0o777));
-      assert.deepEqual(modes, [0o700, 0o600, 0o600]);
 
       const deniedCode = await checkDeniedReads(Backend, home, warnings);
       assert.equal(warnings.length, 6, 'missing, unsafe and permission probes must add no warnings');
-      results.push({ records, warnings: warnings.sort(), modes, deniedCode });
+      results.push({ records, warnings: warnings.sort(), initialModes, modes, deniedCode });
     }
     for (const result of results) assert.deepEqual(result, results[0]);
     console.log(JSON.stringify({ node: process.version, builds, results, equivalent: true }));

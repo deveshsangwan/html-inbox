@@ -14,13 +14,15 @@ Each listing creates up to eight workers. A FIFO shared by backend instances in 
 
 The first rejection observed by a listing worker wins. A failed file-hardening call drains its sibling before the worker sees that rejection. In the meantime another worker can start a record or report its own error first. Once a worker observes a fatal error, the listing stops starting records and drains admitted work. Skipped records receive no permission repair and produce no warnings during that listing. The unbounded parent continued hardening other records in the background after rejecting. Workers already queued take their turn, return their permits and exit. This can delay rejection behind other listings. Keeping that handoff preserves FIFO order and one release per acquired permit.
 
-Ordinary `getDocumentMetadata` and `getDocument` bypass the listing permits but share the same file hardening. When one file operation fails, these direct lookups also wait for its sibling to settle before reporting the outcome. That can delay a failure compared with the unbounded parent.
+Ordinary `getDocumentMetadata` and `getDocument` bypass the listing permits but share the same file hardening. When one file operation fails, these direct lookups also wait for its sibling to settle before reporting the outcome. That can delay a failure compared with the unbounded parent. In both paths, neither operation can outlive `hardenDocument`. The listing-specific reason is to prevent early reuse of a permit.
 
 A client disconnect does not cancel an ordinary listing. There is no filesystem deadline. A stalled read can hold a permit across homes, and eight stalled reads can block further admissions. Releasing a permit while its filesystem work is still running would break the bound.
 
 With R simultaneous listings, there are at most 8R workers including those waiting for permits. Directory entries, indexed metadata results, sorting/filtering arrays and HTTP rendering/response strings remain O(N) per request, or O(NR) across concurrent requests. For comparable record sizes, those allocations scale with both library size and request count. The finite measurements establish no total memory ceiling. Criterion three of [#91](https://github.com/deveshsangwan/html-inbox/issues/91) remains open. The existing backend reads each metadata file in full before validation, so unusually large metadata files can still consume large buffers within those eight slots; no new byte limit is imposed. No result cache, persistent worker, service or general concurrency framework was added.
 
 ## Reproduce
+
+The current behavior probe explicitly sets and verifies starting modes of 0755 for the good record directory and 0644 for both files, even under umask 0077. It checks for 0700 and 0600 immediately after listing. Earlier archived probes recorded final modes only, so their logs alone cannot distinguish repair from restrictive creation modes.
 
 The recorded builds used Node 24.19.0 and pnpm 11.7.0 with the frozen lockfile. Measured runtimes were Node 20.20.2 and 24.19.0. Use Linux, Python 3, Node 24 on PATH, the installed lockfile dependencies and a checkout containing Git object `610c931`. Choose a new ext4 output directory outside `packages/cli`, off tmpfs. From the repository root, with the current runner and either source limit, run
 
