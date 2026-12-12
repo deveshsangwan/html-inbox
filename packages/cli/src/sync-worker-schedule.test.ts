@@ -7,6 +7,7 @@ import { performance } from "node:perf_hooks";
 import platformTest, { type TestContext } from "node:test";
 import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
 import * as lifecycle from "./sync-lifecycle";
+import * as reconciliation from "./sync-reconciliation";
 import { maintainSyncIdentity } from "./sync-maintenance";
 import * as runtimeConfig from "./sync-runtime-config";
 import { parseAuthorization, SYNC_HISTORY_UNAVAILABLE, type SyncRoute } from "./sync-model";
@@ -25,7 +26,7 @@ function gate() {
   return { promise, release };
 }
 
-async function fixture(t: TestContext, temporary = false, options: { realWallClock?: boolean; passMs?: number } = {}) {
+async function fixture(t: TestContext, temporary = false, options: { realWallClock?: boolean; passMs?: number; onGap?: () => void } = {}) {
   const home = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-scheduler-")));
   const releases: (() => void)[] = [];
   let close = async () => {};
@@ -50,7 +51,11 @@ async function fixture(t: TestContext, temporary = false, options: { realWallClo
   t.mock.timers.enable({ apis: ["setInterval"] });
   const events: string[] = [];
   const worker = await startOwnedSyncWorker(home, { temporary, testHooks: {
-    wallNow: () => clock.wall, monotonicNow: () => clock.monotonic, onEvent: (event) => { events.push(event.type); },
+    wallNow: () => clock.wall, monotonicNow: () => clock.monotonic,
+    onEvent(event) {
+      events.push(event.type);
+      if (event.type === "gap") options.onGap?.();
+    },
   } });
   close = async () => {
     await worker.close();
@@ -163,18 +168,21 @@ for (const change of ["reader-identity", "device"] as const) {
         assert.deepEqual(stampFields.map(field => currentStamp[field]), stampFields.map(field => stamp[field]));
         assert.deepEqual(await readFile(ledgerPath), before);
 
+        const admission = t.mock.method(lifecycle, "assertManagedLifecycle");
         if (trigger === "full-refresh") {
           await f.advance(250);
         } else {
+          // A tick here would validate the observation before explicit admission.
           f.worker.requestRun({ ticketId, routeIds: [route.id], deadlineAt: Date.now() + 1000, requestMs: 100 });
-          await f.worker.tick();
         }
+
         const deadline = performance.now() + 5000;
         while (!f.events.includes("closed")) {
           assert.ok(performance.now() < deadline, "identity failure must join fatal worker shutdown");
           await turn();
         }
 
+        assert.equal(admission.mock.callCount(), trigger === "explicit-run" ? 1 : 0);
         assert.equal(failures.length, 1, "the selected scheduling path must actually validate identity");
         assert.ok(failures[0] instanceof Error);
         assert.match(failures[0].message, error);
@@ -317,7 +325,7 @@ test("identity maintenance waits for the owned scheduling observation and shutdo
   }
 });
 
-test("slow ticks share one read and coalesce pending wakes into one pass", async (t) => {
+test("slow ticks share one read and coalesce pending wakes into one pass", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
   const entered = gate();
   const held = f.hold();
@@ -437,7 +445,7 @@ test("a ticket wins an initial tie with a wake and the wake still runs", async (
   assert.deepEqual(states, ["running", "complete"]);
 });
 
-test("shutdown joins a pending observation and refuses all later admission", async (t) => {
+test("shutdown joins a pending observation and refuses all later admission", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
   const entered = gate();
   const held = f.hold();
@@ -549,7 +557,7 @@ test("an actual interval callback retains lifetime ownership until its read join
   }
 });
 
-test("cancellation and ticket expiry during pending admission cannot start a pass", async (t) => {
+test("cancellation and ticket expiry during pending admission cannot start a pass", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t, true);
   const held = f.hold();
   const entered = gate();
@@ -642,8 +650,16 @@ for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as
 
     const snapshot = ManagedSyncStore.prototype.snapshot;
     let injected = false;
-    t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
-      if (boundary !== "lifecycle" && !injected && f.passes() > before) {
+    const attempts: string[] = [];
+    let replayed = false;
+    const reads = t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+      if (this === f.store) return snapshot.call(this);
+
+      // The second pass starts at B. Its openRouteAttempt rejects, so
+      // another read in this pass could only be the deferred route A.
+      const pass = f.passes() - before;
+      if (pass === 2 && attempts.length === 1) replayed = true;
+      if (boundary !== "lifecycle" && ((!injected && pass === 1) || replayed)) {
         injected = true;
         if (boundary === "snapshot rejection") throw new Error("synthetic route read failure");
 
@@ -653,7 +669,6 @@ for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as
 
       return snapshot.call(this);
     });
-    const attempts: string[] = [];
     t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
       Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
     t.mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async (authorization: unknown) => {
@@ -669,7 +684,9 @@ for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as
     assert.deepEqual(attempts, []);
 
     await f.advance(250);
+    reads.mock.restore();
     assert.deepEqual(attempts, [second.id], "an independently due route must get through without replaying the failure");
+    assert.equal(replayed, false, "skip the deferred route read before admission");
     assert.deepEqual((await f.store.snapshot()).routeRetries, original);
 
     await f.store.retry(routeAuthorization(first));
@@ -679,6 +696,90 @@ for (const boundary of ["lifecycle", "snapshot expiry", "snapshot rejection"] as
     await f.worker.tick();
     assert.deepEqual(attempts.slice(2).sort(), [first.id, second.id].sort());
     assert.equal(f.events.includes("gap"), false);
+  });
+}
+
+test("unvisited discovery survives an earlier route exhausting the pass", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, false, { passMs: 100 });
+  await f.route();
+  await f.route();
+  const [slow, fresh] = Object.values((await f.store.snapshot()).routes);
+  await f.store.recordRouteRun(routeAuthorization(slow), null);
+
+  const visits: string[] = [];
+  const credentials = runtimeConfig.resolveRuntimeCredentials;
+  t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof credentials>) => {
+    const id = args[1][0].id;
+    visits.push(id);
+    if (id === slow.id) {
+      f.clock.wall += 100;
+      f.clock.monotonic += 100;
+    }
+
+    return credentials(...args);
+  });
+
+  await f.advance(250);
+  assert.deepEqual(visits, [slow.id]);
+  assert.equal((await f.store.snapshot()).routeRetries[fresh.id], undefined);
+  await f.advance(250);
+  assert.deepEqual(visits, [slow.id, fresh.id]);
+  assert.equal((await f.store.snapshot()).routeRetries[fresh.id].lastError, "runtime-credential-unavailable");
+});
+
+test("unvisited discovery survives failed lifecycle admission with a bounded delay", async (t) => {
+  const f = await fixture(t);
+  const fresh = await f.route();
+  const admission = t.mock.method(lifecycle, "assertManagedLifecycle");
+  admission.mock.mockImplementationOnce(async () => { throw new Error("synthetic lifecycle failure"); });
+
+  await f.advance(250);
+  assert.equal((await f.store.snapshot()).worker.lastError, "worker-pass-failed");
+  await f.advance(750);
+  assert.equal(admission.mock.callCount(), 1);
+  await f.advance(250);
+  assert.equal(admission.mock.callCount(), 2);
+  assert.equal((await f.store.snapshot()).routeRetries[fresh.id].lastError, "runtime-credential-unavailable");
+});
+
+for (const source of ["ticket", "background"] as const) {
+  test(`budget exhausted between healthy routes reports deadline expiry for ${source}`, async (t) => {
+    const f = await fixture(t, false, { passMs: 100 });
+    await f.route();
+    await f.route();
+    const [first, second] = Object.values((await f.store.snapshot()).routes);
+    for (const route of [first, second]) {
+      await f.store.recordRouteRun(routeAuthorization(route), null);
+    }
+
+    const visits: string[] = [];
+    t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () =>
+      Object.assign(() => ({ token: "unused" }), { unavailableRouteIds: [] }));
+    t.mock.method(reconciliation, "reconcileSyncRoutes", async ({ routeIds }: reconciliation.ReconcileOptions) => {
+      visits.push(...routeIds);
+      f.clock.wall += 100;
+      f.clock.monotonic += 100;
+      const route: reconciliation.RouteReconciliation = { routeId: routeIds[0], direction: "outbound", status: "confirmed",
+        historyReady: true, fullyReconciled: true, transferred: 0, confirmed: 0, pending: 0, blocked: 0, lastError: null };
+
+      return { routes: [route], counters: { requests: 0, requestBytes: 0, responseBytes: 0 } };
+    });
+
+    if (source === "ticket") {
+      f.worker.requestRun({ ticketId: randomUUID(), deadlineAt: Date.now() + 5000, requestMs: 100 });
+    } else {
+      f.worker.requestWake();
+    }
+
+    await f.worker.tick();
+    assert.deepEqual(visits, [first.id]);
+    assert.equal((await f.store.snapshot()).worker.lastError, "deadline-expired");
+    if (source === "ticket") {
+      const [ticket] = f.worker.status().tickets;
+      assert.equal(ticket.state, "complete");
+      assert.equal(ticket.error, "deadline-expired");
+      assert.deepEqual(ticket.routes.map(route => route.status), ["confirmed"]);
+    }
   });
 }
 
@@ -811,6 +912,57 @@ test("external retry state is observed on the next tick and durable backoff is r
   assert.equal(f.passes(), waiting + 1, "the 500ms retry is eligible on its first due tick");
 });
 
+for (const boundary of ["cancellation", "failure persistence"] as const) {
+  test(`foreground cleanup retains a periodic observation during ${boundary}`, { timeout: 15_000 }, async (t) => {
+    const f = await fixture(t);
+    const selected = await f.route();
+    const unrelated = await f.route();
+    for (const route of [selected, unrelated]) {
+      await f.store.recordRouteRun(routeAuthorization(route), null);
+    }
+
+    await f.advance(29_750);
+    const held = f.hold();
+    const entered = gate();
+    if (boundary === "cancellation") {
+      const credentials = runtimeConfig.resolveRuntimeCredentials;
+      t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async (...args: Parameters<typeof credentials>) => {
+        entered.release();
+        await held.promise;
+        return credentials(...args);
+      });
+    } else {
+      const admission = t.mock.method(lifecycle, "assertManagedLifecycle");
+      admission.mock.mockImplementationOnce(async () => { throw new Error("synthetic lifecycle failure"); });
+      const record = ManagedSyncStore.prototype.recordWorkerRun;
+      t.mock.method(ManagedSyncStore.prototype, "recordWorkerRun", async function(this: ManagedSyncStore, ...args: Parameters<typeof record>) {
+        if (args[1] === "worker-pass-failed") {
+          entered.release();
+          await held.promise;
+        }
+
+        return record.apply(this, args);
+      });
+    }
+
+    const ticketId = randomUUID();
+    f.worker.requestRun({ ticketId, routeIds: [selected.id], deadlineAt: Date.now() + 5000, requestMs: 100 });
+    await entered.promise;
+    if (boundary === "cancellation") f.worker.cancel(ticketId);
+
+    const [terminal] = f.worker.status().tickets;
+    assert.equal(terminal.state, boundary === "cancellation" ? "cancelled" : "complete");
+    assert.equal(terminal.error, boundary === "cancellation" ? null : "worker-pass-failed");
+    const observation = f.advance(250);
+    held.release();
+    await observation;
+
+    assert.deepEqual(f.worker.status().tickets, [terminal]);
+    assert.equal(f.events.includes("gap"), false);
+    assert.equal((await f.store.snapshot()).routeRetries[unrelated.id].lastError, "runtime-credential-unavailable");
+  });
+}
+
 test("one running ticket retains periodic repair without a queued sibling or another tick", { timeout: 15_000 }, async (t) => {
   const f = await fixture(t);
   const selected = await f.route();
@@ -903,7 +1055,7 @@ test("periodic repair reaches an unrelated caught-up route while foreground tick
   assert.ok(f.worker.status().tickets.every(ticket => ticket.state === "complete"));
 });
 
-test("route removal during queued admission prevents stale route work", async (t) => {
+test("route removal during queued admission prevents stale route work", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t, true);
   const route = await f.route();
   const held = f.hold();
@@ -940,6 +1092,17 @@ for (const event of ["wall-forward", "wall-backward", "monotonic-gap", "suspend-
     assert.equal(f.passes(), before + 1);
   });
 }
+
+test("a throwing gap observer stops the worker within the interval callback", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, false, { onGap() { throw new Error("synthetic gap hook failure"); } });
+  const before = f.passes();
+  f.clock.wall += 3000;
+  t.mock.timers.tick(250);
+  assert.equal(f.worker.status().processState, "stopping");
+  await f.worker.close();
+  assert.equal(f.passes(), before);
+  assert.ok(f.events.includes("closed"));
+});
 
 test("retry hints preserve route backoff, blocked revisions and terminal history bypass", async (t) => {
   const f = await fixture(t, true);

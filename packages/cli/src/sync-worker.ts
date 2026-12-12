@@ -23,7 +23,7 @@ export interface WorkerRunRequest {
 
 interface BackgroundRequest {
   kind: "full" | "retry";
-  due?: Map<string, string>;
+  workByRoute?: Map<string, string>;
 }
 
 interface RunTicket extends WorkerRunRequest {
@@ -116,6 +116,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   let backgroundRequested: BackgroundRequest | undefined = options.temporary ? undefined : { kind: "full" };
   let nextBackgroundRoute: string | undefined;
   let observationRequested = false;
+  let servingTicket = false;
   let controlOrigin = "";
   const wallNow = options.testHooks?.wallNow ?? Date.now;
   const monotonicNow = options.testHooks?.monotonicNow ?? (() => performance.now());
@@ -123,7 +124,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   let lastMonotonic = monotonicNow();
   let lastBackgroundPass = lastMonotonic;
   const failedAttempts = new Map<string, { work: string; until: number }>();
-  let unrecordedRoutes = new Map<string, number>();
+  const attemptedRevisions = new Map<string, number>();
   const controlToken = randomBytes(32).toString("base64url");
   const control = http.createServer({ maxHeaderSize: 8192, requestTimeout: 5000, headersTimeout: 5000, keepAliveTimeout: 1 }, (request, response) => {
     void handleControl(request, response);
@@ -303,6 +304,9 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       const background = ticket ? undefined : backgroundRequested;
       if (!ticket) backgroundRequested = undefined;
 
+      // Ticket status can become terminal before cancellation or failure
+      // bookkeeping settles. Ticks must still observe that foreground flight.
+      servingTicket = !!ticket;
       try {
         await runPass(ticket, background);
       } catch {
@@ -314,6 +318,8 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         // Failure persistence belongs to the drain. If it fails too, stop the worker.
         await store.recordWorkerRun(Date.now(), "worker-pass-failed");
         if (!ticket) lastBackgroundPass = monotonicNow();
+      } finally {
+        servingTicket = false;
       }
 
       expireTickets(Date.now());
@@ -339,7 +345,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
   async function runPass(ticket: RunTicket | undefined, background: BackgroundRequest | undefined) {
     const ledger = await assertManagedLifecycle(home).catch(error => {
-      for (const [id, work] of background?.due ?? []) deferRetry(id, work);
+      for (const [id, work] of background?.workByRoute ?? []) deferRetry(id, work);
 
       throw error;
     });
@@ -372,11 +378,11 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     if (ticket) {
       ticket.state = "running";
     } else {
-      syncUnrecordedRoutes(ledger);
+      pruneSchedulingHints(ledger);
     }
 
     const deadlineAt = Math.min(ticket?.deadlineAt ?? Date.now() + config.timings.passMs, Date.now() + config.timings.passMs);
-    let backgroundFailed = false;
+    let backgroundError: string | null = null;
 
     function recordFailure(routeId: string, observed: SyncLedger, observedAt: number) {
       if (closing || ticket?.controller.signal.aborted) return;
@@ -384,7 +390,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       if (ticket) {
         ticket.error = Date.now() >= deadlineAt ? "deadline-expired" : "worker-pass-failed";
       } else {
-        backgroundFailed = true;
+        backgroundError = "worker-pass-failed";
         deferRetry(routeId, retryWorkKey(observed, routeId, observedAt));
       }
     }
@@ -398,7 +404,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       if (beforeRead >= deadlineAt) {
         if (index === 0) recordFailure(routeId, ledger, beforeRead);
         else if (ticket) ticket.error = "deadline-expired";
-        else backgroundFailed = true;
+        else backgroundError ??= "deadline-expired";
 
         break;
       }
@@ -406,6 +412,10 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       // The slow route may be last in a rotated scan. Its successor wraps
       // to the start of that scan, which may differ from ledger order.
       if (!ticket) nextBackgroundRoute = routeIds[(index + 1) % routeIds.length];
+
+      // Skip unchanged failures before repeating a potentially slow read.
+      // This hint can only defer work. Admission still needs a fresh snapshot.
+      if (background?.kind === "retry" && isDeferred(ledger, routeId, beforeRead)) continue;
 
       const latest = await store.snapshot().catch(error => {
         recordFailure(routeId, ledger, beforeRead);
@@ -432,9 +442,11 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
       if (!isRouteDue(latest, route, attemptedAt)) continue;
 
-      if (background?.kind === "retry" && failedAttempts.has(routeId) && isDeferred(routeId, retryWorkKey(latest, routeId, attemptedAt))) {
-        continue;
-      }
+      if (background?.kind === "retry" && isDeferred(latest, routeId, attemptedAt)) continue;
+
+      // A scan can stop before it reaches a new route. Consume discovery
+      // only when that revision actually gets a background attempt.
+      if (!ticket && !latest.routeRetries[routeId]) attemptedRevisions.set(routeId, route.revision);
 
       try {
         const outcome = await runRoute(latest, routeId, ticket, deadlineAt, config.timings);
@@ -445,7 +457,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       }
     }
 
-    await store.recordWorkerRun(Date.now(), backgroundFailed ? "worker-pass-failed" : ticket?.error ?? null);
+    await store.recordWorkerRun(Date.now(), backgroundError ?? ticket?.error ?? null);
     if (!ticket) {
       // No foreground ticket can postpone periodic custody checks.
       lastBackgroundPass = monotonicNow();
@@ -466,7 +478,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
     if (credentials.unavailableRouteIds.includes(routeId)) {
       await store.recordRouteRun(routeAuthorization(route), "runtime-credential-unavailable", true);
-      unrecordedRoutes.delete(routeId);
+      attemptedRevisions.delete(routeId);
       failedAttempts.delete(routeId);
       if (ticket) ticket.error = "runtime-credential-unavailable";
 
@@ -490,7 +502,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       const routeResult = result.routes[0];
       if (routeResult && routeResult.status !== "aborted" && !signal.aborted) {
         await store.recordRouteRun(routeAuthorization(route), routeResult.lastError, routeResult.status === "blocked");
-        unrecordedRoutes.delete(routeId);
+        attemptedRevisions.delete(routeId);
         failedAttempts.delete(routeId);
         recorded = true;
       }
@@ -512,39 +524,23 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     return recorded ? "recorded" : "failed";
   }
 
-  // An aborted first attempt may leave no retry record. Discover that revision
-  // once, then let explicit wakes, durable deadlines and periodic repair drive it.
-  function syncUnrecordedRoutes(ledger: SyncLedger) {
+  function pruneSchedulingHints(ledger: SyncLedger) {
     const now = monotonicNow();
     for (const [id, failure] of failedAttempts) {
       if (now >= failure.until || !ledger.routes[id]) failedAttempts.delete(id);
     }
 
-    const current = new Map<string, number>();
-    let discovered = false;
-    for (const route of Object.values(ledger.routes)) {
-      if (ledger.routeRetries[route.id] || (route.state !== "active" && route.state !== "reconnecting")) {
-        continue;
+    for (const [id, revision] of attemptedRevisions) {
+      const route = ledger.routes[id];
+      if (!route || route.revision !== revision || ledger.routeRetries[id] || (route.state !== "active" && route.state !== "reconnecting")) {
+        attemptedRevisions.delete(id);
       }
-
-      current.set(route.id, route.revision);
-      if (unrecordedRoutes.get(route.id) !== route.revision) discovered = true;
     }
-
-    unrecordedRoutes = current;
-    return discovered;
   }
 
-  function isDeferred(routeId: string, work: string) {
+  function isDeferred(ledger: SyncLedger, routeId: string, now: number) {
     const failure = failedAttempts.get(routeId);
-    if (!failure) return false;
-
-    if (monotonicNow() < failure.until && failure.work === work) {
-      return true;
-    }
-
-    failedAttempts.delete(routeId);
-    return false;
+    return !!failure && monotonicNow() < failure.until && failure.work === retryWorkKey(ledger, routeId, now);
   }
 
   async function observeSchedule() {
@@ -565,18 +561,21 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
       const reconcileMs = ledger.runtime?.config.timings.reconcileMs ?? defaultRuntimeConfig().timings.reconcileMs;
       const now = Date.now();
-      const discovered = syncUnrecordedRoutes(ledger);
-      const due = new Map<string, string>();
-      for (const id of Object.keys(ledger.routes)) {
-        if (!isWorkerRetryDue(ledger, id, now)) continue;
+      pruneSchedulingHints(ledger);
+      const workByRoute = new Map<string, string>();
+      for (const route of Object.values(ledger.routes)) {
+        if (route.state !== "active" && route.state !== "reconnecting") continue;
 
-        const work = retryWorkKey(ledger, id, now);
-        if (!isDeferred(id, work)) due.set(id, work);
+        const id = route.id;
+        const discovered = !ledger.routeRetries[id] && attemptedRevisions.get(id) !== route.revision;
+        if (!discovered && !isWorkerRetryDue(ledger, id, now)) continue;
+
+        if (!isDeferred(ledger, id, now)) workByRoute.set(id, retryWorkKey(ledger, id, now));
       }
 
       const periodic = monotonicNow() - lastBackgroundPass >= reconcileMs;
-      if (periodic || backgroundRequested || discovered || due.size) {
-        backgroundRequested = { kind: periodic || backgroundRequested?.kind === "full" ? "full" : "retry", due };
+      if (periodic || backgroundRequested || workByRoute.size) {
+        backgroundRequested = { kind: periodic || backgroundRequested?.kind === "full" ? "full" : "retry", workByRoute };
       }
     } catch {
       // An unsafe snapshot must close the worker without writing failure bookkeeping.
@@ -595,13 +594,19 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     lastWall = wall;
     lastMonotonic = monotonic;
     if (gap && !options.temporary) {
-      options.testHooks?.onEvent?.({ type: "gap", processId: ownership.owner.token });
+      try {
+        options.testHooks?.onEvent?.({ type: "gap", processId: ownership.owner.token });
+      } catch {
+        fatalStop();
+        return draining ?? Promise.resolve();
+      }
+
       backgroundRequested = { ...backgroundRequested, kind: "full" };
     }
 
     // Even successive single-ticket drains can occupy every tick. Retain one
     // observation after foreground work without chaining reads on an idle flight.
-    if (!draining || [...tickets.values()].some(ticket => ticket.state === "queued" || ticket.state === "running")) {
+    if (!draining || servingTicket || [...tickets.values()].some(ticket => ticket.state === "queued")) {
       observationRequested = true;
     }
 
