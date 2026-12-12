@@ -290,7 +290,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
       }
 
       // Alternate when both kinds of work stay ready.
-      const ticket = !backgroundRequested || lastWasBackground
+      const ticket: RunTicket | undefined = !backgroundRequested || lastWasBackground
         ? [...tickets.values()].find((entry) => entry.state === "queued")
         : undefined;
       if (!ticket && !backgroundRequested) {
