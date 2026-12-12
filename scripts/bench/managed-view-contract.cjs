@@ -368,6 +368,37 @@ for (const sourceKind of ['backend', 'read-only source']) {
   });
 }
 
+test('a pooled ledger cannot be changed through a neighbouring buffer between reads', async (t) => {
+  const f = await fixture(t, 'backend');
+  const read = ledgerReader.readManagedLedgerBytes;
+  let neighbour;
+  t.mock.method(ledgerReader, 'readManagedLedgerBytes', async (...args) => {
+    const bytes = await read(...args);
+    if (neighbour) return bytes;
+
+    // Force two disjoint slices of one backing store independent of Node's pool cursor.
+    const slab = Buffer.alloc(bytes.length + 8);
+    neighbour = slab.subarray(0, 8);
+    bytes.copy(slab, 8);
+    return slab.subarray(8);
+  });
+
+  await f.source.withReadView(async (view) => {
+    await view.listDocuments();
+    const filename = path.join(f.home, 'sync', 'ledger.json');
+    const ledger = JSON.parse(await readFile(filename, 'utf8'));
+    ledger.records[canonicalKey(ledger.inboxId, 'original')].localId = 'renamedx';
+    const changed = Buffer.from(JSON.stringify(ledger) + '\n');
+    const shared = Buffer.from(neighbour.buffer, 8);
+    assert.equal(shared.length, changed.length);
+    changed.copy(shared);
+    await writeFile(filename, changed);
+
+    assert.equal(await view.getDocument('original'), null, 'a shared allocation must not forge an equality hit');
+    assert.equal((await view.getDocument('renamedx')).metadata.id, 'renamedx');
+  });
+});
+
 test('a validated private handle stays open until its caller closes it', async (t) => {
   const { openPrivateFile } = require(path.join(dist, 'sync-files.js'));
   const f = await fixture(t, 'backend');

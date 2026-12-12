@@ -24,6 +24,13 @@ test('escaped methods retain neither checked ledger nor ledger buffers after suc
     title: 'Retention', type: 'report', sourceFileName: 'retention.html' }, 'original');
   const parse = ledgerModule.parseLedger;
   const readBytes = ledgerReader.readManagedLedgerBytes;
+  const verify = store.parseVerifiedLedger;
+  const witnesses = [];
+  store.parseVerifiedLedger = function (bytes) {
+    assert.equal(bytes.buffer.byteLength, bytes.byteLength, 'the cache witness has isolated backing storage');
+    witnesses.push(new WeakRef(bytes));
+    return verify.call(this, bytes);
+  };
   const ledgers = [];
   const buffers = [];
   ledgerModule.parseLedger = (...args) => {
@@ -54,10 +61,12 @@ test('escaped methods retain neither checked ledger nor ledger buffers after suc
       else await assert.rejects(operation, (error) => error === reason);
     }
   } finally {
+    store.parseVerifiedLedger = verify;
     ledgerModule.parseLedger = parse;
     ledgerReader.readManagedLedgerBytes = readBytes;
   }
 
+  assert.equal(witnesses.length, 3);
   assert.equal(ledgers.length, 3, 'one new private checked ledger for each callback');
   assert.equal(buffers.length, 6, 'every read still obtains complete current bytes');
   for (const view of retained) {
@@ -71,6 +80,7 @@ test('escaped methods retain neither checked ledger nor ledger buffers after suc
     global.gc();
   }
 
+  assert(witnesses.every((reference) => reference.deref() === undefined), 'escaped views released every equality witness');
   assert(ledgers.every((reference) => reference.deref() === undefined), 'escaped views released every parsed ledger');
   assert(buffers.every((reference) => reference.deref() === undefined), 'escaped views released every ledger buffer');
   assert.equal(retained.length, 3, 'views remain strongly retained during the disposal assertions');
