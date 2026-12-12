@@ -14,11 +14,38 @@ The full ranges for direct help and version did not overlap between variants. Th
 
 **Ordinary command cost.** Direct `list --json` elapsed ranges overlapped, but median CPU rose from 99.43 to 104.17 ms on Node 20 (+4.8%) and from 96.67 to 100.47 ms on Node 24 (+3.9%). The earlier [d6e6cd4](https://github.com/deveshsangwan/html-inbox/commit/d6e6cd4327d24d471d80bdfecec048558e566dbe) comparison against [55b492f](https://github.com/deveshsangwan/html-inbox/commit/55b492f476e4674049218ca4b563ef2ec53faf02) showed +4.5% and +4.1% respectively. Treat this as a repeatable cost for this workload. The earlier private raw JSONL hashes were `1534fa0060b043d5c1d88d845aa2a6ebdb4a536af30cd15cba7d392c1a796319` and `5ad82c334ef8862197590ba45f980244c9b2cbf56d66a9f58c644f0da5226636`. The linked archive contains the later run only.
 
-**Launcher limits.** Offline npm and npx help/version elapsed medians fell by 10.4–13.8%. The baseline used a dedicated consumer. The candidate reused the installed hub consumer, with a different directory depth, package name and manifest formatting. Both installs ran offline, with the candidate inheriting `npm_config_offline=true`. Small differences in launcher peak RSS cannot be attributed to the CLI alone. The npm and npx SHA256s identify their entry scripts only. Their recorded versions were 10.8.2 on Node 20 and 11.17.0 on Node 24.
+**Launcher limits.** Offline npm and npx help/version elapsed medians fell by 10.4–13.8%. The baseline used a dedicated consumer. The candidate reused the installed hub consumer, with a different directory depth, package name and manifest formatting. Both installs ran offline, with the candidate inheriting `npm_config_offline=true`. Small differences in launcher peak RSS cannot be attributed to the CLI alone. Use the version strings in each `environment.json` to distinguish npm 10.8.2 on Node 20 from 11.17.0 on Node 24. The npm and npx digests in that file and `runtime-inputs.json` cover their entry scripts only. Both npm distributions shipped identical entry scripts.
 
 ## Reproduce the comparison
 
-Build each pin in a clean checkout with its frozen dependencies, Node 24.19.0, tsc-rs 0.7.0 and ncc 0.44.1. Run `npm pack --foreground-scripts --ignore-scripts=false` in each checkout's `packages/cli`. Install each resulting tarball with `npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false /absolute/path/to/archive.tgz` in a separate empty consumer with a private package.json. Use those consumer directories and a fresh output path per runtime. Run the candidate's driver with Python 3.11 or later on Linux, once per absolute Node executable path.
+Build each pin in a clean checkout with its frozen dependencies, Node 24.19.0, tsc-rs 0.7.0 and ncc 0.44.1. Run `npm pack --foreground-scripts --ignore-scripts=false` in each checkout's `packages/cli`.
+
+The recorded run used two different consumer layouts. To reproduce them, use a fresh private temporary directory and the candidate checkout. Set `BASE_TGZ` and `CANDIDATE_TGZ` to the absolute paths of the freshly packed tarballs. With Node 24.19.0 and its npm on PATH, run from the candidate checkout.
+
+```sh
+BASE_ROOT=$(mktemp -d) || exit 1
+BASE_CONSUMER="$BASE_ROOT/baseline-a-consumer"
+QUALIFICATION="$PWD/artifacts/93/47b38db-qualification-v1"
+CANDIDATE_CONSUMER="$QUALIFICATION/installed-hub-consumer"
+(
+  set -eu
+  mkdir "$BASE_CONSUMER" "$BASE_ROOT/baseline-a-pack"
+  mkdir -p "$PWD/artifacts/93"
+  mkdir "$QUALIFICATION"
+  mkdir "$QUALIFICATION/pack" "$CANDIDATE_CONSUMER"
+  cp "$BASE_TGZ" "$BASE_ROOT/baseline-a-pack/html-inbox-0.6.3.tgz"
+  cp "$CANDIDATE_TGZ" "$QUALIFICATION/pack/html-inbox-0.6.3.tgz"
+  export npm_config_offline=true
+  cd "$BASE_CONSUMER"
+  printf '%s\n' '{"name":"baseline-consumer","private":true}' > package.json
+  npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false "$BASE_ROOT/baseline-a-pack/html-inbox-0.6.3.tgz"
+  cd "$CANDIDATE_CONSUMER"
+  printf '{\n  "name": "html-inbox-installed-hub-consumer",\n  "private": true\n}\n' > package.json
+  npm install --ignore-scripts --no-audit --no-fund --package-lock=false "$QUALIFICATION/pack/html-inbox-0.6.3.tgz"
+)
+```
+
+The original baseline lived directly under the private `/tmp` mount. The candidate reused the installation from the installed hub UI tests. The commands above add a temporary parent for isolation and recreate the candidate layout without running those tests. The raw rows preserve the original working directories. After both installs succeed, run the [measured driver](https://github.com/deveshsangwan/html-inbox/blob/47b38dbf933d3a7eef85e43ab823f1956dd531c3/scripts/bench/startup.py) with Python 3.11 or later on Linux. Set `NODE` to the absolute executable path for each runtime and `OUT` to a fresh directory name each time.
 
 ```sh
 python3 -I scripts/bench/startup.py --base "$BASE_CONSUMER" --candidate "$CANDIDATE_CONSUMER" \
@@ -26,12 +53,16 @@ python3 -I scripts/bench/startup.py --base "$BASE_CONSUMER" --candidate "$CANDID
   --node "$NODE" --launchers direct,npm,npx --samples 20 --out "$OUT"
 ```
 
-The runner alternated variant order, validated two warmups per variant and cell, then kept 20 observations each. Stdout, stderr and exit status matched. The selected success metric was median direct elapsed time for help and version. The other operations were no arguments, invalid `--version --json` and `list --json` against an empty library.
+The runner alternated variant order, validated two warmups per variant and cell, then kept 20 observations each. Stdout, stderr and exit status matched.
+
+The `children_reaped` field records a successful return through `wait4` for each direct child. It does not count surviving descendants or establish their CPU cost. The runner signals the process group before reaping its leader. The separate outer join is recorded in `quiescence.json`.
+
+The selected success metric was median direct elapsed time for help and version. The other operations were no arguments, invalid `--version --json` and `list --json` against an empty library.
 
 ## Installed controls
 
 The receipt under `candidate/artifacts/93/47b38db-qualification-v1/` records 14 steps and 23 passing checks. It includes installed smokes on both runtimes, three source and three installed hub UI cases on Node 24, stale chunk checks and two expected hub failures. The private dist restoration compared paths, kinds, bytes, link targets, modes and modification times. It excludes inode and ctime. The outer supervisor recorded its process join and unchanged host outputs in `quiescence.json`.
 
-The committed [cancellation test](../../../../hub-fixture-cancellation-browser.test.mjs) exercises pending source preparation. Three supplemental Node 24 probes on `d6e6cd4` simulated a pending hub, a late browser launch and a late rejection. Those probes were private and are outside the archive. The hub fixture is unchanged between the two December measurements.
+At the measured revision the [cancellation test](https://github.com/deveshsangwan/html-inbox/blob/47b38dbf933d3a7eef85e43ab823f1956dd531c3/scripts/hub-fixture-cancellation-browser.test.mjs) exercised pending source preparation. The [current test](../../../../hub-fixture-cancellation-browser.test.mjs) also covers hub and browser acquisition and late rejection. Three supplemental Node 24 probes on `d6e6cd4` simulated a pending hub, a late browser launch and a late rejection. Those probes were private and are outside the archive. The hub fixture is unchanged between the two December measurements.
 
 Two additional negative controls used a separate copy of the candidate archive. Only the foreground viewer received an exit handler that wrote a diagnostic and set exit code 23 after shutdown. Both package smokes rejected the abnormal exit, preserved native exit and close results and retained the fixture. See `viewer-fault-*.log`. The timed installations used the original archives, with fingerprints verified again after timing.

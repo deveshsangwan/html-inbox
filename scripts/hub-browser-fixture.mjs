@@ -19,7 +19,10 @@ after(() => {
   }
 });
 
-export function createHubBrowserFixture(t, prefix, name, createSources) {
+export function createHubBrowserFixture(t, prefix, name, createSources, {
+  start = startFixtureHub,
+  browserType = chromium,
+} = {}) {
   let root;
   let browser;
   let hub;
@@ -45,10 +48,10 @@ export function createHubBrowserFixture(t, prefix, name, createSources) {
     ensureActive();
     const sources = await createSources(root);
     ensureActive();
-    hub = await startFixtureHub(root, { schemaVersion: 1, name, sources }, (started) => { hub = started; }, ensureActive);
+    hub = await start(root, { schemaVersion: 1, name, sources }, (started) => { hub = started; }, ensureActive);
 
     ensureActive();
-    browser = await chromium.launch({ executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE || undefined, timeout: 15_000 });
+    browser = await browserType.launch({ executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE || undefined, timeout: 15_000 });
     ensureActive();
 
     return { root, sources, origin: hub.urls[0], browser };

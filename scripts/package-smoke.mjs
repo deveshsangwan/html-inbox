@@ -427,7 +427,10 @@ Module._load = function (request, ...args) {
   try {
     await viewer?.close();
   } catch (error) {
-    cleanupFailures.push(error);
+    // A second close joins the original promise and can return the same failure.
+    if (error !== primaryFailure) {
+      cleanupFailures.push(error);
+    }
     shouldRetainFixture = true;
   }
 
@@ -461,8 +464,7 @@ Module._load = function (request, ...args) {
   }
 
   if (cleanupFailures.length > 0) {
-    const failures = [primaryFailure, ...cleanupFailures]
-      .filter((error, index, all) => error && all.indexOf(error) === index);
+    const failures = primaryFailure ? [primaryFailure, ...cleanupFailures] : cleanupFailures;
     throw new AggregateError(failures,
       `Installed package smoke cleanup failed${isFixtureKept ? `; fixture retained at ${temporaryRoot}` : ""}`);
   }

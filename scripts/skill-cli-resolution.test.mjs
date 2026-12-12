@@ -18,6 +18,7 @@ const shells = process.platform === "win32"
   : ["/bin/bash", ...await access("/bin/zsh").then(() => ["/bin/zsh"]).catch(() => [])];
 
 test("Windows registry smoke preserves a failed native status even when stdout reports running", { skip: !powershellPath }, async (t) => {
+  // Keep the Windows-only helper separate while #113 changes the shared selector imports.
   const { readRegistryResolution } = await import("./skill-cli-fixtures.mjs");
   const fixture = await createExecutables(t, { version: "0.5.0" });
   const registryResolution = await readRegistryResolution(fixture.cwd);
