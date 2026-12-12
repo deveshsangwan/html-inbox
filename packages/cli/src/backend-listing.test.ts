@@ -6,6 +6,26 @@ import { setImmediate } from "node:timers/promises";
 import { LocalDocumentBackend } from "./backend";
 import { temporaryHome } from "./test-fixtures";
 
+// Leave time before the outer test timeout to release gates and join the workers.
+async function waitForGate<T>(pending: Promise<T>, signal: AbortSignal) {
+  signal.throwIfAborted();
+
+  let onAbort = () => {};
+  let timer: NodeJS.Timeout | undefined;
+  const interrupted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => reject(new Error("Listing test gate did not open")), 5_000);
+  });
+
+  try {
+    return await Promise.race([pending, interrupted]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 async function seed(home: string, count: number) {
   const metadata = [];
 
@@ -110,7 +130,7 @@ test("ordinary listings share a read limit across instances and keep enumeration
   const backends = Array.from({ length: listingCount }, () => new LocalDocumentBackend(home));
   const listings = backends.map((backend) => backend.listDocuments());
   try {
-    const results = await Promise.all(listings);
+    const results = await waitForGate(Promise.all(listings), t.signal);
 
     for (const result of results) {
       assert.deepEqual(result, expected);
@@ -139,6 +159,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   const readFile = fs.readFile;
   const lstat = fs.lstat;
   const heldReads: Array<(error?: Error) => void> = [];
+  let isHoldingReads = true;
   let failingReads = 0;
   let activeFailingReads = 0;
   let healthyAdmissions = 0;
@@ -216,7 +237,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
         const bytes = await readFile(...args);
 
         // Only the first eight reads are held; later ones would come from a worker that ignored the failure.
-        if (heldReads.length < 8) {
+        if (isHoldingReads && heldReads.length < 8) {
           const error = await new Promise<Error | undefined>((resolve) => {
             heldReads.push(resolve);
 
@@ -249,14 +270,15 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   let activeFailingReadsAtSettlement = -1;
   const failing = new LocalDocumentBackend(failingHome).listDocuments().then(() => undefined, (error: unknown) => error)
     .finally(() => { activeFailingReadsAtSettlement = activeFailingReads; });
-  await eightHeld;
-
   let isHealthySettled = false;
   const pending: Promise<unknown>[] = [failing];
+
   try {
+    await waitForGate(eightHeld, t.signal);
+
     const healthy = new LocalDocumentBackend(healthyHome).listDocuments().finally(() => { isHealthySettled = true; });
     pending.push(healthy);
-    await healthyEnumerated;
+    await waitForGate(healthyEnumerated, t.signal);
     await setImmediate();
     assert.equal(healthyAdmissions, 0, "the second listing waits while the first holds all eight permits");
     assert.equal(isHealthySettled, false);
@@ -294,13 +316,14 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     isCountingAdmissions = true;
     const concurrent = [0, 1].map(() => new LocalDocumentBackend(healthyHome).listDocuments());
     pending.push(...concurrent);
-    await bothEnumerated;
+    await waitForGate(bothEnumerated, t.signal);
     await setImmediate();
     assert.equal(admittedRecords, 8);
 
     releaseAdmissions();
     assert.deepEqual(await Promise.all(concurrent), [expected, expected]);
   } finally {
+    isHoldingReads = false;
     releaseHealthyWorkers();
     releaseEnumerations();
     releaseAdmissions();
@@ -325,6 +348,7 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   const readdir = fs.readdir;
   const readFile = fs.readFile;
   const heldReads: Array<() => void> = [];
+  let isHoldingReads = true;
   const enumerationSignals = new Map<string, () => void>();
   const lstat = fs.lstat;
   const waitingRecords = new Map([
@@ -365,7 +389,7 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
     const bytes = await readFile(...args);
     const file = String(args[0]);
 
-    if (file.startsWith(holdingDocuments + path.sep) && file.endsWith("metadata.json")) {
+    if (isHoldingReads && file.startsWith(holdingDocuments + path.sep) && file.endsWith("metadata.json")) {
       await new Promise<void>((resolve) => {
         heldReads.push(resolve);
 
@@ -386,26 +410,28 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
     const listing = new LocalDocumentBackend(home).listDocuments();
 
     pending.push(listing);
-    await enumerated;
+    await waitForGate(enumerated, t.signal);
     await setImmediate();
     return { listing };
   };
 
-  await eightHeld;
   try {
+    await waitForGate(eightHeld, t.signal);
+
     const first = await startWaitingListing(firstHome);
     const second = await startWaitingListing(secondHome);
 
     // One permit circulates: every waiter of the earlier listing is served before any waiter of the later one.
     assert.deepEqual(admissions, []);
     heldReads[0]();
-    await firstAdmission;
+    await waitForGate(firstAdmission, t.signal);
     assert.deepEqual(admissions, ["first"]);
 
     releaseAdmission();
     assert.deepEqual(await Promise.all([first.listing, second.listing]), [firstExpected, secondExpected]);
     assert.deepEqual(admissions, ["first", "second"]);
   } finally {
+    isHoldingReads = false;
     releaseAdmission();
     for (const release of heldReads) {
       release();
@@ -497,7 +523,7 @@ for (const code of ["EACCES", "ENOENT"]) {
       .finally(() => { hasSettled = true; });
 
     try {
-      await failureStarted;
+      await waitForGate(failureStarted, t.signal);
       await setImmediate();
       assert.equal(hasSettled, false);
       assert.deepEqual(warnings, []);

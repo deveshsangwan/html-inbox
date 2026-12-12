@@ -19,6 +19,15 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def runtime_version(executable, major):
+    version = subprocess.check_output([executable, '--version'], env={'PATH': os.environ['PATH']},
+                                      text=True, timeout=10).strip()
+    if not version.startswith(f'v{major}.'):
+        raise ValueError(f'Expected Node {major} at {executable}, found {version}')
+
+    return version
+
+
 def backend_variants(candidate):
     baseline = subprocess.check_output(['git', 'show', f'{BASE}:packages/cli/src/backend.ts'], cwd=REPO)
     variants = {'base': baseline}
@@ -93,6 +102,13 @@ def main():
     if REPO / 'packages/cli' in out.parents:
         parser.error('--out must be outside packages/cli')
 
+    versions = {'node20': runtime_version(args.node20, 20), 'node24': runtime_version(args.node24, 24)}
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+    status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all', '--',
+                                      'packages/cli/src', 'packages/cli/package.json', 'packages/cli/tsconfig.json',
+                                      'tsconfig.base.json', 'pnpm-lock.yaml', 'scripts/bench/listing.py',
+                                      'scripts/bench/listing.cjs', 'scripts/bench/workload.cjs'], cwd=REPO, text=True)
+
     out.mkdir(parents=True, exist_ok=False)
     builds = build_variants(out)
     hashes = {}
@@ -100,7 +116,8 @@ def main():
     fixture_root = Path(tempfile.mkdtemp(prefix='listing-fixtures-', dir=out))
     try:
         seeder = prepare_seeder(fixture_root, out)
-        environment = {'base': BASE, 'candidate_diff': subprocess.check_output(['git', 'diff', '--', 'packages/cli/src/backend.ts'], cwd=REPO, text=True),
+        environment = {'base': BASE, 'candidate_commit': revision, 'input_status': status, 'runtimes': versions,
+                       'candidate_diff': subprocess.check_output(['git', 'diff', '--', 'packages/cli/src/backend.ts'], cwd=REPO, text=True),
                        'build_node': subprocess.check_output(['node', '--version'], text=True).strip(),
                        'kernel': subprocess.check_output(['uname', '-a'], text=True).strip(),
                        'filesystem': subprocess.check_output(['df', '-T', str(fixture_root)], text=True),
@@ -114,7 +131,7 @@ def main():
                    'HTML_INBOX_HOME': str(home), 'HTML_INBOX_CATALOG_HOME': str(fixture_root / 'catalog')}
             subprocess.run([args.node24, str(seeder), 'seed', str(home), str(count), '10240', '1'], env=env, check=True, timeout=180)
 
-            for node in [args.node20, args.node24]:
+            for node, version in [(args.node20, versions['node20']), (args.node24, versions['node24'])]:
                 for mode in ['direct1', 'direct4', 'http4']:
                     for sample in range(args.samples):
                         variants = ['base', '8', '32']
@@ -134,6 +151,9 @@ def main():
                                 raise RuntimeError(result.stderr)
 
                             measured = json.loads(result.stdout)
+                            if measured['node'] != version:
+                                raise ValueError(f'Runtime changed from {version} to {measured["node"]}')
+
                             key = (count, mode)
                             if key in hashes and hashes[key] != measured['output_hash']:
                                 raise ValueError(f'Output changed for {count} records in {mode} on {node} ({variant})')
