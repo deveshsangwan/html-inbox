@@ -5,7 +5,7 @@ import { readBoundedFile } from "./bounded-file";
 import { type DocumentMetadata, type DocumentSource, type DocumentReadView, type StoredDocument, isSafeDocumentId, parseDocumentMetadata } from "./documents";
 import { checkCanonicalDirectory as checkDirectory, checkRegularFile, isOwnedRegularFile } from "./local-storage-checks";
 import { assertUuidV4 } from "./validation";
-import { withDocumentReadView } from "./document-read-view";
+import { withLocalDocumentReadView } from "./local-document-read-view";
 import { ManagedSyncStore } from "./sync-store";
 
 export interface LocalDocumentLocation {
@@ -42,21 +42,11 @@ export class LocalDocumentSource implements DocumentSource {
   }
 
   async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    // An already-cancelled operation must not start identity or enrollment I/O that could replace the caller's reason.
-    signal?.throwIfAborted();
-
-    const read = (managed?: DocumentReadView) => withDocumentReadView({
+    return withLocalDocumentReadView(this.location.home, (managed) => ({
       listDocuments: () => this.listCurrentDocuments(managed),
       getDocumentMetadata: (id) => this.readCurrentMetadata(id, managed),
       getDocument: (id) => this.readCurrentDocument(id, managed),
-    }, operation, signal);
-
-    if (await ManagedSyncStore.isEnrolled(this.location.home)) {
-      // This scope owns cancellation, so an admitted read still finishes through the private store scope.
-      return new ManagedSyncStore(this.location.home).withReadView(read, undefined, this.maximumDocumentBytes);
-    }
-
-    return read();
+    }), operation, signal, this.maximumDocumentBytes);
   }
 
   async listDocuments(): Promise<DocumentMetadata[]> {

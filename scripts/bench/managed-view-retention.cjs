@@ -48,7 +48,7 @@ test('escaped methods retain neither checked ledger nor ledger buffers after suc
         await view.getDocumentMetadata('original');
         if (outcome === 'failure') throw reason;
         if (outcome === 'cancel') controller.abort(reason);
-      }, controller.signal);
+      }, { signal: controller.signal });
 
       if (outcome === 'success') await operation;
       else await assert.rejects(operation, (error) => error === reason);

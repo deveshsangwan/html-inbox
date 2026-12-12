@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { ManagedSyncStore } from "./sync-store";
 import { parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, DeleteResult, DocumentBackend, DocumentMetadata, isSafeDocumentId, PublishInput, StoredDocument, type DocumentReadView } from "./documents";
-import { withDocumentReadView } from "./document-read-view";
+import { withLocalDocumentReadView } from "./local-document-read-view";
 import { deleteStoredDocument } from "./document-deletion";
 import {
   ensurePrivateDirectory,
@@ -15,6 +15,30 @@ import {
 } from "./private-storage";
 
 export const DEFAULT_PORT = 3217;
+
+const LISTING_READ_LIMIT = 8;
+let activeListingReads = 0;
+const waitingListingReads: Array<() => void> = [];
+
+async function acquireListingRead(): Promise<void> {
+  if (activeListingReads < LISTING_READ_LIMIT) {
+    activeListingReads += 1;
+    return;
+  }
+
+  await new Promise<void>((resolve) => waitingListingReads.push(resolve));
+}
+
+function releaseListingRead(): void {
+  const next = waitingListingReads.shift();
+
+  if (next) {
+    next();
+    return;
+  }
+
+  activeListingReads -= 1;
+}
 
 export function getInboxHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.HTML_INBOX_HOME
@@ -78,30 +102,18 @@ export class LocalDocumentBackend implements DocumentBackend {
   }
 
   async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    // An already-cancelled operation must not start enrollment I/O that could replace the caller's reason.
-    signal?.throwIfAborted();
-
-    const read = (managed?: DocumentReadView) => withDocumentReadView({
-      listDocuments: () => this.listCurrentDocuments({ managed, isScoped: true }),
+    return withLocalDocumentReadView(this.home, (managed) => ({
+      listDocuments: () => this.listCurrentDocuments(managed),
       getDocumentMetadata: (id) => this.readCurrentMetadata(id, managed),
       getDocument: (id) => this.readCurrentDocument(id, managed),
-    }, operation, signal);
-
-    if (await ManagedSyncStore.isEnrolled(this.home)) {
-      // This scope owns cancellation, so an admitted read still finishes through the private store scope.
-      return new ManagedSyncStore(this.home).withReadView(read);
-    }
-
-    return read();
+    }), operation, signal);
   }
 
   async listDocuments(): Promise<DocumentMetadata[]> {
     return this.listCurrentDocuments();
   }
 
-  private async listCurrentDocuments(
-    { managed, isScoped = false }: { managed?: DocumentReadView; isScoped?: boolean } = {},
-  ): Promise<DocumentMetadata[]> {
+  private async listCurrentDocuments(managed?: DocumentReadView): Promise<DocumentMetadata[]> {
     if (await ManagedSyncStore.isEnrolled(this.home)) {
       return managed ? managed.listDocuments() : new ManagedSyncStore(this.home).listDocuments();
     }
@@ -119,9 +131,43 @@ export class LocalDocumentBackend implements DocumentBackend {
       throw error;
     }
 
-    const reads = entries.map((id) => this.readMetadata(id));
-    // A scoped read must not settle while sibling reads still touch storage.
-    const documents = isScoped ? await settleAll(reads) : await Promise.all(reads);
+    const documents: Array<DocumentMetadata | null> = new Array(entries.length).fill(null);
+    let nextIndex = 0;
+    let hasFailed = false;
+    let firstError: unknown;
+    const readNext = async () => {
+      while (!hasFailed && nextIndex < entries.length) {
+        const index = nextIndex++;
+        await acquireListingRead();
+
+        try {
+          if (hasFailed) {
+            return;
+          }
+
+          documents[index] = await this.readMetadata(entries[index]);
+        } catch (error) {
+          if (!hasFailed) {
+            firstError = error;
+          }
+
+          hasFailed = true;
+        } finally {
+          releaseListingRead();
+        }
+      }
+    };
+
+    // Each request allocates only a fixed set of workers. The shared slots also
+    // cap metadata reads across backend instances serving simultaneous requests.
+    await Promise.all(Array.from(
+      { length: Math.min(LISTING_READ_LIMIT, entries.length) }, readNext,
+    ));
+
+    if (hasFailed) {
+      throw firstError;
+    }
+
     return documents
       .filter((metadata): metadata is DocumentMetadata => metadata !== null)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -259,11 +305,15 @@ export class LocalDocumentBackend implements DocumentBackend {
     }
 
     try {
-      // Both checks settle before the document is classified, so no chmod outlives this read.
-      await settleAll([
+      const hardening = [
         hardenPrivateFile(path.join(documentDir, "index.html")),
         hardenPrivateFile(path.join(documentDir, "metadata.json")),
-      ]);
+      ];
+      await Promise.all(hardening).catch(async (error: unknown) => {
+        // A failed sibling must finish before its listing read slot is reused.
+        await Promise.allSettled(hardening);
+        throw error;
+      });
       return "complete";
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -296,19 +346,4 @@ export class LocalDocumentBackend implements DocumentBackend {
       }
     }
   }
-}
-
-/** Like Promise.all, including its earliest rejection reason, but settles only after every promise does. */
-async function settleAll<T>(promises: Promise<T>[]): Promise<T[]> {
-  const failures: unknown[] = [];
-  const results = await Promise.allSettled(promises.map((promise) => promise.catch((reason: unknown) => {
-    failures.push(reason);
-    throw reason;
-  })));
-
-  if (failures.length > 0) {
-    throw failures[0];
-  }
-
-  return results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 }

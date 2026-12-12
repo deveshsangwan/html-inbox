@@ -151,59 +151,60 @@ export class ManagedSyncStore {
   }
 
   async snapshot(): Promise<SyncLedger> {
-    return this.readSnapshot(() => this.readLedger());
+    const { ledger } = await this.readSnapshot(async () => ({ ledger: await this.readLedger() }));
+    return ledger;
   }
 
-  async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>, signal?: AbortSignal,
-    maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<T> {
+  async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>,
+    { signal, maximumDocumentBytes = SYNC_LIMITS.htmlBytes }: { signal?: AbortSignal; maximumDocumentBytes?: number } = {}): Promise<T> {
     let checked: { bytes: Buffer; ledger: SyncLedger; recordsByLocalId: Map<string, ManagedRecord> } | undefined;
 
     const snapshot = () => this.readSnapshot(async () => {
       const bytes = await readManagedLedgerBytes(this.ledgerPath());
       if (checked?.bytes.equals(bytes)) {
-        return checked.ledger;
+        return checked;
       }
 
       // Failed validation must not leave the previous cut available as a fallback.
       checked = undefined;
       const ledger = this.parseVerifiedLedger(bytes);
       checked = { bytes, ledger, recordsByLocalId: new Map(Object.values(ledger.records).map((record) => [record.localId, record])) };
-      return ledger;
+      return checked;
     });
-    const recordFor = (localId: string) => checked?.recordsByLocalId.get(localId);
     const reader: DocumentReadView = {
-      listDocuments: async () => this.listCheckedDocuments(await snapshot(), maximumDocumentBytes),
+      listDocuments: async () => this.listCheckedDocuments((await snapshot()).ledger, maximumDocumentBytes),
       getDocumentMetadata: async (localId) => {
         parseSafeId(localId);
-        const ledger = await snapshot();
+        const { ledger, recordsByLocalId } = await snapshot();
 
-        return this.readCheckedMetadata(ledger, recordFor(localId), maximumDocumentBytes);
+        return this.readCheckedMetadata(ledger, recordsByLocalId.get(localId), maximumDocumentBytes);
       },
       getDocument: async (localId) => {
         parseSafeId(localId);
-        const ledger = await snapshot();
+        const { ledger, recordsByLocalId } = await snapshot();
 
-        return this.readCheckedDocument(ledger, recordFor(localId), maximumDocumentBytes);
+        return this.readCheckedDocument(ledger, recordsByLocalId.get(localId), maximumDocumentBytes);
       },
     };
 
     return withDocumentReadView(reader, operation, signal, () => { checked = undefined; });
   }
 
-  private async readSnapshot(readLedger: () => Promise<SyncLedger>): Promise<SyncLedger> {
+  private async readSnapshot<T extends { ledger: SyncLedger }>(readState: () => Promise<T>): Promise<T> {
     await checkDirectory(this.home);
     const directory = await checkDirectory(this.directory);
     if ((directory.mode & 0o077) !== 0) {
       throw new Error("Managed store directory must be private; mutable recovery can harden it");
     }
 
-    const ledger = await readLedger();
+    const state = await readState();
+    const { ledger } = state;
     await this.assertAnchor(ledger);
     await this.assertBarrier(ledger);
     await this.assertReaderIdentity(ledger);
     await checkDirectory(this.bodyDirectory());
     await checkDirectory(this.stageDirectory());
-    return ledger;
+    return state;
   }
 
   async publish(input: PublishInput, documentId: string = randomUUID()): Promise<DocumentMetadata> {
