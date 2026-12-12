@@ -110,18 +110,22 @@ def inspect_export(destination, spec, stdout, deterministic=False):
     assert result['outputDir'] == str(destination) and result['capability'] == CAPABILITY
     assert result['inboxPath'] == f'/i/{CAPABILITY}'
     owner = json.loads((destination / OWNER_FILE).read_text())
-    assert set(owner) == {'schemaVersion', 'ownerId'} and owner['schemaVersion'] == 1
+    assert set(owner) == {'schemaVersion', 'ownerId'}
+    assert type(owner['schemaVersion']) is int and owner['schemaVersion'] == 1
     assert owner['ownerId'] == result['ownerId']
     assert re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', owner['ownerId'])
     assert (destination / OWNER_FILE).read_bytes() == json.dumps(dict(schemaVersion=1, ownerId=owner['ownerId']), indent=2).encode()
     manifest = json.loads((destination / MANIFEST_FILE).read_text())
+    owned = [entry for entry in spec['documents'] if not entry['metadata'].get('origin')]
+    # Python equality accepts true and 1.0 as 1. Check both independent JSON sources.
+    for reported in (manifest, result['manifest']):
+        assert type(reported['schemaVersion']) is int and reported['schemaVersion'] == 1
+        assert type(reported['documentCount']) is int and reported['documentCount'] == len(owned)
+        assert all(type(entry['size']) is int for entry in reported['files'])
     assert manifest == result['manifest']
     assert set(manifest) == {'schemaVersion', 'generatedAt', 'documentCount', 'snapshotHash', 'files'}
-    assert manifest['schemaVersion'] == 1
     assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z', manifest['generatedAt'])
     datetime.datetime.fromisoformat(manifest['generatedAt'].replace('Z', '+00:00'))
-    owned = [entry for entry in spec['documents'] if not entry['metadata'].get('origin')]
-    assert manifest['documentCount'] == len(owned)
     files = inventory(destination)
     expected_paths = {'index.html', OWNER_FILE, f'i/{CAPABILITY}/index.html', f'i/{CAPABILITY}/assets/viewer.css',
                       f'i/{CAPABILITY}/assets/viewer.js', f'i/{CAPABILITY}/security-headers.json', MANIFEST_FILE}
@@ -142,7 +146,7 @@ def inspect_export(destination, spec, stdout, deterministic=False):
     assert paths == sorted(set(paths))
     assert set(files) == set(paths) | {MANIFEST_FILE}
     assert digest.hexdigest() == manifest['snapshotHash']
-    canonical = dict(schemaVersion=1, generatedAt=manifest['generatedAt'], documentCount=manifest['documentCount'],
+    canonical = dict(schemaVersion=1, generatedAt=manifest['generatedAt'], documentCount=len(owned),
                      snapshotHash=manifest['snapshotHash'], files=[dict(path=e['path'], sha256=e['sha256'], size=e['size']) for e in manifest['files']])
     assert (destination / MANIFEST_FILE).read_bytes() == json.dumps(canonical, indent=2).encode()
     if not deterministic:

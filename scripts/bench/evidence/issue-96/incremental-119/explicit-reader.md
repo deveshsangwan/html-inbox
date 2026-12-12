@@ -9,7 +9,7 @@ Using the same signature cache in both arms, #122 reduced complete release-bundl
 | 24.19.0 | 1 | 135.54 | 141.32 | +2.53 | +1.82% | −0.54 to +18.08 | 1/7 |
 | 24.19.0 | 100 | 796.11 | 542.70 | −260.24 | −32.69% | −319.79 to −15.82 | 7/7 |
 
-At 100 records paired median CLI CPU fell by 562.83 and 266.45 ms respectively, and CLI peak RSS by 30,636 and 3,296 KiB. Batch operation time fell by 63.53% and 51.95%. Node 24 batch end RSS rose by 3,313,664 bytes (+3.94%) and process peak by 1,192 KiB (+1.43%). At one record the paired medians for in-process batch time increased by 1.33 ms and 0.78 ms. Bundle size grew 10,664 bytes. Both arms still checked 8,623,896 ledger bytes in 102 CLI opens and 8,539,348 in 101 batch opens.
+At 100 records paired median CLI CPU fell by 562.83 and 266.45 ms respectively, and CLI peak RSS by 30,636 and 3,296 KiB. Batch operation time fell by 63.53% and 51.95%. Node 24 batch end RSS rose by 3,313,664 bytes (+3.94%) and process peak by 1,192 KiB (+1.43%). At one record the paired medians for in-process batch time increased by 1.33 ms and 0.77 ms. Bundle size grew 10,664 bytes. Both arms still checked 8,623,896 ledger bytes in 102 CLI opens and 8,539,348 in 101 batch opens.
 
 [All 28 pairs and eleven metrics](explicit-reader-pairs.csv) · [All 16 instrumented I/O profiles](explicit-reader-io.csv)
 

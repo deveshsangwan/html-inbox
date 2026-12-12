@@ -1,6 +1,7 @@
 """Check that export comparison admits only the explicitly recorded CLI nonces."""
 import hashlib
 import io
+from itertools import product
 import json
 from pathlib import Path
 import sys
@@ -220,6 +221,29 @@ class ExportEquivalenceTests(unittest.TestCase):
 
             with self.assertRaises(AssertionError):
                 inspect_export(root, spec, json.dumps(json.loads(stdout), indent=2) + '\n')
+
+    def test_manifest_integers_are_strict_on_disk_and_stdout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'export'
+            spec, stdout = self.fixture(root, css=b'x')
+            path = root / MANIFEST_FILE
+            original = path.read_bytes()
+            inspect_export(root, spec, stdout)
+            inspect_export(root, spec, stdout, deterministic=True)
+
+            fields = ('documentCount', 'schemaVersion', 'size')
+            for field, value in product(fields, (True, 1.0)):
+                result = json.loads(stdout)
+                manifest = result['manifest']
+                target = next(e for e in manifest['files'] if e['size'] == 1) if field == 'size' else manifest
+                self.assertEqual(target[field], 1)
+                target[field] = value
+                altered = json.dumps(result, indent=2, ensure_ascii=False) + '\n'
+                for source, deterministic in product(('disk', 'stdout', 'both'), (False, True)):
+                    with self.subTest(deterministic=deterministic, field=field, value=value, source=source):
+                        path.write_bytes(original if source == 'stdout' else json.dumps(manifest, indent=2).encode())
+                        with self.assertRaises(AssertionError):
+                            inspect_export(root, spec, stdout if source == 'disk' else altered, deterministic)
 
     def test_full_fixed_options_compare_every_file_byte(self):
         with tempfile.TemporaryDirectory() as directory:
