@@ -218,11 +218,15 @@ for (const endpoint of [manifestPath, tagsPath]) {
     const paths = [];
     let mode;
     const limit = 1024 * 1024;
-    const padded = JSON.stringify(endpoint === manifestPath ? manifest : { latest: release.version }).padEnd(limit);
+    const replies = new Map([
+      [manifestPath, JSON.stringify(manifest)],
+      [tagsPath, JSON.stringify({ latest: release.version })],
+    ]);
+    const padded = replies.get(endpoint).padEnd(limit);
     await serveRegistry(t, (request, response) => {
       paths.push(request.url);
       if (request.url !== endpoint) {
-        response.end(JSON.stringify(manifest));
+        response.end(replies.get(request.url));
         return;
       }
 

@@ -427,7 +427,10 @@ test("the public consumer recipe checks downloaded bytes before an isolated inst
   `;
   const run = integrity => execFileAsync("/bin/bash", ["-ec", commands + recipe], {
     cwd: root,
-    env: { PATH: root, consumer_root: path.join(root, "consumer"), inbox_release_version: "0.6.3", inbox_release_integrity: integrity },
+    env: {
+      HOME: root, PATH: root, consumer_root: path.join(root, "consumer"),
+      inbox_release_version: "0.6.3", inbox_release_integrity: integrity,
+    },
     timeout: 10_000,
   });
 
