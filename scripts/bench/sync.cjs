@@ -106,6 +106,11 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
   const setup = mode === "sync" ? "peer/source-" : "managed/";
   try {
     const inputs = Array.from({ length: count }, (_, index) => peerInput(index, size));
+    let bodyBytes = 0;
+    for (const { originalBytes } of inputs) {
+      assert.equal(originalBytes.byteLength, size, "Publication fixture has the wrong byte length");
+      bodyBytes += originalBytes.byteLength;
+    }
 
     for (let sample = 0; sample < samples; sample += 1) {
       const sourceHome = path.join(root, `source-${sample}`);
@@ -120,7 +125,7 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
           await source.publish(inputs[index], `document-${index}`);
         }
 
-        return { source: difference(storageCounters(source), before), bodyBytes: count * size };
+        return { source: difference(storageCounters(source), before), bodyBytes };
       });
       await assertDocuments(source, inputs);
       await record(`${setup}status/${count}`, async () => {

@@ -384,14 +384,26 @@ class ProcessRunner:
         child = subprocess.Popen(command, env=self.env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
         self.active = child
         self.unverified_groups[child.pid] = None
+        wait_error = None
         try:
             self.wait_for_exit(child.pid, label, start + timeout)
-            wall_ms = (time.perf_counter() - start) * 1000
+        except (TimeoutError, RunInterrupted) as error:
+            wait_error = error
+            raise
         finally:
+            wall_ms = (time.perf_counter() - start) * 1000
             try:
                 strays, survivors = self.stop_group(child.pid)
             finally:
                 exit_code, usage = self.reap(child)
+
+            # A child can exit successfully in response to TERM after the deadline.
+            # Attach its reaped usage to the pending failure, never to an accepted sample.
+            if wait_error is not None:
+                wait_error.reaped = dict(exit_code=exit_code, elapsed_to_abort_ms=wall_ms,
+                                         cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
+                                         peak_rss_kib=usage.ru_maxrss, runner_peak_rss_kib_at_spawn=runner_peak_at_spawn,
+                                         input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock)
         if survivors:
             raise RuntimeError(f'{label}: process group {child.pid} survived SIGKILL: {survivors}')
 
@@ -410,6 +422,7 @@ class ProcessRunner:
         with (self.out / 'failures.jsonl').open('a') as stream:
             stream.write(json.dumps(dict(label=label, command=command, error=repr(error),
                                          context=repr(error.__context__) if error.__context__ else None,
+                                         reaped=getattr(error, 'reaped', None),
                                          stdout=stdout.read().decode(errors='replace'),
                                          stderr=stderr.read().decode(errors='replace'))) + '\n')
 
@@ -719,6 +732,22 @@ def check_operation_resources(row, size, legacy):
                f'wrong response size for {label}')
 
 
+def check_viewer_request(row, position):
+    label = row['label']
+    count = int(label.rsplit('/', 1)[1])
+    if position == 0:
+        expect(label == f'viewer/idle/{count}', 'viewer must start with idle')
+        return
+
+    # A nonempty library pairs each index with one document, including first use.
+    sample, content = divmod(position - 1, 2 if count else 1)
+    prefix = 'first-' if sample == 0 else ''
+    endpoint = 'content' if content else 'index'
+    expect(label == f'viewer/{prefix}{endpoint}/{count}', 'wrong viewer request order')
+    if content:
+        expect(row.get('document') == f'bench-{sample % count:05}', 'wrong viewer document rotation')
+
+
 def check_operations(output, expected, fixture_size=None, *, legacy=False):
     operations = []
     counts = Counter()
@@ -729,6 +758,8 @@ def check_operations(output, expected, fixture_size=None, *, legacy=False):
         check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
             check_operation_resources(row, fixture_size, legacy)
+        if label.startswith('viewer/'):
+            check_viewer_request(row, len(operations))
         operations.append((label, row['wall_ms']))
 
         if label.startswith('worker/'):
