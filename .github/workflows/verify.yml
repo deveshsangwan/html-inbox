@@ -86,6 +86,7 @@ jobs:
           pnpm test:bench
           python3 scripts/bench/run.py baseline --counts 0 --sizes 10240 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-smoke"
           python3 scripts/bench/run.py viewer --counts 100 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-viewer"
+          python3 scripts/bench/run.py sync --counts 1 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-peer"
 
       - name: Website integrity
         if: matrix.shard != '2/2'

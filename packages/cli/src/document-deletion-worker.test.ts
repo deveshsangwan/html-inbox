@@ -83,7 +83,7 @@ test("a failed deletion waits for a held sibling to close before fixture teardow
   }
 });
 
-for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and-unlock"]) {
+for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and-unlock", "lock-write-and-unlock", "nested-identity-and-unlock"]) {
   const skip = phase === "inspection-and-unlock" && process.platform !== "win32";
   test(`public deletion preserves both failures across IPC during ${phase}`, { skip }, async (t) => {
     const fixture = await workerFixture(t);
@@ -94,11 +94,16 @@ for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and
 
     await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
       assert.ok(error instanceof Error);
-      assert.equal(error instanceof DocumentIdentityError, phase === "identity-and-unlock");
+      assert.equal(error instanceof DocumentIdentityError, phase.endsWith("identity-and-unlock"));
       assert.equal(error instanceof DocumentCleanupError, false);
       assert.equal("code" in error && error.code, "EPERM");
       assert.match(error.message, /^injected pre-rename failure/);
-      assert.equal(error.message.length, 2048);
+      if (phase === "nested-identity-and-unlock") {
+        assert.match(error.message, /underlying identity check/);
+      } else {
+        assert.equal(error.message.length, 2048);
+      }
+
       assert.ok(error.cause instanceof Error);
       assert.equal(error.cause.message, "injected lock release failure");
       assert.equal("code" in error.cause && error.cause.code, "EIO");
@@ -173,6 +178,34 @@ test("partial purge errors survive IPC with metadata, cause, and the committed l
   });
   const trash = path.join(fixture.home, "documents", ".trash");
   const quarantines = await fs.readdir(trash);
+  assert.equal(quarantines.length, 1);
+  assert.deepEqual(await fs.readdir(path.join(trash, quarantines[0])), ["metadata.json"]);
+  assert.equal(await exists(path.join(fixture.home, "documents", fixture.metadata.id)), false);
+});
+
+test("a failed purge and unlock retain both causes and committed metadata across IPC", async (t) => {
+  const fixture = await workerFixture(t);
+  const deleter = await createDocumentDeleter(fixture);
+  interceptWorker(t, fixture, "purge-and-unlock");
+
+  await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+    assert.ok(error instanceof DocumentCleanupError);
+    assert.deepEqual(error.metadata, fixture.metadata);
+    const purge = error.cause;
+    assert.ok(purge instanceof Error);
+    assert.equal(purge.message, "injected purge failure");
+    assert.equal("code" in purge && purge.code, "EIO");
+    assert.ok(purge.cause instanceof Error);
+    assert.equal(purge.cause.message, "injected lock release failure");
+    assert.equal("code" in purge.cause && purge.cause.code, "EACCES");
+
+    return true;
+  });
+
+  const trash = path.join(fixture.home, "documents", ".trash");
+  const remaining = await fs.readdir(trash);
+  const quarantines = remaining.filter((name) => !name.startsWith(".delete-"));
+  assert.equal(remaining.length, 2);
   assert.equal(quarantines.length, 1);
   assert.deepEqual(await fs.readdir(path.join(trash, quarantines[0])), ["metadata.json"]);
   assert.equal(await exists(path.join(fixture.home, "documents", fixture.metadata.id)), false);
@@ -277,24 +310,29 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
     };
     const failBeforeRename = () => {
       const { DocumentIdentityError } = require(path.join(path.dirname(process.argv[1]), "document-deletion-protocol.js"));
-      const Failure = config.phase === "identity-and-unlock" ? DocumentIdentityError : Error;
-      throw Object.assign(new Failure("injected pre-rename failure" + ".".repeat(3000)), { code: "EPERM" });
+      const Failure = config.phase.endsWith("identity-and-unlock") ? DocumentIdentityError : Error;
+      const failure = config.phase === "nested-identity-and-unlock"
+        ? new Failure("injected pre-rename failure", { cause: new Error("underlying identity check") })
+        : new Failure("injected pre-rename failure" + ".".repeat(3000));
+      throw Object.assign(failure, { code: "EPERM" });
     };
     fs.open = async (...args) => {
       if (args[1] === "wx") checkRelative(args[0]);
       if (config.phase === "inspection-and-unlock" && path.basename(args[0]) === "metadata.json") failBeforeRename();
-      return originalOpen(...args);
+      const file = await originalOpen(...args);
+      if (config.phase === "lock-write-and-unlock" && args[1] === "wx") file.writeFile = failBeforeRename;
+      return file;
     };
     fs.rename = async (...args) => {
       checkRelative(args[0]); checkRelative(args[1]);
-      if (config.phase === "rename-and-unlock" || config.phase === "identity-and-unlock") failBeforeRename();
+      if (config.phase === "rename-and-unlock" || config.phase.endsWith("identity-and-unlock")) failBeforeRename();
       if (config.phase === "rename") await moveRoot();
       return originalRename(...args);
     };
     fs.rm = async (...args) => {
       checkRelative(args[0]);
       if (config.phase === "purge") await moveRoot();
-      if (config.phase === "purge-failure") {
+      if (config.phase === "purge-failure" || config.phase === "purge-and-unlock") {
         await originalRm(path.join(String(args[0]), "index.html"));
         throw Object.assign(new Error("injected purge failure"), { code: "EIO" });
       }
@@ -303,7 +341,8 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
     fs.unlink = async (...args) => {
       checkRelative(args[0]);
       if (config.phase.endsWith("-and-unlock")) {
-        throw Object.assign(new Error("injected lock release failure"), { code: "EIO" });
+        const code = config.phase === "purge-and-unlock" ? "EACCES" : "EIO";
+        throw Object.assign(new Error("injected lock release failure"), { code });
       }
       if (config.phase === "unlink") await moveRoot();
       return originalUnlink(...args);
