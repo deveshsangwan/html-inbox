@@ -1,5 +1,7 @@
 # Issue 89 qualification
 
+The [worker and CLI qualification at 7c031fa](7c031fa/README.md) includes the startup barrier, complete JavaScript bundle inventory and runtime-specific raw samples.
+
 The [Node 24 and Node 20 qualification at 2e1dbc6](2e1dbc6/README.md) includes verified cleanup and raw samples. Its worker idle windows also predate the initial bookkeeping barrier.
 
 ## Historical measurements at 485273a
