@@ -1,0 +1,196 @@
+"""Exercise the standalone startup runner with disposable installed CLI fixtures."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+if __package__:
+    from . import startup
+else:
+    import startup
+
+
+NODE = """#!/bin/sh
+case "$1" in
+    --version) echo v24.0.0; exit ;;
+    */npm|*/npx)
+        if [ "$2" = --version ]; then echo 11.0.0; exit; fi
+        case "$1" in
+            */npm) shift 5 ;;
+            */npx) shift 3 ;;
+        esac ;;
+    */bundle/index.js) shift ;;
+    *) exit 2 ;;
+esac
+exec /bin/sh node_modules/html-inbox/bundle/index.js "$@"
+"""
+
+CLI = """
+case "$*" in
+    --help|"") echo 'Usage: html-inbox <command> [options]' ;;
+    --version) echo 1.2.3 ;;
+    "--version --json") echo "html-inbox: Unknown option '--json'" >&2; exit 1 ;;
+    "list --json") echo '[]' ;;
+    *) exit 2 ;;
+esac
+"""
+
+
+class StandaloneTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.out = self.root / 'results'
+        shutil.copyfile(startup.__file__, self.root / 'startup.py')
+        node = self.root / 'node'
+        node.write_text(NODE)
+        node.chmod(0o700)
+        for name in ('npm', 'npx'):
+            (self.root / name).touch()
+
+    def collect(self, base=CLI, candidate=CLI, *, launchers='direct', ignore_signals=False):
+        for variant, script in [('base', base), ('candidate', candidate)]:
+            package = self.root / variant / 'node_modules/html-inbox'
+            (package / 'bundle').mkdir(parents=True)
+            (package / 'package.json').write_text('{"version":"1.2.3"}')
+            (package / 'bundle/index.js').write_text(script)
+
+        command = [sys.executable, '-B', '-O', 'startup.py', '--base', 'base', '--candidate', 'candidate',
+                   '--base-ref', 'old', '--candidate-ref', 'new', '--node', 'node', '--launchers', launchers,
+                   '--out', 'results', '--samples', '1']
+        if ignore_signals:
+            command = ['/bin/sh', '-c', 'trap "" INT TERM; exec "$@"', 'sh', *command]
+
+        return subprocess.run(command, cwd=self.root, text=True, capture_output=True, timeout=10)
+
+    def test_collects_only_measured_samples_and_preserves_ignored_signals(self):
+        script = 'kill -INT "$PPID"; kill -TERM "$PPID"\n' + CLI
+        result = self.collect(script, script, launchers='direct,npm,npx', ignore_signals=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        rows = [json.loads(line) for line in (self.out / 'samples.jsonl').read_text().splitlines()]
+        summary = json.loads((self.out / 'summary.json').read_text())
+        self.assertEqual(len(rows), 30)
+        self.assertEqual(len(summary), 30)
+        for row, group in zip(rows, summary):
+            self.assertEqual(row['sample'], 0)
+            self.assertEqual(row['exit_code'], 1 if row['operation'] == 'error' else 0)
+            self.assertEqual(group['n'], 1)
+            for metric in ('wall_ms', 'cpu_ms', 'peak_rss_kib'):
+                self.assertGreaterEqual(row[metric], 0)
+                self.assertEqual(group[metric]['median'], row[metric])
+
+        self.assertEqual(json.loads((self.out / 'cleanup.json').read_text()),
+                         {'fixture_removed': True, 'children_reaped': True})
+
+    def test_rejects_candidate_drift_after_warmups(self):
+        candidate = """
+if [ -f second ]; then echo 'Usage: html-inbox changed'; exit; fi
+if [ -f first ]; then : > second; else : > first; fi
+""" + CLI
+        result = self.collect(candidate=candidate)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('candidate/direct/help sample 0: behavior mismatch', result.stderr)
+        self.assertEqual(len((self.out / 'samples.jsonl').read_text().splitlines()), 1)
+        self.assertFalse((self.out / 'summary.json').exists())
+
+    def test_rejects_candidate_stderr_drift_during_warmup(self):
+        result = self.collect(candidate=CLI.replace("option '--json'", "option: --json"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('candidate/direct/error sample -2: behavior mismatch', result.stderr)
+
+    def test_rejects_wrong_exit_even_when_both_variants_agree(self):
+        script = CLI.replace('exit 1', 'exit 0')
+        result = self.collect(script, script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('base/direct/error sample -2: expected exit 1', result.stderr)
+
+    def test_rejects_wrong_output_even_when_both_variants_agree(self):
+        script = CLI.replace('[]', '[1]')
+        result = self.collect(script, script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('base/direct/list sample -2: unexpected output', result.stderr)
+
+
+class SupervisionTests(unittest.TestCase):
+    def setUp(self):
+        self.spawn = self.enterContext(patch.object(startup.subprocess, 'Popen'))
+        self.spawn.return_value.pid = 123
+        self.wait = self.enterContext(patch.object(os, 'waitid'))
+        self.kill = self.enterContext(patch.object(os, 'killpg'))
+        self.reap = self.enterContext(patch.object(os, 'wait4', side_effect=self.reap_after_kill))
+
+        previous = signal.signal(signal.SIGTERM, self.interrupt_after_reap)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+
+    def reap_after_kill(self, pid, options):
+        self.kill.assert_called_once_with(pid, signal.SIGKILL)
+
+        return pid, 0, 'usage'
+
+    def interrupt_after_reap(self, signum, frame):
+        self.reap.assert_called_once_with(123, 0)
+
+        raise InterruptedError('restored handler')
+
+    def test_timeout_kills_before_reaping(self):
+        self.wait.side_effect = lambda *args: signal.raise_signal(signal.SIGALRM)
+        with self.assertRaises(TimeoutError):
+            startup.measure(['node'])
+
+        self.wait.assert_called_once_with(os.P_PID, 123, os.WEXITED | os.WNOWAIT)
+        self.reap.assert_called_once_with(123, 0)
+
+    def test_interrupt_during_spawn_skips_wait_and_is_raised_after_reap(self):
+        def spawn(*args, **kwargs):
+            signal.raise_signal(signal.SIGTERM)
+
+            return self.spawn.return_value
+
+        self.spawn.side_effect = spawn
+        with self.assertRaisesRegex(InterruptedError, 'restored handler'):
+            startup.measure(['node'])
+
+        self.wait.assert_not_called()
+
+    def test_interrupt_during_cleanup_takes_precedence_over_timeout(self):
+        self.wait.side_effect = lambda *args: signal.raise_signal(signal.SIGALRM)
+        self.kill.side_effect = lambda *args: signal.raise_signal(signal.SIGTERM)
+        with self.assertRaisesRegex(InterruptedError, 'restored handler'):
+            startup.measure(['node'])
+
+    def test_interrupt_unwinds_wait_immediately(self):
+        continued = False
+
+        def wait(*args):
+            nonlocal continued
+            signal.raise_signal(signal.SIGTERM)
+            continued = True
+
+        self.wait.side_effect = wait
+        with self.assertRaisesRegex(InterruptedError, 'restored handler'):
+            startup.measure(['node'])
+
+        self.assertFalse(continued)
+
+    def test_wall_time_includes_spawn_and_wait_but_excludes_cleanup(self):
+        clock = self.enterContext(patch.object(startup.time, 'perf_counter', return_value=1))
+
+        def spawn(*args, **kwargs):
+            clock.return_value = 1.125
+
+            return self.spawn.return_value
+
+        self.spawn.side_effect = spawn
+        self.wait.side_effect = lambda *args: setattr(clock, 'return_value', 1.25)
+        self.kill.side_effect = lambda *args: setattr(clock, 'return_value', 2)
+        self.assertEqual(startup.measure(['node']), (0, 250, 'usage'))
+
+
+if __name__ == '__main__':
+    unittest.main()

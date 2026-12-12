@@ -22,8 +22,81 @@ def fingerprint(directory):
             for p in sorted(directory.rglob('*')) if p.is_file()}
 
 
-class SampleInterrupted(Exception):
-    """Ends a sample's wait so its group is killed and reaped before the recorded signal is re-raised."""
+def measure(command, **options):
+    interrupts = []
+    is_waiting = False
+
+    def interrupt(signum, frame):
+        nonlocal is_waiting
+
+        # During spawn and cleanup, record interrupts without unwinding either operation.
+        if signum != signal.SIGALRM:
+            interrupts.append(signum)
+
+        if not is_waiting:
+            return
+
+        is_waiting = False
+        if signum == signal.SIGALRM:
+            raise TimeoutError(command)
+
+        raise InterruptedError(signum)
+
+    # exec preserves ignored signals and resets caught signals to default.
+    previous = {number: signal.signal(number, interrupt) for number in (signal.SIGINT, signal.SIGTERM)
+                if signal.getsignal(number) != signal.SIG_IGN}
+    previous[signal.SIGALRM] = signal.signal(signal.SIGALRM, interrupt)
+    try:
+        start = time.perf_counter()
+        child = subprocess.Popen(command, start_new_session=True, **options)
+
+        try:
+            is_waiting = True
+            if interrupts:
+                is_waiting = False
+                raise InterruptedError(interrupts[0])
+
+            signal.alarm(30)
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            is_waiting = False
+            elapsed = (time.perf_counter() - start) * 1000
+        finally:
+            is_waiting = False
+            signal.alarm(0)
+
+            # The unreaped leader keeps the process group ID from being reused.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+            _, status, usage = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+        # The first interrupt takes precedence over a timeout, after reaping.
+        if interrupts:
+            signal.raise_signal(interrupts[0])
+
+    return child.returncode, elapsed, usage
+
+
+def has_expected_output(operation, stdout, stderr, version):
+    if operation == 'error':
+        return not stdout and stderr.startswith('html-inbox: ') and '--json' in stderr
+
+    if stderr:
+        return False
+
+    if operation in ('help', 'noargs'):
+        return stdout.startswith('Usage: html-inbox ')
+
+    if operation == 'version':
+        return stdout == f'{version}\n'
+
+    return operation == 'list' and stdout == '[]\n'
 
 
 def main():
@@ -50,6 +123,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     node = args.node.resolve()
     consumers = {'base': args.base.resolve(), 'candidate': args.candidate.resolve()}
+    versions = {v: json.loads((p / 'node_modules/html-inbox/package.json').read_text())['version']
+                for v, p in consumers.items()}
     metadata = dict(base_ref=args.base_ref, candidate_ref=args.candidate_ref, node=str(node),
                     node_version=subprocess.check_output([node, '--version'], text=True).strip(),
                     machine=list(os.uname()), samples=args.samples, warmups=2,
@@ -81,70 +156,26 @@ def main():
                 command = [str(node), cli, *prefix, *arguments]
 
             with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-                # SIGINT and SIGTERM are recorded while the child is being created or cleaned up, and interrupt
-                # only the wait between, so a sample group is always killed and reaped before the signal takes
-                # effect. Handlers raise only while waiting and clear that state first, so nothing raises inside
-                # the cleanup. exec preserves ignored signals and resets caught signals to default.
-                interrupts = []
-                is_waiting = False
-
-                def interrupt(signum, frame):
-                    nonlocal is_waiting
-                    interrupts.append(signum)
-                    if is_waiting:
-                        is_waiting = False
-                        raise SampleInterrupted(signum)
-
-                def timeout(signum, frame):
-                    nonlocal is_waiting
-                    if is_waiting:
-                        is_waiting = False
-                        raise TimeoutError(command)
-
-                deferred = {number: signal.signal(number, interrupt) for number in (signal.SIGINT, signal.SIGTERM)
-                            if signal.getsignal(number) != signal.SIG_IGN}
-                previous = signal.signal(signal.SIGALRM, timeout)
-                try:
-                    start = time.perf_counter()
-                    child = subprocess.Popen(command, cwd=consumer, env=env, stdout=stdout, stderr=stderr, start_new_session=True)
-
-                    try:
-                        is_waiting = True
-                        if interrupts:
-                            is_waiting = False
-                            raise SampleInterrupted(interrupts[0])
-                        signal.alarm(30)
-                        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
-                        is_waiting = False
-                        elapsed = (time.perf_counter() - start) * 1000
-                    finally:
-                        is_waiting = False
-                        signal.alarm(0)
-                        # Kill the group before reaping: the unreaped leader keeps its group ID from being reused.
-                        try:
-                            os.killpg(child.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        _, status, usage = os.wait4(child.pid, 0)
-                finally:
-                    signal.signal(signal.SIGALRM, previous)
-                    for number, handler in deferred.items():
-                        signal.signal(number, handler)
-                    # The recorded signal takes precedence over a timeout or the internal interruption. Under the
-                    # runner's own SIGTERM handler it surfaces as InterruptedError.
-                    if interrupts:
-                        signal.raise_signal(interrupts[0])
-                child.returncode = os.waitstatus_to_exitcode(status)
+                exit_code, elapsed, usage = measure(command, cwd=consumer, env=env, stdout=stdout, stderr=stderr)
                 stdout.seek(0)
                 stderr.seek(0)
                 output, errors = stdout.read().decode(), stderr.read().decode()
-            behavior = dict(stdout=output, stderr=errors, exit_code=child.returncode)
-            key = (launcher, operation)
-            if key in expected:
-                assert behavior == expected[key], (variant, key, behavior, expected[key])
-            else:
-                assert child.returncode == (1 if operation == 'error' else 0), behavior
-                expected[key] = behavior
+
+            behavior = dict(stdout=output, stderr=errors, exit_code=exit_code)
+            label = f'{variant}/{launcher}/{operation} sample {sample}'
+            expected_exit = 1 if operation == 'error' else 0
+            if exit_code != expected_exit:
+                raise RuntimeError(f'{label}: expected exit {expected_exit}, got {behavior!r}')
+
+            if not has_expected_output(operation, output, errors, versions[variant]):
+                raise RuntimeError(f'{label}: unexpected output {behavior!r}')
+
+            # No arguments must print exactly the same usage as --help.
+            key = (launcher, 'help' if operation == 'noargs' else operation)
+            baseline = expected.setdefault(key, behavior)
+            if behavior != baseline:
+                raise RuntimeError(f'{label}: behavior mismatch, expected {baseline!r}, got {behavior!r}')
+
             if sample < 0:
                 return
 
