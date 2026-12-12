@@ -195,20 +195,22 @@ def build_fingerprints(args):
                 candidate_sha256=sha256_file(Path(args.candidate)) if args.candidate else None)
 
 
+def signature_build(dist, ref):
+    digest = hashlib.sha256()
+    for artifact in javascript_files(dist):
+        digest.update(str(artifact.relative_to(dist)).encode() + b'\0')
+        update_hash(digest, artifact)
+
+    return dict(dist=str(dist), asserted_source_ref=ref, dist_js_sha256=digest.hexdigest(), source_pin_verified=False,
+                companion_sha256={name: sha256_file(REPO / 'scripts/bench' / name)
+                                  for name in ['run.py', 'workload.cjs', 'signatures.cjs']})
+
+
 def signature_implementation(args):
     if args.workload not in SIGNATURE_WORKLOADS:
         return None
 
-    dist = args.implementation_dist
-    digest = hashlib.sha256()
-    for artifact in sorted(dist.rglob('*.js')):
-        digest.update(str(artifact.relative_to(dist)).encode() + b'\0')
-        update_hash(digest, artifact)
-
-    return dict(dist=str(dist), asserted_source_ref=args.implementation_ref, dist_js_sha256=digest.hexdigest(),
-                signature_mode=args.signature_mode, source_pin_verified=False,
-                companion_sha256={name: sha256_file(REPO / 'scripts/bench' / name)
-                                  for name in ['run.py', 'workload.cjs', 'signatures.cjs']})
+    return dict(signature_build(args.implementation_dist, args.implementation_ref), signature_mode=args.signature_mode)
 
 
 def host_description():

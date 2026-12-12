@@ -329,8 +329,9 @@ for (const outcome of ["unavailable", "confirmed", "suppressed"] as const) {
       f.calls.lookups += 1;
       if (args[0] !== eligible.id) return lookup.apply(this, args);
       eligibleLookups += 1;
+
+      const lookupDeadline = args[3];
       if (eligibleLookups === 2 && !finalAvailable) {
-        const lookupDeadline = args[3];
         assert.ok(lookupDeadline);
         assert.ok(lookupDeadline - Date.now() <= 200);
         assert.ok(lookupDeadline < f.overallDeadline);
@@ -340,7 +341,7 @@ for (const outcome of ["unavailable", "confirmed", "suppressed"] as const) {
 
       const result = await lookup.apply(this, args).catch((error: unknown) => {
         t.diagnostic(JSON.stringify({ kind: "intended-custody-lookup", eligibleLookups, error: String(error),
-          remainingMs: args[3] === undefined ? null : args[3] - Date.now() }));
+          remainingMs: lookupDeadline === undefined ? null : lookupDeadline - Date.now() }));
         throw error;
       });
       if (eligibleLookups === 1) {

@@ -57,6 +57,14 @@ def parse_args():
 
 def plan_runs(args, runtimes):
     """Every process in execution order. Runtime versions contain dots, so logs append to the full name."""
+    # Freeze the selected graphs before starting the first block. Keys and full
+    # must agree even if the candidate dist changes between child processes.
+    builds = {}
+    if 'parent' in args.variants:
+        builds['parent'] = bench.signature_build(args.parent_dist.resolve(), args.parent_ref)
+    if 'candidate' in args.variants or 'keys' in args.variants:
+        builds['candidate'] = bench.signature_build(args.candidate_dist.resolve(), args.candidate_ref)
+
     runs = []
     for runtime in runtimes:
         for count, size in args.cells:
@@ -65,7 +73,9 @@ def plan_runs(args, runtimes):
                 order = args.variants if pair % 2 == 0 else list(reversed(args.variants))
                 for variant in order:
                     output = args.out / f'{runtime}-{count}-{size}-pair{pair}-{variant}'
+                    build = builds['parent' if variant == 'parent' else 'candidate']
                     runs.append(dict(runtime=runtime, count=count, size=size, pair=pair, variant=variant,
+                                     implementation=dict(build, signature_mode='keys' if variant == 'keys' else 'full'),
                                      out=output, log=output.parent / (output.name + '.log')))
 
     paths = [run['out'] for run in runs] + [run['log'] for run in runs]
@@ -95,17 +105,14 @@ def probe_inputs(args):
 
 
 def run_pairs(args, nodes):
-    builds = {'parent': (args.parent_dist, args.parent_ref), 'candidate': (args.candidate_dist, args.candidate_ref)}
-
     planned = plan_runs(args, list(nodes))
     commands = []
     for run in planned:
-        dist, ref = builds['parent' if run['variant'] == 'parent' else 'candidate']
+        implementation = run['implementation']
         command = [sys.executable, str(RUNNER), args.workload, '--node', nodes[run['runtime']], '--counts', str(run['count']),
-                   '--sizes', str(run['size']), '--samples', '1', '--timeout', str(args.timeout), '--implementation-dist', str(dist),
-                   '--implementation-ref', ref, '--out', str(run['out'])]
-        if run['variant'] == 'keys':
-            command += ['--signature-mode', 'keys']
+                   '--sizes', str(run['size']), '--samples', '1', '--timeout', str(args.timeout),
+                   '--implementation-dist', implementation['dist'], '--implementation-ref', implementation['asserted_source_ref'],
+                   '--signature-mode', implementation['signature_mode'], '--out', str(run['out'])]
 
         started = time.time()
         with run['log'].open('x') as log:
@@ -129,8 +136,25 @@ def block(run):
     return (run['runtime'], run['count'], run['size'], run['variant'], run['pair'])
 
 
+def check_environment(run, workload):
+    output = run['out']
+    environment = json.loads((output / 'environment.json').read_text())
+    expected = dict(node=run['runtime'], counts=[run['count']], sizes=[run['size']], samples=1,
+                    signature_implementation=run['implementation'])
+    for field, value in expected.items():
+        if environment.get(field) != value:
+            raise ValueError(f'{field} differs from the paired plan: {output}')
+
+    if environment.get('invocation', [])[1:2] != [workload]:
+        raise ValueError(f'workload differs from the paired plan: {output}')
+
+
 def summarize(planned, commands, workload):
+    plans = {block(run): run for run in planned}
     exit_codes = {block(entry): entry['exit_code'] for entry in commands}
+    if len(exit_codes) != len(commands) or not exit_codes.keys() <= plans.keys():
+        raise ValueError('duplicate or unplanned paired process')
+
     missing_processes = [dict(runtime=run['runtime'], count=run['count'], body_bytes=run['size'], variant=run['variant'], pair=run['pair'],
                               reason='not run' if block(run) not in exit_codes else f"exit {exit_codes[block(run)]}")
                          for run in planned if exit_codes.get(block(run)) != 0]
@@ -142,7 +166,12 @@ def summarize(planned, commands, workload):
         if entry['exit_code']:
             continue
 
-        output = Path(entry['out'])
+        run = plans[block(entry)]
+        output = run['out']
+        if Path(entry['out']) != output:
+            raise ValueError(f'output differs from the paired plan: {output}')
+
+        check_environment(run, workload)
         if json.loads((output / 'summary.json').read_text())['success'] is not True:
             raise ValueError(f'unsuccessful runner summary: {output}')
 
@@ -152,10 +181,14 @@ def summarize(planned, commands, workload):
             raise ValueError(f'incomplete cleanup: {output}')
 
         operations = defaultdict(list)
+        mode = 'uncached-parent' if run['variant'] == 'parent' else run['implementation']['signature_mode']
         for raw in (output / 'samples.jsonl').read_text().splitlines():
             sample = json.loads(raw)
             for line in sample['stdout'].splitlines():
                 operation = json.loads(line)
+                if operation.get('signature_mode') != mode:
+                    raise ValueError(f'operation mode differs from the paired plan: {output}')
+
                 operations[operation['label']].append(operation)
 
         expected = bench.signature_operation_counts(workload, entry['count'])

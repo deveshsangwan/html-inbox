@@ -16,6 +16,15 @@ Each fresh process used 100 synthetic records with 10,240-byte bodies. List/get 
 | First snapshot | 0.655 | 1.034 | 0.958 | 1.071 |
 | Newly signed records | 0.554 | 1.046 | 0.765 | 1.064 |
 
+**Worker CPU covers the whole pass, including variable verification activity.** Every measured no-op made four requests, sent 70,932 request bytes and received 167,547 response bytes, with no rejected requests or transfers. The amount of local validation varied. These ranges count native `crypto.verifications` on the parent and verifier entries (`crypto.signatureCalls`, including hits) on keys and full. They do not count ledger reads directly.
+
+| Runtime | Parent calls | Keys calls | Full calls | CPU per call, full/parent | CPU per call, full/keys |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Node 20.20.2 | 31,800–32,200 | 27,000–28,400 | 24,900–25,400 | 0.440 [0.439–0.445] | 0.636 [0.633–0.641] |
+| Node 24.19.0 | 26,400–26,900 | 26,400–26,800 | 21,200–21,600 | 0.539 [0.535–0.548] | 0.591 [0.576–0.595] |
+
+Divide each pass's CPU by its call count before taking the within-block ratio and median [range]. This sensitivity check still includes non-crypto work. Faster passes allow less time for background checks. R8 did not isolate why counts varied or measure a fixed amount of verification work. The cache leaves repeated global validation in place.
+
 **The warm gains depend on reuse.** In a separate [verifier-only scan of 8,500 descriptors](#capacity-with-signed-document-descriptors), the FIFO retained 6,978. Repeating the same ordered scan missed all 8,500. Median full/keys CPU was 1.098 on Node 20 and 1.117 on Node 24. In Node 24 block 0 the full verifier took 1,386.085 ms of CPU versus 1,354.277 ms for the uncached parent. Large full reads and workers remain unmeasured at these pins.
 
 To audit a cell, unpack the archive in an empty directory. Each `pairs/<runtime>-100-10240-pair<block>-<variant>/samples.jsonl` has the setup and measured child rows. Decode the measured row's `stdout` as JSON Lines. Group `cpu_ms` by operation label and take the median within each process. Divide the full median by the parent or keys median in the same block, then take the median of those five ratios. `paired-cpu-analysis.json` lists every block value and ratio (SHA-256 `14487fa61b61805a8b7730ef602ca11a907a01d700e725140dac2280ee773577`). `pairs/pairs-summary.json` retains the spreads, wall times, crypto counts and retained heap (SHA-256 `7c961fab9709f55053d12b316ef719c239ee129223f9c2593a6d582d1340c04e`). Per-operation and process peak RSS remain in the raw samples.
@@ -31,9 +40,23 @@ The following medians across five processes per variant capture memory at the en
 | Node 24.19.0 | Keys | 171.95 | 159.27 | 9.32 |
 | Node 24.19.0 | Full | 170.74 | 157.38 | 9.37 |
 
+On Node 20, median peak RSS for parent and full was 59.48 and 59.08 MiB through get. By worker startup, after custody preparation, those peaks were 119.34 and 136.07 MiB. Through no-op the ranges were 118.84–120.71 and 138.71–152.13 MiB. Median `heapTotal` after startup was 47.24 versus 55.24 MiB and after no-op was 50.24 versus 60.23 MiB. Similar post-GC live heaps are consistent with transient allocations, including building exact cache identities. R8 collected no allocation trace to attribute the difference.
+
 The full-operation comparisons apply only to those pins and that cell. Initial sync, a cold daemon, remote peers, 1,000-record workers and 10,000-record full reads remain unqualified. The later PR114 integration changes outer process supervision, RSS controls and the cleanup receipt. The nested signature timer and exact fixture body carry forward.
 
 [Build fingerprints](builds.json.gz) lists the preserved R7 SHA-256 for each compiled JavaScript path in both variants, the source archive refs, compile arguments and the graph digest checked in each R8 environment. Recompute the graph by iterating sorted relative JS paths and feeding each UTF-8 path, one NUL byte and the complete file bytes to SHA-256. The keys adapter and full cache load identical candidate JS.
+
+## Reproducing the R8 cell
+
+Use the harness at `a97f965` with its own fresh build. Set the two dist paths to independently verified builds matching the graph digests above, the runtime paths to Node 20.20.2 and 24.19.0, and `OUT` to an absent output directory. The archived `pairs/harness.json` records the original invocation.
+
+```sh
+python3 scripts/bench/signature_pairs.py \
+  --parent-dist "$PARENT_DIST" --parent-ref 08d5b2b056515ad876ac8aec2a164eea82050fa0 \
+  --candidate-dist "$CANDIDATE_DIST" --candidate-ref a97f9657b9f625034a1a0055876b9e4c172565c9 \
+  --node "$NODE20" --node "$NODE24" --cells 100:10240 \
+  --variants parent,keys,candidate --pairs 5 --out "$OUT"
+```
 
 ## Repeating FIFO scan above capacity, December 12
 

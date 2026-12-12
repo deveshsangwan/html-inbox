@@ -1,6 +1,8 @@
-# Issue 94 qualification plan and receipt
+# Historical issue 94 qualification at `999c75d` against `610c931`
 
-Status: local qualification reports GO for the measured scope. Root has not independently verified that receipt. Full local gates passed on Node 20.20.2 and 24.19.0. The exclusive local slot was explicitly released to root and granted to queued issue 92. Both independent reviews pass functionality, code quality and scoped performance evidence at frozen `821a19e`. CI at that reviewed pin is green. The post-review documentation follow-up still needs its normal CI and root gates; PR 119 stays draft.
+This receipt covers the original November matrix only. For the subsequent comparison at `a97f965` against `08d5b2b`, see the [R8 receipt and raw data](signatures-94-r8/README.md).
+
+The original local gates passed on Node 20.20.2 and 24.19.0. Both independent reviews passed functionality, code quality and scoped performance evidence at frozen `821a19e`. CI at that reviewed pin was green. The follow-up audit at `53dd8fd` accepted the improvement for repeated reads and prepared, same-process 100-record TLS no-op passes.
 
 Issue: https://github.com/deveshsangwan/html-inbox/issues/94
 
@@ -61,7 +63,7 @@ Commands and exit status:
 
 The [compressed raw archive](signatures-94-raw.jsonl.gz) contains 631 original UTF-8 files in gzip JSONL records with original-byte SHA-256, path and text. It is 839,044 bytes, SHA-256 `fcd2afb6dd0c627084fae869f12c2a773644c34cff9467e955e0a84750571185`. Every embedded original-byte hash was verified after compression. It includes commands, raw samples/stdout, environments/fingerprints, source/build receipts and execution supplement, failures/discards, cleanup, parser red/green/equivalence evidence and full local gate logs. Compiled build directories are excluded. Read a record with Python's `gzip`/`json`; each `text.encode('utf8')` must match its `sha256`. The same files remain under local `artifacts/94/` for direct inspection.
 
-## CI triage and remaining gates
+## CI triage at the original pins
 
 Original published head was `999c75d37e1f1d86c25e58b4d45db3f96a66df38`, run `42388445296`. Read current checks, all comments/reviews and both failed job logs before choosing a retry or fix. The only comment was the bot's draft-review notice; there were no review findings.
 
@@ -69,9 +71,9 @@ Original published head was `999c75d37e1f1d86c25e58b4d45db3f96a66df38`, run `423
 - Windows browser job `128450720154` failed the legacy, non-managed changed-deletion fixture during `viewer.json` cleanup with EPERM. Root assigned issue 93 as the single read-only shared diagnostic lead; this cache PR leaves that surface unchanged pending coordination.
 - Verify job `128452400001` is the aggregate failed gate. Parent PR 114 at exact `610c931` has successful corresponding Ubuntu Node 20 and Windows browser jobs. Original job logs, current checks/comments and parent-check context are in the raw archive. No retry has been used to chase green. The new frozen review head received normal CI and passed; the obsolete head was not rerun for a green badge.
 
-Completed: fresh independent Sol High and claudeAgent Sonnet 5.5 Medium read-only reviews of the same frozen `821a19e`, with PASS verdicts from both on functionality, code quality and scoped performance evidence. See [all findings and dispositions](signatures-94-reviews.md). The reviewed pin has 16 successful Verify Actions checks, a successful CodeRabbit status and one skipped Macroscope check, 18 nonblocking rollup entries. Pending: normal CI for the doc-only follow-up and root audit/approval. The original failures remain unresolved observations; later green jobs do not establish their causes. Each owner now babysits its own PR through the requested watch; delegated reviewers/helpers never watch. No merge, release, publication or modern forward-port is part of this work.
+Sol High and claudeAgent Sonnet 5.5 Medium independently reviewed `821a19e`. See [all findings and dispositions](signatures-94-reviews.md). That pin had 16 successful Verify Actions checks, a successful CodeRabbit status and one skipped Macroscope check. All 16 Verify jobs also passed at the documentation follow-up `53dd8fd`. The original failures remain unresolved observations. Later green jobs do not establish their causes.
 
-## Final reproduction commands
+## Reproducing the November matrix at `999c75d` against `610c931`
 
 Build and preserve the actual parent and candidate source pins first; independently verify their source/dist manifests and keep the restoration trap. Select Node 20.20.2 and Node 24.19.0 separately through `NODE`. For each runtime and matrix cell, run five pairs with `PAIR=0..4`, using order parent, keys, full on even pairs and full, keys, parent on odd pairs. Every invocation uses `--samples 1` and a new output directory. The archived `qualify.py` and command JSONL files record the exact executed order and absolute runtime/build paths.
 

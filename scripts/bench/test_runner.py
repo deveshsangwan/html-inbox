@@ -687,8 +687,37 @@ class InstrumentationTests(unittest.TestCase):
                     self.assertIn(message, result.stderr.decode())
                     self.assertFalse(output.exists())
 
+    def test_signature_fingerprint_covers_external_javascript_graph(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dist = Path(directory)
+            (dist / 'nested').mkdir()
+            (dist / 'sync-store.js').write_text('require("./nested/adapter.cjs")')
+            args = argparse.Namespace(workload='signatures', implementation_dist=dist,
+                                      implementation_ref='external', signature_mode='full')
+
+            def fingerprint():
+                return bench.signature_implementation(args)['dist_js_sha256']
+
+            original = fingerprint()
+            for suffix in ('.js', '.cjs', '.mjs'):
+                module = dist / 'nested' / ('adapter' + suffix)
+                module.write_text('one')
+                added = fingerprint()
+                self.assertNotEqual(added, original)
+                module.write_text('two')
+                self.assertNotEqual(fingerprint(), added)
+                module.unlink()
+
+            (dist / 'nested/adapter.js.map').write_text('unloaded')
+            self.assertEqual(fingerprint(), original)
+
+    def pair_arguments(self, out, count, pairs, variants):
+        return argparse.Namespace(out=out, cells=[(count, 10240)], pairs=pairs, variants=variants,
+                                  parent_dist=out / 'parent', parent_ref='parent',
+                                  candidate_dist=out / 'candidate', candidate_ref='candidate')
+
     def test_signature_pair_plan_gives_every_dotted_runtime_process_its_own_output_and_log(self):
-        args = argparse.Namespace(out=Path('/synthetic/pairs'), cells=[(100, 10240)], pairs=5, variants=['parent', 'keys', 'candidate'])
+        args = self.pair_arguments(Path('/synthetic/pairs'), 100, 5, ['parent', 'keys', 'candidate'])
         runs = signature_pairs.plan_runs(args, ['v20.20.2', 'v24.19.0'])
 
         self.assertEqual(len(runs), 30)
@@ -697,6 +726,41 @@ class InstrumentationTests(unittest.TestCase):
         for run in runs:
             self.assertEqual(run['log'].name, run['out'].name + '.log')
         self.assertEqual([run['variant'] for run in runs[:6]], ['parent', 'keys', 'candidate', 'candidate', 'keys', 'parent'])
+
+    def pair_environment(self, run):
+        return dict(node=run['runtime'], counts=[run['count']], sizes=[run['size']], samples=1,
+                    invocation=['run.py', 'signatures'], signature_implementation=run['implementation'])
+
+    def test_signature_pairs_reject_mismatched_process_and_changed_graph(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.pair_arguments(Path(directory), 100, 2, ['keys', 'candidate'])
+            args.candidate_dist.mkdir()
+            module = args.candidate_dist / 'sync-store.js'
+            module.write_text('original')
+            planned = signature_pairs.plan_runs(args, ['v20.20.2'])
+            run = planned[-1]
+            run['out'].mkdir()
+            path = run['out'] / 'environment.json'
+            with self.assertRaises(FileNotFoundError):
+                signature_pairs.check_environment(run, 'signatures')
+
+            environment = self.pair_environment(run)
+            path.write_text(json.dumps(environment))
+            signature_pairs.check_environment(run, 'signatures')
+            for field, value in [('node', 'v24.19.0'), ('counts', [0]), ('sizes', [1]), ('samples', 2),
+                                 ('invocation', ['run.py', 'signature-history'])]:
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'paired plan'):
+                    path.write_text(json.dumps({**environment, field: value}))
+                    signature_pairs.check_environment(run, 'signatures')
+
+            module.write_text('changed')
+            changed = bench.signature_build(args.candidate_dist, args.candidate_ref)
+            for field, value in [('dist', '/other'), ('asserted_source_ref', 'parent'), ('signature_mode', 'full'),
+                                 ('dist_js_sha256', changed['dist_js_sha256']), ('companion_sha256', {})]:
+                implementation = {**run['implementation'], field: value}
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'signature_implementation'):
+                    path.write_text(json.dumps(dict(environment, signature_implementation=implementation)))
+                    signature_pairs.summarize(planned, [dict(run, exit_code=0)], 'signatures')
 
     def test_signature_pair_summary_checks_every_block_against_intended_operations(self):
         intended = bench.signature_operation_counts('signatures', 100)
@@ -711,17 +775,19 @@ class InstrumentationTests(unittest.TestCase):
 
         def write_block(run, labels):
             run['out'].mkdir()
+            (run['out'] / 'environment.json').write_text(json.dumps(self.pair_environment(run)))
             (run['out'] / 'summary.json').write_text(json.dumps({'success': True}))
             (run['out'] / 'cleanup.json').write_text(json.dumps(dict(CLEAN, unverified_groups=[])))
+            mode = 'uncached-parent' if run['variant'] == 'parent' else 'full'
             rows = [json.dumps({'label': label, 'cpu_ms': 4.0 if run['variant'] == 'candidate' else 10.0, 'wall_ms': 1.0,
-                                'crypto': {'verifications': 0}, 'memory_after_gc': {'heapUsed': 1}}) for label in labels]
+                                'signature_mode': mode, 'crypto': {'verifications': 0}, 'memory_after_gc': {'heapUsed': 1}}) for label in labels]
             (run['out'] / 'samples.jsonl').write_text(json.dumps({'stdout': '\n'.join(rows)}) + '\n')
 
         # Adversarial is absent from every block, so it cannot be inferred from observed rows.
         complete_labels = [label for label, times in intended.items() for _ in range(times) if 'adversarial' not in label]
         truncated_labels = [label for label in complete_labels if 'snapshot-warm' not in label] + ['signatures/snapshot-warm/100']
         with tempfile.TemporaryDirectory() as directory:
-            args = argparse.Namespace(out=Path(directory), cells=[(100, 10240)], pairs=2, variants=['parent', 'candidate'])
+            args = self.pair_arguments(Path(directory), 100, 2, ['parent', 'candidate'])
             planned = signature_pairs.plan_runs(args, ['v20.20.2'])
             write_block(planned[0], complete_labels)
             write_block(planned[1], truncated_labels)
@@ -729,8 +795,8 @@ class InstrumentationTests(unittest.TestCase):
             commands = [dict(planned[0], exit_code=0), dict(planned[1], exit_code=0), dict(planned[2], exit_code=1)]
             result = signature_pairs.summarize(planned, commands, 'signatures')
 
-            empty = signature_pairs.plan_runs(argparse.Namespace(out=Path(directory) / 'empty', cells=[(100, 10240)], pairs=1,
-                                                                 variants=['parent', 'candidate']), ['v24.19.0'])
+            empty_args = self.pair_arguments(Path(directory) / 'empty', 100, 1, ['parent', 'candidate'])
+            empty = signature_pairs.plan_runs(empty_args, ['v24.19.0'])
             (Path(directory) / 'empty').mkdir()
             for run in empty:
                 write_block(run, [])
@@ -746,9 +812,17 @@ class InstrumentationTests(unittest.TestCase):
         self.assertEqual({(row['operation'].split('/')[1], row['variant']): row['samples'] for row in result['marginal']}
                          [('snapshot-warm', 'parent')], 5)
         with tempfile.TemporaryDirectory() as directory:
-            zero = signature_pairs.plan_runs(argparse.Namespace(out=Path(directory), cells=[(0, 10240)], pairs=1, variants=['parent']), ['v20.20.2'])
+            zero = signature_pairs.plan_runs(self.pair_arguments(Path(directory), 0, 1, ['parent']), ['v20.20.2'])
             write_block(zero[0], [label for label, times in empty_cell.items() for _ in range(times)])
             zero_result = signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)], 'signatures')
+            with self.assertRaisesRegex(ValueError, 'duplicate'):
+                signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)] * 2, 'signatures')
+
+            samples = zero[0]['out'] / 'samples.jsonl'
+            samples.write_text(samples.read_text().replace('uncached-parent', 'full'))
+            with self.assertRaisesRegex(ValueError, 'operation mode'):
+                signature_pairs.summarize(zero, [dict(zero[0], exit_code=0)], 'signatures')
+
             cleanup = dict(CLEAN, process_groups_empty=False, unverified_groups=[{'group': 123, 'survivors': [124]}])
             (zero[0]['out'] / 'cleanup.json').write_text(json.dumps(cleanup))
             with self.assertRaisesRegex(ValueError, 'incomplete cleanup'):
