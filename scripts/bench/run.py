@@ -323,7 +323,7 @@ class ProcessRunner:
 
         # Raw output stays in samples.jsonl; memory keeps only what the summary needs, so the
         # runner's high-water mark (inherited by later children) does not grow with output size.
-        if 'wall_ms' in row:
+        if 'wall_ms' in row and row['behavior'] in ('passed', 'passed: helper output', 'none'):
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
     def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None):
@@ -578,6 +578,11 @@ def check_export_report(result, expected_ids):
     expect(snapshot.hexdigest() == manifest['snapshotHash'], 'invalid snapshot hash')
 
 
+def manifest_bytes(manifest):
+    # Match static-export.ts's JSON.stringify(manifest, null, 2), including JSON types.
+    return json.dumps(manifest, indent=2, ensure_ascii=False).encode()
+
+
 def check_manifest(result, destination, expected_ids):
     # Replacement uses this marker independently of the file hashes in the snapshot.
     marker = destination / '__html-inbox/ownership.json'
@@ -596,7 +601,7 @@ def check_manifest(result, destination, expected_ids):
     expect(result['outputDir'] == str(destination) and result['capability'] == inbox.name,
            'export capability or destination mismatch')
     manifest = result['manifest']
-    expect(json.loads((inbox / 'snapshot-manifest.json').read_text()) == manifest, 'stored manifest mismatch')
+    expect((inbox / 'snapshot-manifest.json').read_bytes() == manifest_bytes(manifest), 'stored manifest mismatch')
     check_export_report(result, expected_ids)
 
     expected = {entry['path'] for entry in manifest['files']}

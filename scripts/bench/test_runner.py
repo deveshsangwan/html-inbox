@@ -78,7 +78,7 @@ if command == 'export':
             path.write_bytes(content)
     manifest = dict(schemaVersion=1, generatedAt='2026-11-07T00:00:00.000Z',
                     documentCount=0, files=files, snapshotHash=digest.hexdigest())
-    Path(out, inbox, 'snapshot-manifest.json').write_text(json.dumps(manifest))
+    Path(out, inbox, 'snapshot-manifest.json').write_text(json.dumps(manifest, indent=2))
     print(json.dumps(dict(outputDir=out, inboxPath='/' + inbox, capability=capability, ownerId=owner, manifest=manifest)))
     if SIGNAL_RUNNER:
         os.kill(os.getppid(), signal.SIGTERM)
@@ -363,6 +363,9 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('BehaviorCheckError', failure['error'])
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertEqual([row['behavior'] for row in rows if row['label'] == 'cli/list/0'], ['failed'])
+        groups = json.loads((output / 'summary.json').read_text())['groups']
+        self.assertNotIn('cli/list/0', groups)
+        self.assertIn('cli/version', groups)
 
     def test_export_missing_any_required_file_fails(self):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
@@ -409,6 +412,8 @@ class RunnerTests(unittest.TestCase):
     def test_inconsistent_manifest_and_modified_file_fail(self):
         cases = [('stored', "Path(out, inbox, 'snapshot-manifest.json').write_text('{}')",
                   'stored manifest mismatch'),
+                 ('boolean', "Path(out, inbox, 'snapshot-manifest.json').write_text("
+                  "json.dumps(dict(manifest, schemaVersion=True), indent=2))", 'stored manifest mismatch'),
                  ('linked', "p = Path(out, '__html-inbox/ownership.json'); p.rename(p.with_name('target')); p.symlink_to('target')",
                   'linked export ownership marker'),
                  ('digest', "Path(out, inbox, 'assets/viewer.js').write_bytes(b'edit')",
@@ -519,6 +524,7 @@ class RunnerTests(unittest.TestCase):
         row = next(row for row in map(json.loads, (output / 'samples.jsonl').read_text().splitlines()) if row['label'] == 'cli/version')
         self.assertEqual(row['exit_code'], 17)
         self.assertIn('synthetic failure', row['stderr'])
+        self.assertNotIn('cli/version', json.loads((output / 'summary.json').read_text())['groups'])
 
     def test_timeout_kills_owned_process_group(self):
         output = self.root / 'results'
@@ -553,6 +559,7 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('outlived the workload process', self.failures(output)[0]['error'])
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertEqual([row['exit_code'] for row in rows if row['label'] == 'cli/version'], [0])
+        self.assertNotIn('cli/version', json.loads((output / 'summary.json').read_text())['groups'])
 
 
 class GroupObservationTests(unittest.TestCase):
