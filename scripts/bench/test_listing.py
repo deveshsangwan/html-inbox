@@ -34,13 +34,13 @@ class ListingBuildTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b'const LISTING_READ_LIMIT = 8;\n')
         self.assertEqual(self.live.read_bytes(), b'maintained build')
 
-    def exercise_build(self, failure=None):
+    def exercise_build(self, failure=None, *, stale_output=False):
         def compile_variant(command, *, cwd, **options):
             self.check_checkout()
             self.assertIn(self.out, cwd.parents)
             content = (cwd / 'src/backend.ts').read_bytes()
             (cwd / 'dist').mkdir()
-            (cwd / 'dist/backend.js').write_bytes(content)
+            (cwd / 'dist/backend.js').write_bytes(b'stale' if stale_output else content)
 
             if failure and content == self.source.read_bytes():
                 raise failure
@@ -73,6 +73,13 @@ class ListingBuildTests(unittest.TestCase):
 
     def test_interrupted_build(self):
         self.check_partial_build_cleanup(KeyboardInterrupt())
+
+    def test_repeated_compiler_output_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'three distinct compiled backends'):
+            self.exercise_build(stale_output=True)
+
+        self.check_checkout()
+        self.assertFalse(list(self.out.glob('listing-build-*')))
 
     def test_seeder_resolves_isolated_dist(self):
         workload = self.repo / 'scripts/bench/workload.cjs'

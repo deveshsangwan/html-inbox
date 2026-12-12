@@ -154,6 +154,8 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   const eightHeld = new Promise<void>((resolve) => { reportEightHeld = resolve; });
   let reportHealthyEnumerated = () => {};
   const healthyEnumerated = new Promise<void>((resolve) => { reportHealthyEnumerated = resolve; });
+  let releaseHealthyWorkers = () => {};
+  const healthyGate = new Promise<void>((resolve) => { releaseHealthyWorkers = resolve; });
 
   // The failing home lists a real record ninth, so a worker that ignores the failure would make a counted read.
   t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
@@ -191,6 +193,8 @@ test("a failed listing keeps its first error and skips queued reads while a wait
       if (isCountingAdmissions) {
         admittedRecords += 1;
         await admissionsCounted;
+      } else {
+        await healthyGate;
       }
     }
 
@@ -260,6 +264,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     // This worker finishes, claims another record and queues behind the waiting listing.
     heldReads[7]();
     await setImmediate();
+    assert.equal(healthyAdmissions, 1);
 
     const firstError = Object.assign(new Error("first synthetic failure"), { code: "EACCES" });
     heldReads[0](firstError);
@@ -269,6 +274,14 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     for (const release of heldReads.slice(2, 7)) {
       release();
     }
+
+    // All eight permits went to the healthy listing. The worker that claimed record nine
+    // must still receive a permit before it can skip that record and finish draining.
+    await setImmediate();
+    assert.equal(healthyAdmissions, 8);
+    assert.equal(activeFailingReads, 0);
+    assert.equal(activeFailingReadsAtSettlement, -1);
+    releaseHealthyWorkers();
 
     assert.equal(await failing, firstError);
     assert.equal(activeFailingReadsAtSettlement, 0, "the failed listing drains its own reads before rejecting");
@@ -288,8 +301,10 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     releaseAdmissions();
     assert.deepEqual(await Promise.all(concurrent), [expected, expected]);
   } finally {
+    releaseHealthyWorkers();
     releaseEnumerations();
     releaseAdmissions();
+
     for (const release of heldReads) {
       release();
     }
@@ -321,6 +336,8 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   const firstAdmission = new Promise<void>((resolve) => { reportAdmission = resolve; });
   let releaseAdmission = () => {};
   const admissionGate = new Promise<void>((resolve) => { releaseAdmission = resolve; });
+  let reportEightHeld = () => {};
+  const eightHeld = new Promise<void>((resolve) => { reportEightHeld = resolve; });
 
   t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
     const waiter = waitingRecords.get(String(args[0]));
@@ -332,8 +349,6 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
 
     return lstat(...args);
   });
-  let reportEightHeld = () => {};
-  const eightHeld = new Promise<void>((resolve) => { reportEightHeld = resolve; });
 
   // Records come before storage directories, so the holding listing's eight workers all read real records.
   t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {

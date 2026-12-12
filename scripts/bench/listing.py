@@ -135,8 +135,8 @@ def main():
 
                             measured = json.loads(result.stdout)
                             key = (count, mode)
-                            if key in hashes:
-                                assert hashes[key] == measured['output_hash'], key
+                            if key in hashes and hashes[key] != measured['output_hash']:
+                                raise ValueError(f'Output changed for {count} records in {mode} on {node} ({variant})')
 
                             hashes[key] = measured['output_hash']
 
