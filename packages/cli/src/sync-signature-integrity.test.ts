@@ -221,13 +221,16 @@ for (const isValid of [true, false]) {
 
 for (const change of ["device", "reader-identity"] as const) {
   test(`warm crypto facts cannot authorize publication or communication after changed ${change}`, async (t) => {
+    const signing = t.mock.method(crypto, "sign", crypto.sign);
     const { home, store, ledgerPath } = await fixture(t);
+    assert.equal(signing.mock.callCount(), 2, "both fixture publications must reach the signing spy");
+    signing.mock.resetCalls();
+
     const { authorization } = await configureOutboundRoute(store);
 
     await store.startCommunication(authorization, () => {});
     const current = await store.snapshot();
     const identityPath = path.join(home, "instance-id");
-    const signing = t.mock.method(crypto, "sign", crypto.sign);
 
     let error = /Reader identity differs/;
     if (change === "device") {
@@ -276,7 +279,11 @@ test("warm store reads reuse every parsed key and exact signature without new cr
 });
 
 test("a warm exact signed state cannot stand in for a removed route grant", async (t) => {
+  const signing = t.mock.method(crypto, "sign", crypto.sign);
   const { store, ledgerPath } = await fixture(t);
+  assert.equal(signing.mock.callCount(), 2, "both fixture publications must reach the signing spy");
+  signing.mock.resetCalls();
+
   const { route, authorization } = await configureOutboundRoute(store);
   const active = await store.snapshot();
   active.routes[route.id].state = "active";
@@ -294,7 +301,6 @@ test("a warm exact signed state cannot stand in for a removed route grant", asyn
   revoked.routes[route.id].allowedOrigins = [];
   await replaceWithoutGenerationChange(ledgerPath, revoked);
   const beforeLedger = await readFile(ledgerPath);
-  const signing = t.mock.method(crypto, "sign", crypto.sign);
   await assert.rejects(store.startCommunication(authorization, start, expectedState), /Origin or redistribution outside authorized route scope/);
 
   assert.equal(communicationStarts, 1);

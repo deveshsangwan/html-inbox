@@ -548,7 +548,7 @@ def run_workloads(args, runner, root):
                 fixture_args = [str(signature_root), str(count), str(args.sizes[0]), '1', args.signature_mode, '-', str(args.implementation_dist)]
                 runner.run(f'signatures/setup/{count}', signature_helper + ['signature-setup'] + fixture_args, expected_operations={})
                 runner.run(f'signatures/process/{count}', signature_helper + [args.workload] + fixture_args,
-                           expected_operations=signature_operation_counts(args.workload, count))
+                           expected_operations=signature_operation_counts(args.workload, count), fixture_size=args.sizes[0])
                 shutil.rmtree(signature_root)
 
         if args.workload in ['baseline', 'cli', 'viewer']:
@@ -661,6 +661,56 @@ def signature_operation_counts(workload, count):
     return Counter({f'signatures/{name}/{count}': times for name, times in operations.items()})
 
 
+def check_signature_operation(row, size):
+    """Check both fresh helper output and the raw rows used for paired comparisons."""
+    label = row['label']
+    _, operation, count = label.split('/')
+    check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes', 'process_peak_rss_kib'), label)
+    check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
+    expect(row.get('gc_excluded_from_operation_timing') is True, f'unverified GC boundary for {label}')
+    for phase in ('memory_before_gc', 'memory_before', 'memory_after', 'memory_after_gc'):
+        check_metrics(row.get(phase), ('rss', 'heapUsed', 'heapTotal', 'external', 'arrayBuffers'), label)
+
+    crypto = row.get('crypto')
+    fields = ('parsedKeys', 'verifications', 'signatureCalls', 'signatureHits', 'signatureMisses')
+    check_metrics(crypto, fields, label)
+    expect(all(type(crypto[field]) is int for field in fields), f'invalid crypto counts for {label}')
+    expect(crypto['signatureCalls'] == crypto['signatureHits'] + crypto['signatureMisses'],
+           f'inconsistent hit/miss counts for {label}')
+
+    mode = row.get('signature_mode')
+    expect(mode in ('uncached-parent', 'keys', 'full'), f'invalid signature mode for {label}')
+    caches = row.get('cache_usage')
+    if mode == 'uncached-parent':
+        expect(caches == [] and crypto['signatureCalls'] == 0, f'unexpected parent cache for {label}')
+    else:
+        expect(isinstance(caches, list) and len(caches) == 1, f'missing singleton cache for {label}')
+        check_metrics(caches[0], ('keys', 'keyBytes', 'verifications', 'verificationBytes'), label)
+        expect(crypto['verifications'] == crypto['signatureMisses'], f'inconsistent verifications for {label}')
+        if mode == 'keys':
+            expect(crypto['signatureHits'] == caches[0]['verifications'] == caches[0]['verificationBytes'] == 0,
+                   f'unexpected verification reuse for {label}')
+
+    if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'churn-miss', 'churn-repeat'):
+        expect(row.get('records') == int(count), f'wrong record count for {label}')
+    elif operation == 'get':
+        expect(row.get('bytes') == size, f'wrong body size for {label}')
+    elif operation == 'worker-noop-validated-custody':
+        wire = row.get('wire')
+        check_metrics(wire, ('requests', 'requestBytes', 'responseBytes', 'rejected'), label)
+        expect(min(wire['requests'], wire['requestBytes'], wire['responseBytes']) > 0 and wire['rejected'] == 0,
+               f'invalid TLS traffic for {label}')
+        expect(isinstance(row.get('routeId'), str) and row['routeId'] and row.get('transferred') == 0,
+               f'invalid no-op route or transfer count for {label}')
+    elif operation == 'worker-idle':
+        expect(row.get('interval_ms') == 1000, f'wrong observation interval for {label}')
+    elif operation == 'worker-close':
+        expect(row.get('worker_record_removed') is True, f'unverified worker closure for {label}')
+    elif operation == 'adversarial':
+        expect(row.get('global_snapshot_validation') is True and
+               row.get('rejected') == ['signature', 'signed-field', 'public-key'], f'incomplete corruption checks for {label}')
+
+
 def operation_counts(mode, count, samples):
     if mode == 'viewer':
         expected = {f'viewer/idle/{count}': 1, f'viewer/first-index/{count}': 1, f'viewer/index/{count}': samples}
@@ -729,7 +779,10 @@ def check_operations(output, expected, fixture_size=None):
         row = json.loads(line)
         expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
         label = row['label']
-        check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
+        if label.startswith('signatures/'):
+            check_signature_operation(row, fixture_size)
+        else:
+            check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
             check_operation_resources(row, fixture_size)
         operations.append((label, row['wall_ms']))

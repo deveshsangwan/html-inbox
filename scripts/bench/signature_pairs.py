@@ -86,9 +86,9 @@ def plan_runs(args, nodes):
     return runs
 
 
-def probe_inputs(args):
+def probe_inputs(args, interrupts):
     timeout = min(args.timeout, bench.PROBE_TIMEOUT_SECONDS)
-    with closing(bench.Interrupts()) as interrupts, tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory:
         runner = bench.ProcessRunner(args.out, bench.fixture_environment(Path(directory)), timeout, interrupts)
         commit = runner.capture('probe/commit', ['git', 'rev-parse', 'HEAD'], timeout).strip()
         dirty = runner.capture('probe/dirty', ['git', 'status', '--porcelain'], timeout)
@@ -113,23 +113,41 @@ def runner_command(run, workload):
             '--signature-mode', implementation['signature_mode'], '--out', str(run['out'])]
 
 
-def run_pairs(args, nodes):
+def run_block(command, log, interrupts):
+    # Only run.py owns the workload sessions. Let it finish TERM/KILL, reap
+    # helpers and remove credentials even when the whole terminal is interrupted.
+    child = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    while interrupts.signum is None:
+        try:
+            return child.wait(timeout=.1)
+        except subprocess.TimeoutExpired:
+            continue
+
+    # A signal during Popen remains pending until we have a child to notify.
+    child.send_signal(interrupts.signum)
+    return child.wait()
+
+
+def run_pairs(args, nodes, interrupts):
     planned = plan_runs(args, nodes)
     commands = []
     for run in planned:
+        if interrupts.signum is not None:
+            break
+
         command = runner_command(run, args.workload)
 
         started = time.time()
         with run['log'].open('x') as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
-        entry = dict(run, out=str(run['out']), log=str(run['log']), command=command, exit_code=result.returncode,
+            exit_code = run_block(command, log, interrupts)
+        entry = dict(run, out=str(run['out']), log=str(run['log']), command=command, exit_code=exit_code,
                      wall_seconds=round(time.time() - started, 3))
         commands.append(entry)
         with (args.out / 'commands.jsonl').open('a') as log:
             log.write(json.dumps(entry) + '\n')
-        print('DONE', run['out'].name, result.returncode, entry['wall_seconds'], flush=True)
+        print('DONE', run['out'].name, exit_code, entry['wall_seconds'], flush=True)
 
-        if result.returncode:
+        if exit_code:
             # Stop measuring, but still summarize so the failed and unrun blocks are reported as missing.
             print(run['log'].read_text(), flush=True)
             break
@@ -229,6 +247,7 @@ def summarize(planned, commands, workload):
             if operation.get('signature_mode') != mode:
                 raise ValueError(f'operation mode differs from the paired plan: {output}')
 
+            bench.check_signature_operation(operation, run['size'])
             operations[operation['label']].append(operation)
 
         expected = bench.signature_operation_counts(workload, entry['count'])
@@ -282,11 +301,24 @@ def paired_comparisons(per_pair, comparator):
 def main():
     args = parse_args()
     args.out.mkdir(parents=True)
-    nodes, harness = probe_inputs(args)
-    (args.out / 'harness.json').write_text(json.dumps(harness, indent=2) + '\n')
+    with closing(bench.Interrupts()) as interrupts:
+        try:
+            nodes, harness = probe_inputs(args, interrupts)
+        except bench.RunInterrupted:
+            sys.exit(128 + interrupts.signum)
+        (args.out / 'harness.json').write_text(json.dumps(harness, indent=2) + '\n')
 
-    result = summarize(*run_pairs(args, nodes), args.workload)
-    (args.out / 'pairs-summary.json').write_text(json.dumps(result, indent=2) + '\n')
+        result = summarize(*run_pairs(args, nodes, interrupts), args.workload)
+        # The last runner can exit successfully just as cancellation reaches
+        # the driver. Keep its actual status, but never qualify that pairing.
+        signum = interrupts.signum
+        if signum is not None:
+            result.update(complete=False, interrupted_by=signum)
+        (args.out / 'pairs-summary.json').write_text(json.dumps(result, indent=2) + '\n')
+
+    if signum is not None:
+        sys.exit(128 + signum)
+
     for row in result['marginal']:
         print(f"{row['runtime']} {row['count']}:{row['body_bytes']} {row['operation']} {row['variant']}: "
               f"CPU median {row['cpu_ms_median']:.3f} ms [{row['cpu_ms_min']:.3f}, {row['cpu_ms_max']:.3f}] "

@@ -129,6 +129,30 @@ sys.exit(0)
 FAILING = "print('synthetic failure', file=sys.stderr)\nsys.exit(17)\n"
 
 
+def signature_row(label, mode='full', cpu=1):
+    _, operation, count = label.split('/')
+    memory = dict(rss=1024, heapUsed=64, heapTotal=128, external=5, arrayBuffers=1)
+    cache = dict(keys=1, keyBytes=740, verifications=0, verificationBytes=0)
+    row = dict(label=label, cpu_ms=cpu, wall_ms=1, rss_bytes=1024, process_peak_rss_kib=1,
+               io=dict(rchar=42, wchar=0, read_bytes=0, write_bytes=0, cancelled_write_bytes=0),
+               signature_mode=mode, cache_usage=[] if mode == 'uncached-parent' else [cache],
+               crypto=dict(parsedKeys=0, verifications=0, signatureCalls=0, signatureHits=0, signatureMisses=0),
+               gc_excluded_from_operation_timing=True, memory_before_gc=memory, memory_before=memory,
+               memory_after=memory, memory_after_gc=memory, records=int(count))
+    if operation == 'get':
+        row.update(bytes=10240)
+    elif operation == 'worker-noop-validated-custody':
+        row.update(routeId='fixture', transferred=0, wire=dict(requests=3, rejected=0, requestBytes=42, responseBytes=84))
+    elif operation == 'worker-idle':
+        row.update(interval_ms=1000)
+    elif operation == 'worker-close':
+        row.update(worker_record_removed=True)
+    elif operation == 'adversarial':
+        row.update(global_snapshot_validation=True, rejected=['signature', 'signed-field', 'public-key'])
+
+    return row
+
+
 def observe_process(pid):
     """Return (state, start time in ticks, command line) for `pid`.
 
@@ -409,7 +433,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual((last['exit_code'], last['behavior'], last['stdout']), (0, 'failed', payload))
 
     def test_signature_setup_must_be_silent_and_process_output_complete(self):
-        row = json.dumps(dict(label='signatures/list/0', wall_ms=1, cpu_ms=1, rss_bytes=1024))
+        row = json.dumps(signature_row('signatures/list/0'))
         for phase, mode in [('setup', 'signature-setup'), ('process', 'signature-history')]:
             with self.subTest(phase=phase):
                 output = self.root / phase
@@ -456,6 +480,65 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(failure['label'], 'probe/node-version')
         self.assertIn('TimeoutError', failure['error'])
         self.assertFalse((output / 'commands.jsonl').exists())
+
+    def test_signature_pair_interrupt_reaps_runner_and_resistant_workload_before_stopping(self):
+        for signum, group in [(signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, True)]:
+            with self.subTest(signal=signum.name, group=group):
+                self.kill_recorded_processes()
+                self.pids.unlink(missing_ok=True)
+                output = self.root / signum.name
+                runner_pid = self.root / f'{signum.name}.pid'
+                header = '#!/usr/bin/env python3\nimport json, os, signal, socket, sys, time\n'
+                settings = f'PIDS = {str(self.pids)!r}\nHANG_PROBE = False\n'
+                scenario = f"""
+if sys.argv[3] == 'signature-setup':
+    sys.exit(0)
+with open({str(runner_pid)!r}, 'w') as stream:
+    stream.write(str(os.getppid()))
+"""
+                self.executable.write_text(header + settings + FAKE_NODE + scenario + HANGING)
+                self.executable.chmod(0o700)
+                dist = str(bench.DIST)
+                driver = subprocess.Popen([sys.executable, str(RUNNER.with_name('signature_pairs.py')),
+                                           '--parent-dist', dist, '--parent-ref', 'parent',
+                                           '--candidate-dist', dist, '--candidate-ref', 'candidate',
+                                           '--node', str(self.executable), '--cells', '0:10240', '--pairs', '1',
+                                           '--timeout', '30', '--out', str(output)], start_new_session=True,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, 'TMPDIR': str(self.root)})
+                self.addCleanup(self.stop_runner, driver)
+                deadline = time.monotonic() + 10
+                while not self.pids.exists():
+                    if driver.poll() is not None:
+                        self.fail(driver.communicate())
+                    self.assertLess(time.monotonic(), deadline, 'paired helper never started')
+                    time.sleep(.05)
+
+                pid = int(runner_pid.read_text())
+                state, start, _ = observe_process(pid)
+                self.assertEqual(state, 'running')
+                if group:
+                    os.killpg(driver.pid, signum)
+                else:
+                    driver.send_signal(signum)
+
+                driver.communicate(timeout=15)
+                self.assertEqual(driver.returncode, 128 + signum)
+                self.assertNotEqual(observe_process(pid)[1], start, 'runner was not reaped')
+                self.assert_processes_gone()
+                commands = (output / 'commands.jsonl').read_text().splitlines()
+                self.assertEqual(len(commands), 1)
+                self.assertEqual(json.loads(commands[0])['exit_code'], 128 + signum)
+                self.assertFalse((output / 'v20.0.0-0-10240-pair0-candidate').exists())
+                summary = json.loads((output / 'pairs-summary.json').read_text())
+                self.assertFalse(summary['complete'])
+                self.assertEqual(summary['interrupted_by'], signum)
+
+                block = output / 'v20.0.0-0-10240-pair0-parent'
+                cleanup = json.loads((block / 'cleanup.json').read_text())
+                self.assertEqual({key: cleanup[key] for key in CLEAN}, CLEAN)
+                self.assertEqual(cleanup['unverified_groups'], [])
+                self.assertFalse(Path(cleanup['fixture_root']).exists())
+                self.assertIn('RunInterrupted', self.failures(block)[0]['error'])
 
     def test_signal_from_a_workload_cancels_run(self):
         output = self.root / 'results'
@@ -853,8 +936,7 @@ class InstrumentationTests(unittest.TestCase):
 
         mode = {'parent': 'uncached-parent', 'keys': 'keys', 'candidate': 'full'}[run['variant']]
         cpu = {'parent': 10, 'keys': 8, 'candidate': 4}[run['variant']]
-        operations = [json.dumps(dict(label=label, cpu_ms=cpu, wall_ms=1, signature_mode=mode,
-                                      crypto={'verifications': 0}, memory_after_gc={'heapUsed': 1})) for label in labels]
+        operations = [json.dumps(signature_row(label, mode, cpu)) for label in labels]
         count = run['count']
         helper = [run['node'], '--expose-gc', str(RUNNER.resolve().with_name('workload.cjs'))]
         args = [f'{root}/signatures-{count}-0', str(count), str(run['size']), '1',
@@ -865,6 +947,39 @@ class InstrumentationTests(unittest.TestCase):
         measured = dict(label=f'signatures/process/{count}', command=helper + ['signatures'] + args,
                         exit_code=0, behavior='passed: helper output', stdout='\n'.join(operations))
         (output / 'samples.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in [control, setup, measured, control]))
+
+    def test_signature_resources_are_required_live_and_during_pair_aggregation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.pair_arguments(Path(directory), 100, 1, ['candidate'])
+            planned = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
+            run = planned[0]
+            counts = bench.signature_operation_counts('signatures', 100)
+            self.write_signature_block(run, [label for label, n in counts.items() for _ in range(n)])
+            samples = run['out'] / 'samples.jsonl'
+            rows = [json.loads(line) for line in samples.read_text().splitlines()]
+            original = rows[2]['stdout']
+            bench.check_operations(original, counts, 10240)
+            commands = [self.command_receipt(run)]
+            self.assertTrue(signature_pairs.summarize(planned, commands, 'signatures')['complete'])
+
+            for field in ['wire', 'rejected', 'signatureHits', 'cache_usage', 'io', 'worker_record_removed', 'memory_after_gc']:
+                operations = [json.loads(line) for line in original.splitlines()]
+                noop = next(row for row in operations if '/worker-noop-' in row['label'])
+                if field == 'signatureHits':
+                    noop['crypto'][field] = 1
+                elif field == 'rejected':
+                    noop['wire'][field] = 1
+                elif field == 'worker_record_removed':
+                    del next(row for row in operations if '/worker-close/' in row['label'])[field]
+                else:
+                    del noop[field]
+
+                rows[2]['stdout'] = '\n'.join(map(json.dumps, operations))
+                samples.write_text('\n'.join(map(json.dumps, rows)))
+                with self.subTest(live=field), self.assertRaisesRegex(bench.BehaviorCheckError, 'signatures/worker-'):
+                    bench.check_operations(rows[2]['stdout'], counts, 10240)
+                with self.subTest(aggregate=field), self.assertRaisesRegex(bench.BehaviorCheckError, 'signatures/worker-'):
+                    signature_pairs.summarize(planned, commands, 'signatures')
 
     def test_signature_pairs_reject_swapped_blocks_of_the_same_variant(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -891,6 +1006,47 @@ class InstrumentationTests(unittest.TestCase):
             temporary.rename(second)
             with self.assertRaisesRegex(ValueError, 'runner invocation'):
                 signature_pairs.summarize(planned, commands, 'signatures')
+
+    def test_signature_driver_preserves_interrupt_during_registration_or_clean_exit(self):
+        for phase in ['spawn', 'exit']:
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'pairs'
+                variants = ['candidate', 'keys'] if phase == 'spawn' else ['candidate']
+                args = self.pair_arguments(output, 0, 1, variants)
+                args.workload = 'signatures'
+                nodes = {'v20.20.2': '/node20'}
+                run = signature_pairs.plan_runs(args, nodes)[0]
+                counts = bench.signature_operation_counts(args.workload, 0)
+                child = mock.Mock()
+
+                def clean_exit(timeout=None):
+                    if phase == 'exit':
+                        interrupts.handle(signal.SIGINT, None)
+                    return 0
+
+                def spawn(*args, **kwargs):
+                    self.write_signature_block(run, [label for label, n in counts.items() for _ in range(n)])
+                    if phase == 'spawn':
+                        interrupts.handle(signal.SIGINT, None)
+                    return child
+
+                child.wait.side_effect = clean_exit
+                interrupts = bench.Interrupts()
+                with mock.patch.object(bench, 'Interrupts', return_value=interrupts), \
+                     mock.patch.object(signature_pairs, 'parse_args', return_value=args), \
+                     mock.patch.object(signature_pairs, 'probe_inputs', return_value=(nodes, {})), \
+                     mock.patch.object(subprocess, 'Popen', side_effect=spawn) as launch, self.assertRaises(SystemExit) as error:
+                    signature_pairs.main()
+
+                self.assertEqual(error.exception.code, 128 + signal.SIGINT)
+                self.assertEqual(launch.call_count, 1)
+                self.assertEqual(child.send_signal.call_count, int(phase == 'spawn'))
+                child.wait.assert_called_once()
+                self.assertEqual(json.loads((output / 'commands.jsonl').read_text())['exit_code'], 0)
+                summary = json.loads((output / 'pairs-summary.json').read_text())
+                self.assertEqual(summary['interrupted_by'], signal.SIGINT)
+                self.assertFalse(summary['complete'])
+                self.assertEqual(len(summary['missing_processes']), len(variants) - 1)
 
     def test_signature_pairs_bind_observations_to_the_measured_child(self):
         with tempfile.TemporaryDirectory() as directory:

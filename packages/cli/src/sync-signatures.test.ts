@@ -84,11 +84,13 @@ test("a retained key pays its canonical check once, not on every new success", (
   const owner = signer();
   const messages = ["first", "second", "third"].map((text) => Buffer.from(text));
   const signatures = messages.map((bytes) => owner.signature(bytes));
-  // Public keys export from their concrete prototype, not from KeyObject.prototype.
-  const keyPrototype: crypto.KeyObject = Object.getPrototypeOf(crypto.createPublicKey(owner.publicKey));
-  const exportKey = t.mock.method(keyPrototype, "export");
+  const key = crypto.createPublicKey(owner.publicKey);
+  const parseKey = t.mock.method(crypto, "createPublicKey", () => key);
+  const exportKey = t.mock.method(key, "export");
+
   messages.forEach((bytes, index) => verifier.verify(owner.publicKey, signatures[index], bytes));
 
+  assert.equal(parseKey.mock.callCount(), 1);
   assert.equal(exportKey.mock.callCount(), 1);
   assert.deepEqual(exportKey.mock.calls[0].arguments, [{ format: "jwk" }]);
   assert.equal(verifier.usage().keys, 1);
