@@ -73,8 +73,11 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       await bounded(admitted.promise, "actual managed deletion admission");
       await disconnect(request);
       const nativeClosed = once(original, "close");
-      let hasClosed = false;
-      const ownedClosing = lifecycle?.close().then(() => { hasClosed = true; });
+      let hasSettled = false;
+      const markSettled = () => { hasSettled = true; };
+      const ownedClosing = lifecycle?.close();
+      // Observe both outcomes immediately while the admitted deletion is gated.
+      void ownedClosing?.then(markSettled, markSettled);
       if (!lifecycle) original.close();
       original.closeAllConnections();
       await bounded(nativeClosed, "original native reader close");
@@ -82,7 +85,7 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       await rebind(record.config.port);
       await rebind(Number(new URL(record.controlUrl).port));
       assert.equal((await store.snapshot()).records[key].state, "live");
-      assert.equal(hasClosed, false);
+      assert.equal(hasSettled, false);
 
       await assert.rejects(entry !== "ensureViewer"
         ? startViewer(backend, home, 0).then((server) => { successor = server; return server; })
@@ -112,6 +115,10 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       release.release();
       request?.destroy();
       await Promise.allSettled([holding, mutation]);
+      if (lifecycle) {
+        await bounded(lifecycle.close(), "owned lifecycle cleanup");
+      }
+
       await bounded(stopped.promise, "original lifecycle cleanup");
       await closeViewerLifecycle(successor ?? original, home);
     }

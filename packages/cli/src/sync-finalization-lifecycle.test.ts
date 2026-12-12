@@ -28,8 +28,13 @@ for (const boundary of ["viewer", "status"] as const) {
       const f = await createOwnedPullPair(t);
       await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
       await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
-      const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
+      const waitMs = 5000;
+      const args = await f.publicationArgs(f.source, ["--wait-ms", String(waitMs), "--json"]);
+      const launchedAt = Date.now();
       const cli = f.launch([boundary, signal ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
+      let recentStderr = "";
+      const capture = (chunk: Buffer) => { recentStderr = (recentStderr + chunk.toString()).slice(-4096); };
+      cli.child.stderr.on("data", capture);
       const marker = path.join(f.root, "finalization-marker.json");
       const release = path.join(f.root, "finalization-release");
       const observation = await waitUntil("one confirmed finalization hold", async () => {
@@ -37,7 +42,18 @@ for (const boundary of ["viewer", "status"] as const) {
           if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
           throw error;
         }
-      }, (value) => value !== null, 5000);
+      }, (value) => value !== null, waitMs).catch((error: unknown) => {
+        // The child budget starts at durable commit. The parent's marker budget includes CLI startup.
+        const pattern = /^finalization-phase (starting|rejected|ready|submitted|confirmed|writing|renamed) (\d{13}) (\d{13})$/gm;
+        const phases = Array.from(recentStderr.matchAll(pattern), ([, phase, at, deadline]) => ({
+          phase, sinceLaunchMs: Number(at) - launchedAt, sinceCommitMs: Number(at) - (Number(deadline) - waitMs),
+        }));
+        t.diagnostic(JSON.stringify({
+          boundary, elapsedMs: Date.now() - launchedAt, exitCode: cli.child.exitCode, signalCode: cli.child.signalCode, phases,
+        }));
+
+        throw error;
+      }).finally(() => cli.child.stderr.off("data", capture));
       assert.ok(observation);
       assert.equal(observation.boundary, boundary);
       const held = parseObject(observation.stats, "held counters");

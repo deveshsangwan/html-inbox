@@ -150,6 +150,44 @@ test("release failure after readiness with a failed rollback keeps both causes a
   }
 });
 
+test("a signal during readiness preserves the interruption and a failed shutdown separately", async (t) => {
+  const home = await temporaryHome(t);
+  const previousExitCode = process.exitCode;
+  const listeners = signalListenerCounts();
+  const cleanupError = new Error("interrupted viewer record removal failed");
+  t.mock.method(console, "error", () => {});
+  const removal = t.mock.method(records, "removeViewerRecord", async () => { throw cleanupError; });
+  const write = records.writeViewerRecord;
+  t.mock.method(records, "writeViewerRecord", async (...args: Parameters<typeof write>) => {
+    await write(...args);
+    if (!args[1].shutdownError) {
+      process.emit("SIGTERM");
+    }
+  });
+
+  try {
+    await assert.rejects(startViewerLifecycle(new LocalDocumentBackend(home), home, 0), (error) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.errors.length, 2);
+      assert(error.errors[0] instanceof Error);
+      assert.match(error.errors[0].message, /startup interrupted before readiness/);
+      assert.equal(error.errors[1], cleanupError);
+      return true;
+    });
+
+    assert.equal(removal.mock.callCount(), 1);
+    const record = await records.readViewerRecord(home);
+    assert(record);
+    assert.equal(record.shutdownError, cleanupError.message);
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(signalListenerCounts(), listeners);
+    await rebind(record.config.port);
+    await rebind(Number(new URL(record.controlUrl).port));
+  } finally {
+    process.exitCode = previousExitCode;
+  }
+});
+
 test("a signal during start-lock release rejects startup after its shared shutdown", async (t) => {
   const home = await temporaryHome(t);
   t.mock.method(console, "error", () => {});

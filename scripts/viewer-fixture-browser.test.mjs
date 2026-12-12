@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { closeFixtureResources, createBrowserFixture } from "./browser-fixtures.mjs";
+import { closeFixtureResources, createBrowserFixture, prepareBrowserFixture } from "./browser-fixtures.mjs";
 
 const require = createRequire(import.meta.url);
 const records = require("../packages/cli/dist/viewer-records.js");
@@ -16,6 +16,25 @@ const browserType = {
     newContext: async () => ({ newPage: async () => ({ setDefaultTimeout() {} }) }),
   }),
 };
+
+test("fixture handoff rejects an abort at the end of preparation", async () => {
+  const controller = new AbortController();
+  let teardown;
+  let root;
+  const startup = prepareBrowserFixture({ signal: controller.signal, after(hook) { teardown = hook; } }, "html-inbox-handoff-", async (directory) => {
+    root = directory;
+    controller.abort();
+    return {};
+  });
+
+  try {
+    await assert.rejects(startup, (error) => error === controller.signal.reason);
+  } finally {
+    await teardown();
+  }
+
+  await assert.rejects(fs.stat(root), { code: "ENOENT" });
+});
 
 test("local fixture joins owned record cleanup before removing its root", async (t) => {
   let teardown;
