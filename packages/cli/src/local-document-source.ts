@@ -56,7 +56,9 @@ export class LocalDocumentSource implements DocumentSource {
   private async listCurrentDocuments(managed?: DocumentReadView): Promise<DocumentMetadata[]> {
     await this.checkIdentity();
     if (await ManagedSyncStore.isEnrolled(this.location.home)) {
-      const documents = await (managed ? managed.listDocuments() : new ManagedSyncStore(this.location.home).listDocuments(this.maximumDocumentBytes));
+      const documents = managed
+        ? await managed.listDocuments()
+        : await new ManagedSyncStore(this.location.home).listDocuments(this.maximumDocumentBytes);
       await this.checkIdentity();
       return documents;
     }
@@ -96,7 +98,9 @@ export class LocalDocumentSource implements DocumentSource {
 
     await this.checkIdentity();
     if (await ManagedSyncStore.isEnrolled(this.location.home)) {
-      const metadata = await (managed ? managed.getDocumentMetadata(id) : new ManagedSyncStore(this.location.home).getDocumentMetadata(id, this.maximumDocumentBytes));
+      const metadata = managed
+        ? await managed.getDocumentMetadata(id)
+        : await new ManagedSyncStore(this.location.home).getDocumentMetadata(id, this.maximumDocumentBytes);
       await this.checkIdentity();
       return metadata;
     }
@@ -119,7 +123,9 @@ export class LocalDocumentSource implements DocumentSource {
 
     await this.checkIdentity();
     if (await ManagedSyncStore.isEnrolled(this.location.home)) {
-      const document = await (managed ? managed.getDocument(id) : new ManagedSyncStore(this.location.home).getDocument(id, this.maximumDocumentBytes));
+      const document = managed
+        ? await managed.getDocument(id)
+        : await new ManagedSyncStore(this.location.home).getDocument(id, this.maximumDocumentBytes);
       await this.checkIdentity();
       return document;
     }

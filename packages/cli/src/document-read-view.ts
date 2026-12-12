@@ -71,6 +71,7 @@ export async function withDocumentReadView<T>(
       }
     } finally {
       current = undefined;
+      signal = undefined;
       dispose?.();
     }
   }

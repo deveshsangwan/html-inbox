@@ -10,7 +10,7 @@ const ledgerModule = require(path.join(dist, 'sync-ledger.js'));
 const ledgerReader = require(path.join(dist, 'sync-ledger-reader.js'));
 const { ManagedSyncStore } = require(path.join(dist, 'sync-store.js'));
 
-test('escaped methods retain neither checked ledger nor ledger buffers after success, failure or cancellation', async (t) => {
+test('escaped methods release checked state, buffers and cancellation data on every exit', async (t) => {
   assert.equal(typeof global.gc, 'function', 'run this script with --expose-gc');
   const root = await fs.mkdtemp(path.join(tmpdir(), 'html-inbox-view-retention-'));
   t.after(async () => {
@@ -45,21 +45,29 @@ test('escaped methods retain neither checked ledger nor ledger buffers after suc
   };
 
   const retained = [];
-  try {
-    for (const outcome of ['success', 'failure', 'cancel']) {
-      const controller = new AbortController();
-      const reason = new Error(outcome);
-      const operation = store.withReadView(async (view) => {
-        retained.push(view);
-        await view.getDocumentMetadata('original');
-        await view.getDocumentMetadata('original');
-        if (outcome === 'failure') throw reason;
-        if (outcome === 'cancel') controller.abort(reason);
-      }, controller.signal);
+  const signals = [];
+  let abortReason;
+  async function exercise(outcome) {
+    const controller = new AbortController();
+    signals.push(new WeakRef(controller.signal));
+    const reason = { outcome, payload: Buffer.alloc(1024) };
+    const operation = store.withReadView(async (view) => {
+      retained.push(view);
+      await view.getDocumentMetadata('original');
+      await view.getDocumentMetadata('original');
+      if (outcome === 'failure') throw reason;
+      if (outcome === 'cancel') {
+        abortReason = new WeakRef(reason);
+        controller.abort(reason);
+      }
+    }, controller.signal);
 
-      if (outcome === 'success') await operation;
-      else await assert.rejects(operation, (error) => error === reason);
-    }
+    if (outcome === 'success') await operation;
+    else await assert.rejects(operation, (error) => error === reason);
+  }
+
+  try {
+    for (const outcome of ['success', 'failure', 'cancel']) await exercise(outcome);
   } finally {
     store.parseVerifiedLedger = verify;
     ledgerModule.parseLedger = parse;
@@ -83,5 +91,8 @@ test('escaped methods retain neither checked ledger nor ledger buffers after suc
   assert(witnesses.every((reference) => reference.deref() === undefined), 'escaped views released every equality witness');
   assert(ledgers.every((reference) => reference.deref() === undefined), 'escaped views released every parsed ledger');
   assert(buffers.every((reference) => reference.deref() === undefined), 'escaped views released every ledger buffer');
+  assert.equal(signals.length, 3);
+  assert(abortReason && abortReason.deref() === undefined, 'escaped view released the abort reason');
+  assert(signals.every((reference) => reference.deref() === undefined), 'escaped views released every signal');
   assert.equal(retained.length, 3, 'views remain strongly retained during the disposal assertions');
 });

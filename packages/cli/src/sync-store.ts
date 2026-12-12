@@ -155,8 +155,11 @@ export class ManagedSyncStore {
     return ledger;
   }
 
-  async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>,
-    signal?: AbortSignal, maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<T> {
+  async withReadView<T>(
+    operation: (view: DocumentReadView) => Promise<T>,
+    signal?: AbortSignal,
+    maximumDocumentBytes = SYNC_LIMITS.htmlBytes,
+  ): Promise<T> {
     let checked: { bytes: Buffer; ledger: SyncLedger; recordsByLocalId: Map<string, ManagedRecord> } | undefined;
 
     const snapshot = () => this.readSnapshot(async () => {
@@ -1107,7 +1110,11 @@ export class ManagedSyncStore {
     return this.readCheckedMetadata(ledger, record, maximumDocumentBytes);
   }
 
-  private async readCheckedMetadata(ledger: SyncLedger, record: ManagedRecord | undefined, maximumDocumentBytes: number): Promise<DocumentMetadata | null> {
+  private async readCheckedMetadata(
+    ledger: SyncLedger,
+    record: ManagedRecord | undefined,
+    maximumDocumentBytes: number,
+  ): Promise<DocumentMetadata | null> {
     if (record && isVisible(record)) {
       this.assertReadLimit(record, maximumDocumentBytes);
     }
@@ -1122,7 +1129,11 @@ export class ManagedSyncStore {
     return this.readCheckedDocument(ledger, record, maximumDocumentBytes);
   }
 
-  private async readCheckedDocument(ledger: SyncLedger, record: ManagedRecord | undefined, maximumDocumentBytes: number): Promise<StoredDocument | null> {
+  private async readCheckedDocument(
+    ledger: SyncLedger,
+    record: ManagedRecord | undefined,
+    maximumDocumentBytes: number,
+  ): Promise<StoredDocument | null> {
     if (!record || !isVisible(record)) {
       return null;
     }
