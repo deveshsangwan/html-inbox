@@ -4,6 +4,8 @@ Four simultaneous listings of 5,000 records used **77.9% less peak RSS on Node 2
 
 ## Tradeoffs
 
+**Decision for maintainer review.** Keep eight if limiting active filesystem work takes priority over batch latency. Both choices removed most of the unbounded peak for four direct lists at 5,000 records. Eight allows one quarter as many simultaneous metadata jobs as 32. For a single Node 20 listing at that size, the RSS ranges separated (74.1–74.7 versus 87.6–88.1 MiB). The single-list ranges overlap on Node 24, as do the HTTP ranges on both runtimes. For four direct lists, eight used 0.5 MiB more median peak RSS on Node 20 and 4.3 MiB less on Node 24. A maintainer prioritizing elapsed time could reasonably choose 32. Neither choice bounds the number or size of pending responses.
+
 Eight is a memory-first choice with a recurring latency cost. The 32-reader loop had the lower median elapsed time in 13 of 18 runtime, count and mode combinations. All 13 had overlapping three-sample ranges. Overlap does not establish equivalent timings. The largest median penalty for eight was 19.8% for four direct listings of 1,000 records on Node 20. Even the fastest eight-reader sample there took 429.2 ms, above the 32-reader median of 397.5 ms. At that size eight also took 15.3% longer for Node 20 HTTP and 14.6% longer for four direct lists on Node 24. A single listing at 5,000 on Node 20 took 15.3% longer with eight.
 
 - At 5,000 records the eight-reader loop reduced median process CPU for four listings by 20.6% and 15.9% against unbounded. Its median batch time was 4.4% and 13.9% lower. The Node 24 timing ranges overlap.

@@ -38,7 +38,7 @@ Council round 1 reviewed `3a61d7c`: Claude Opus 5.5 at high effort scored 8.0/10
 
 - **Shared bound and tie order.** Three backends list 96 records. `readdir` returns them in an explicit order that is neither ascending nor descending. The first enumerated record's read cannot finish until a later record with the same timestamp has been read by all three listings, so within every listing a later tied record completes first. Results must match the enumeration order, and aggregate active metadata reads stay between two and eight.
 - **Failure across listings.** The failing listing holds all eight permits before a second listing starts, and the second listing must make no metadata read until a permit is released. One failing-listing worker finishes, claims another record and queues behind the second listing. Two distinct errors are then released in a fixed order. The failed listing must reject with the first error object and have no reads in flight at the moment it settles. The queued worker must skip its read after receiving a permit, which leaves exactly eight failing-listing reads. The second listing's home also has an explicit enumeration, and that listing must return every record in that order. Two further listings of that home then enumerate together, so their sixteen workers request permits in one turn. Exactly eight record directories may begin hardening before any is released. A leaked permit admits fewer and a permit released twice admits more.
-- **FIFO admission.** One listing holds all eight permits while two single-record listings queue in a known order. With one permit circulating, the earlier listing must settle first. A LIFO queue serves the later listing first.
+- **November FIFO test, superseded in December.** One listing held all eight permits while two single-record listings queued in a known order. This version checked which listing settled first. The current test checks admission order directly, since completion order also depends on filesystem scheduling.
 - **Thrown `undefined`.** A warning callback that throws `undefined` while a malformed record is being reported must make the listing reject with exactly `undefined`.
 - **Unchanged earlier coverage:** hardening-sibling drain, corruption, missing, symlink, unsafe-entry and permission behaviour, and records removed after enumeration.
 
@@ -128,3 +128,15 @@ Claude Opus 5.5 High scored [3505b32](https://github.com/deveshsangwan/html-inbo
 The behavior probe now verifies permissive starting modes independently of umask. The [tradeoff summary](december-12/README.md#tradeoffs) distinguishes latency costs from the uncertainty of three observations. The first comparison of independent fixture runs failed on absolute paths in three symlink warnings. The follow-up substituted only the verified owned fixture prefixes and compared all fields. Within each run the full diagnostics agreed verbatim across builds.
 
 Integrate #116 before #122 so that the tests accompany the shared code. The common hardening block retains its listing-specific comment and the exact measured source. The [scope notes](README.md#decision-and-scope) explain the general join rule for direct lookups too. For 1.x, verify that the storage and filesystem mocks still intercept the compiled calls. The current CommonJS output looks them up on each invocation. An ESM or bundled build could require different test hooks.
+
+### December implementation review, round 7
+
+Claude Opus 5.5 High scored [3793ca9](https://github.com/deveshsangwan/html-inbox/commit/3793ca9a8564331b7677e5cee74f17f9510625bd) 9.2/10 and GPT-6.3 Astra High scored it 9.7/10. Both passed functionality, code quality and performance evidence for the bounded component. The sibling-drain regression now covers both direct lookups alongside listing. The [reader-count decision](december-12/README.md#tradeoffs) identifies where 32 readers were competitive. The remaining request-lifecycle decision includes stalled reads, queued workers, per-request memory and disconnects.
+
+The [Windows Source job](https://github.com/deveshsangwan/html-inbox/actions/runs/48977774820/job/150643126149) used Node 24.23.0 on merge `a7c95afc58712f3cb35711f335e5944969360331` of `3793ca9` into `4fdaedd`. These three tests ran without skips. The bounded replacement test verifies ten real replacements. Each precision test checks rejection of unequal identities and first-attempt acceptance of a matching large identity. These results do not identify the cause of the earlier Windows failure.
+
+```text
+ok 247 - catalog replacement retries stop after a bounded number of changing files
+ok 248 - catalog compares the full dev before accepting an open record
+ok 249 - catalog compares the full ino before accepting an open record
+```
