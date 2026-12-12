@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import statistics
 import subprocess
@@ -112,6 +113,19 @@ def has_expected_output(operation, stdout, stderr, version):
     return operation == 'list' and stdout == '[]\n'
 
 
+def check_launcher_bindings(consumer, node, path):
+    shim = consumer / 'node_modules/.bin/html-inbox'
+    entry = consumer / 'node_modules/html-inbox/bundle/index.js'
+    if not (shim.is_symlink() and shim.resolve() == entry and entry.is_file() and os.access(shim, os.X_OK)):
+        raise RuntimeError(f'{consumer}: local html-inbox shim must link to executable {entry}')
+
+    # npm prepends local and ancestor bin directories before the CLI's env node shebang runs.
+    bins = [str(parent / 'node_modules/.bin') for parent in (consumer, *consumer.parents)]
+    selected = shutil.which('node', path=os.pathsep.join([*bins, path]))
+    if not selected or not node.samefile(selected):
+        raise RuntimeError(f'{consumer}: launcher node {selected} differs from {node}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', type=Path, required=True, help='baseline consumer directory')
@@ -149,6 +163,10 @@ def main():
                'XDG_CONFIG_HOME': temporary, 'HTML_INBOX_HOME': str(root / 'library'),
                'HTML_INBOX_CATALOG_HOME': str(root / 'catalog'), 'npm_config_cache': str(root / 'npm-cache'),
                'npm_config_update_notifier': 'false', 'NO_COLOR': '1'}
+
+        if 'npm' in launchers or 'npx' in launchers:
+            for consumer in consumers.values():
+                check_launcher_bindings(consumer, node, env['PATH'])
 
         def probe_version(*executable):
             code, output, errors, _, _ = capture([*executable, '--version'], root, env)

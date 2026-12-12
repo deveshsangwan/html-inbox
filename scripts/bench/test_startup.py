@@ -56,21 +56,28 @@ class StandaloneTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.out = self.root / 'results'
         shutil.copyfile(startup.__file__, self.root / 'startup.py')
-        node = self.root / 'node'
-        node.write_text(NODE)
-        node.chmod(0o700)
+        self.node = self.root / 'node'
+        self.node.write_text(NODE)
+        self.node.chmod(0o700)
         for name in ('npm', 'npx'):
             (self.root / name).touch()
+
+        for variant in ('base', 'candidate'):
+            shim = self.root / variant / 'node_modules/.bin/html-inbox'
+            shim.parent.mkdir(parents=True)
+            shim.symlink_to('../html-inbox/bundle/index.js')
 
     def collect(self, base=CLI, candidate=CLI, *, launchers='direct', ignore_signals=False):
         for variant, script in [('base', base), ('candidate', candidate)]:
             package = self.root / variant / 'node_modules/html-inbox'
             (package / 'bundle').mkdir(parents=True)
             (package / 'package.json').write_text('{"version":"1.2.3"}')
-            (package / 'bundle/index.js').write_text(script)
+            entry = package / 'bundle/index.js'
+            entry.write_text(script)
+            entry.chmod(0o700)
 
         command = [sys.executable, '-B', '-O', 'startup.py', '--base', 'base', '--candidate', 'candidate',
-                   '--base-ref', 'old', '--candidate-ref', 'new', '--node', 'node', '--launchers', launchers,
+                   '--base-ref', 'old', '--candidate-ref', 'new', '--node', self.node.name, '--launchers', launchers,
                    '--out', 'results', '--samples', '1']
         if ignore_signals:
             command = ['/bin/sh', '-c', 'trap "" INT TERM; exec "$@"', 'sh', *command]
@@ -124,6 +131,8 @@ if [ -f first ]; then : > second; else : > first; fi
             self.assertEqual(metadata[name]['version'], '11.0.0')
 
     def test_direct_does_not_require_package_launchers(self):
+        self.node = self.node.rename(self.root / 'node20')
+        (self.root / 'candidate/node_modules/.bin/html-inbox').unlink()
         for name in ('npm', 'npx'):
             (self.root / name).unlink()
 
@@ -133,6 +142,36 @@ if [ -f first ]; then : > second; else : > first; fi
         self.assertEqual(metadata['launchers'], ['direct'])
         self.assertNotIn('npm', metadata)
         self.assertNotIn('npx', metadata)
+
+    def test_rejects_missing_local_shim_before_direct_samples(self):
+        (self.root / 'candidate/node_modules/.bin/html-inbox').unlink()
+        result = self.collect(launchers='direct,npm')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('local html-inbox shim', result.stderr)
+        self.assertFalse((self.out / 'samples.jsonl').exists())
+
+    def test_rejects_shim_pointing_to_other_consumer(self):
+        shim = self.root / 'base/node_modules/.bin/html-inbox'
+        shim.unlink()
+        shim.symlink_to(self.root / 'candidate/node_modules/html-inbox/bundle/index.js')
+        result = self.collect(launchers='npx')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('local html-inbox shim', result.stderr)
+
+    def test_rejects_unrelated_node_on_launcher_path(self):
+        self.node = self.node.rename(self.root / 'node20')
+        shutil.copy(self.node, self.root / 'node')
+        result = self.collect(launchers='npm')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('launcher node', result.stderr)
+
+    def test_rejects_node_shadowed_by_ancestor_package(self):
+        binaries = self.root / 'node_modules/.bin'
+        binaries.mkdir(parents=True)
+        shutil.copy(self.node, binaries / 'node')
+        result = self.collect(launchers='npx')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('launcher node', result.stderr)
 
     def test_fingerprints_include_the_final_partial_block(self):
         content = bytes(range(256)) * 513
