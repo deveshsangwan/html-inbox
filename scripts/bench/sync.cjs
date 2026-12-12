@@ -169,11 +169,13 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
           const result = await reconcileSyncRoutes({ store: source, peerId: sourcePeerId, credentials, routeIds: [outbound.id], deadlineMs });
           assert.equal(result.routes.length, 1);
           assert.equal(result.routes[0].status, "confirmed", JSON.stringify(result));
+          assert.equal(result.routes[0].historyReady, true, label);
           assert.equal(result.routes[0].transferred, expectedTransfers, label);
           const afterWire = server.status().counters;
 
           return {
             deadlineMs,
+            historyReady: result.routes[0].historyReady,
             transferred: result.routes[0].transferred,
             source: difference(storageCounters(source), beforeSource),
             receiver: difference(storageCounters(destination), beforeDestination),

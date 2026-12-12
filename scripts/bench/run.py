@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Linux resource runner. No third party Python packages; build and bundle first."""
 import argparse
+import base64
 from collections import Counter
+from datetime import datetime
 import filecmp
 import hashlib
 import json
@@ -32,6 +34,7 @@ KILL_SETTLE_SECONDS = 2
 PROBE_TIMEOUT_SECONDS = 60
 HASH_CHUNK_BYTES = 1 << 20
 DIST_HASH_FORMAT = 'path-nul-size-nul-content-v2'
+REPORT_VERSION = 2
 
 
 class BehaviorCheckError(RuntimeError):
@@ -223,7 +226,8 @@ def collect_metadata(args, runner, fixture_root):
     fingerprints = build_fingerprints(args)
     bundle_files = fingerprints['bundle_js_files']
 
-    return dict(commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(), dirty=probe('dirty', 'git', 'status', '--porcelain'),
+    return dict(report_version=REPORT_VERSION,
+                commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(), dirty=probe('dirty', 'git', 'status', '--porcelain'),
                 node=probe('node-version', args.node, '--version').strip(),
                 versions=json.loads(probe('node-versions', args.node, '-p', 'JSON.stringify(process.versions)')),
                 parser=json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version'],
@@ -480,10 +484,13 @@ def check_listing(output, expected_ids):
     documents = json.loads(output)
     expect(isinstance(documents, list), 'list did not return a JSON array')
     expect(len(documents) == len(expected_ids), 'wrong list length')
+    expect(all(isinstance(item, dict) and isinstance(item.get('id'), str) for item in documents),
+           'list entry has no document ID')
     for index, document in enumerate(sorted(documents, key=lambda item: item['id'])):
         expected = dict(schemaVersion=1, id=expected_ids[index], title=f'Benchmark {index}', type='report',
                         createdAt='2026-11-07T00:00:00.000Z', sourceFileName='fixture.html')
-        expect(document == expected, f'wrong list metadata for {expected_ids[index]}')
+        expect(type(document.get('schemaVersion')) is int and document == expected,
+               f'wrong list metadata for {expected_ids[index]}')
 
 
 def run_workloads(args, runner, root):
@@ -532,10 +539,27 @@ def run_workloads(args, runner, root):
 
 
 def check_export_report(result, expected_ids):
-    prefix = 'i/' + result['capability']
+    owner = result.get('ownerId')
+    expect(isinstance(owner, str) and re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',
+                                                  owner, re.IGNORECASE), 'invalid export owner UUID')
+    capability = result.get('capability')
+    expect(isinstance(capability, str) and re.fullmatch(r'[A-Za-z0-9_-]{22}', capability),
+           'invalid export capability')
+    # The last base64url character contains padding bits. Match validation.ts's canonical round trip.
+    decoded = base64.urlsafe_b64decode(capability + '==')
+    expect(base64.urlsafe_b64encode(decoded).decode().rstrip('=') == capability, 'noncanonical export capability')
+    prefix = 'i/' + capability
     expect(result['inboxPath'] == '/' + prefix, 'export capability mismatch')
+
     manifest = result['manifest']
-    expect(manifest['documentCount'] == len(expected_ids), 'wrong manifest document count')
+    expect(type(manifest.get('schemaVersion')) is int and manifest['schemaVersion'] == 1,
+           'invalid export manifest schema')
+    expect(type(manifest.get('documentCount')) is int and manifest['documentCount'] == len(expected_ids),
+           'wrong manifest document count')
+    try:
+        datetime.strptime(manifest.get('generatedAt'), '%Y-%m-%dT%H:%M:%S.%fZ')
+    except (TypeError, ValueError) as error:
+        raise BehaviorCheckError('invalid export timestamp') from error
 
     # Mirror the public export layout in static-export.ts independently of the reported file list.
     expected = {'index.html', '__html-inbox/ownership.json', f'{prefix}/index.html',
@@ -555,6 +579,18 @@ def check_export_report(result, expected_ids):
 
 
 def check_manifest(result, destination, expected_ids):
+    # Replacement uses this marker independently of the file hashes in the snapshot.
+    marker = destination / '__html-inbox/ownership.json'
+    expect(not marker.parent.is_symlink() and not marker.is_symlink(), 'linked export ownership marker')
+    try:
+        ownership = json.loads(marker.read_text())
+    except ValueError as error:
+        raise BehaviorCheckError('invalid ownership marker JSON') from error
+
+    expect(isinstance(ownership, dict) and type(ownership.get('schemaVersion')) is int
+           and ownership['schemaVersion'] == 1, 'invalid ownership marker schema')
+    expect(ownership.get('ownerId') == result.get('ownerId'), 'export ownership marker mismatch')
+
     inbox = next(destination.glob('i/*/index.html')).parent
     prefix = inbox.relative_to(destination).as_posix()
     expect(result['outputDir'] == str(destination) and result['capability'] == inbox.name,
@@ -622,14 +658,21 @@ def check_metrics(row, fields, label):
     expect(isinstance(row, dict), f'missing counters for {label}')
     for field in fields:
         value = row.get(field)
-        expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
-               f'invalid {field} for {label}')
+        if field in ('wall_ms', 'cpu_ms'):
+            expect(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                   f'invalid {field} for {label}')
+        else:
+            expect(type(value) is int and value >= 0, f'invalid {field} for {label}')
 
 
-def check_operation_resources(row, size):
+def check_operation_resources(row, size, legacy):
     label = row['label']
     amount = int(label.rsplit('/', 1)[1])
     check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
+    if label.startswith(('viewer/idle/', 'worker/')):
+        check_metrics(row, ('interval_ms',), label)
+        expect(row.get('interval_ms') == 1000, f'wrong observation interval for {label}')
+
     storage = ('commits', 'htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
     if label.startswith(('peer/initial/', 'peer/noop/', 'peer/repair/')):
         check_metrics(row.get('source'), storage, label)
@@ -640,6 +683,16 @@ def check_operation_resources(row, size):
         transfers = {'initial': amount, 'noop': 0, 'repair': 1}[phase]
         expect(row['transferred'] == row['receiver']['bodyTransfers'] == transfers, f'wrong transfers for {label}')
         expect(row['wire']['requests'] > 0 and row['wire']['rejected'] == 0, f'invalid requests for {label}')
+        expect(row['wire']['requestBytes'] > 0 and row['wire']['responseBytes'] > 0, f'missing payload for {label}')
+        # Each PUT sends the original uncompressed body. Protocol messages add to that lower bound.
+        if transfers:
+            expect(row['wire']['requestBytes'] >= transfers * size, f'payload smaller than bodies for {label}')
+        if not legacy or 'deadlineMs' in row:
+            check_metrics(row, ('deadlineMs',), label)
+            expect(row.get('deadlineMs') == 300_000, f'wrong reconciliation deadline for {label}')
+        if not legacy or 'historyReady' in row:
+            expect(row.get('historyReady') is True, f'unconfirmed history for {label}')
+
         # A future receiver may commit multiple bodies together.
         expect(not transfers or row['receiver']['commits'] > 0, f'missing commit for {label}')
     elif label.startswith(('managed/', 'peer/source-')):
@@ -651,7 +704,9 @@ def check_operation_resources(row, size):
             if 'publish/' in label:
                 check_metrics(row, ('bodyBytes',), label)
                 expect(row['bodyBytes'] == amount * size, f'wrong publication size for {label}')
+                expect(not amount or row['source']['commits'] > 0, f'missing publication commit for {label}')
     elif label.startswith('parser/'):
+        check_metrics(row, ('bytes',), label)
         expect(row.get('bytes') == amount, f'wrong parser input size for {label}')
     elif label.startswith('viewer/') and not label.startswith('viewer/idle/'):
         check_metrics(row, ('response_bytes',), label)
@@ -659,7 +714,7 @@ def check_operation_resources(row, size):
                f'wrong response size for {label}')
 
 
-def check_operations(output, expected, fixture_size=None):
+def check_operations(output, expected, fixture_size=None, *, legacy=False):
     operations = []
     counts = Counter()
     for line in output.splitlines():
@@ -668,11 +723,12 @@ def check_operations(output, expected, fixture_size=None):
         label = row['label']
         check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
-            check_operation_resources(row, fixture_size)
+            check_operation_resources(row, fixture_size, legacy)
         operations.append((label, row['wall_ms']))
 
         if label.startswith('worker/'):
             expect(label.startswith(('worker/idle/', 'worker/maintenance/')), 'unexpected worker label')
+            check_metrics(row, ('passes',), label)
             state = label.split('/')[1]
             expect(row.get('state') == state and row.get('passes') == int(state == 'maintenance')
                    and type(row.get('completed_run_at')) is int and row['completed_run_at'] > 0,

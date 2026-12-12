@@ -7,11 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from run import BUNDLE, REPO, BehaviorCheckError
-from verify_report import verify
+from run import BUNDLE, REPO, REPORT_VERSION, BehaviorCheckError, check_operations
+from verify_report import check_command, verify
 
 ARCHIVE = Path(__file__).parent / 'evidence/9394bb0/qualification.tar.gz'
 COMMIT = '9394bb0a898cbf4088c558e3ab9da2c5dc733120'
+V2_ARCHIVE = Path(__file__).parent / 'evidence/bc5ffe0/qualification.tar.gz'
+V2_COMMIT = 'bc5ffe0df323d728a797b96ea3ce0da9b5bfdfb7'
 
 
 class ReportTests(unittest.TestCase):
@@ -20,8 +22,8 @@ class ReportTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
 
-    def load_report(self, profile):
-        with tarfile.open(ARCHIVE) as archive:
+    def load_report(self, profile, source=ARCHIVE):
+        with tarfile.open(source) as archive:
             for name in ('environment.json', 'cleanup.json', 'summary.json', 'samples.jsonl'):
                 with archive.extractfile(f'{profile}/{name}') as stream:
                     (self.directory / name).write_bytes(stream.read())
@@ -41,11 +43,57 @@ class ReportTests(unittest.TestCase):
                     with self.assertRaisesRegex(BehaviorCheckError, 'missing samples'):
                         verify(self.directory, COMMIT, major, event)
 
+    def test_versioned_profiles_and_downgrade(self):
+        for profile, event in [('cli', 'pull_request'), ('full', 'workflow_dispatch'), ('peer', 'peer-smoke')]:
+            for major in (20, 24):
+                with self.subTest(profile=profile, major=major):
+                    self.load_report(f'{profile}{major}', V2_ARCHIVE)
+                    verify(self.directory, V2_COMMIT, major, event)
+                    path = self.directory / 'environment.json'
+                    environment = json.loads(path.read_text())
+                    del environment['report_version']
+                    path.write_text(json.dumps(environment))
+                    with self.assertRaisesRegex(BehaviorCheckError, 'report version'):
+                        verify(self.directory, V2_COMMIT, major, event)
+
+    def test_success_requires_consistent_outcome_and_cleanup(self):
+        self.load_report('cli20', V2_ARCHIVE)
+        cases = {'summary': [('success', 'false'), ('failure', 'error'), ('interrupted_by', 15)],
+                 'cleanup': [('fixture_root_removed', 'false'), ('children_reaped', 1),
+                             ('process_groups_empty', 'yes'), ('unverified_groups', None), ('fixture_root', '/other')]}
+        for name, mutations in cases.items():
+            path = self.directory / f'{name}.json'
+            original = json.loads(path.read_text())
+            for field, value in mutations:
+                with self.subTest(field=field):
+                    path.write_text(json.dumps({**original, field: value}))
+                    with self.assertRaises(BehaviorCheckError):
+                        verify(self.directory, V2_COMMIT, 20, 'pull_request')
+            path.write_text(json.dumps(original))
+
+    def test_full_profile_helper_arguments(self):
+        rows = self.load_report('full20', V2_ARCHIVE)
+        root = Path(json.loads((self.directory / 'environment.json').read_text())['fixture_root'])
+        for row in rows:
+            if not row['label'].startswith(('viewer/', 'worker/', 'managed/', 'sync/', 'parser/')):
+                continue
+
+            # Only the checkout prefix changes on a different machine.
+            command = row['command']
+            command[1] = str(REPO / 'scripts/bench/workload.cjs')
+            check_command(row, command[0], root, 2)
+            for index in range(len(command)):
+                with self.subTest(label=row['label'], index=index):
+                    changed = command.copy()
+                    changed[index] += '-wrong'
+                    with self.assertRaisesRegex(BehaviorCheckError, 'wrong command'):
+                        check_command({**row, 'command': changed}, command[0], root, 2)
+
     def test_process_metrics_behavior_and_summary(self):
         rows = self.load_report('cli20')
         for key, value in [('peak_rss_kib', None), ('input_blocks', -1), ('cpu_ms', float('inf')),
                            ('runner_peak_rss_kib_at_spawn', True), ('behavior', 'none'), ('wall_ms', 100),
-                           ('stdout', '')]:
+                           ('stdout', ''), ('exit_code', False), ('output_blocks', 0.5)]:
             with self.subTest(key=key):
                 self.write_samples([rows[0], {**rows[1], key: value}, *rows[2:]])
                 with self.assertRaises(BehaviorCheckError):
@@ -80,34 +128,55 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(BehaviorCheckError, 'invalid snapshot hash'):
             verify(self.directory, COMMIT, 20, 'pull_request')
 
+    def test_manifest_schema_and_types(self):
+        rows = self.load_report('cli20', V2_ARCHIVE)
+        export = next(row for row in rows if row['label'] == 'cli/export/0')
+        original = export['stdout']
+        for field, value in [('schemaVersion', True), ('schemaVersion', 2), ('documentCount', False),
+                             ('generatedAt', 'invalid')]:
+            with self.subTest(field=field, value=value):
+                result = json.loads(original)
+                result['manifest'][field] = value
+                export['stdout'] = json.dumps(result)
+                self.write_samples(rows)
+                with self.assertRaises(BehaviorCheckError):
+                    verify(self.directory, V2_COMMIT, 20, 'pull_request')
+
     def test_workspace_checks_harness_digest_cli_command_and_version(self):
-        rows = self.load_report('cli20')
+        rows = self.load_report('cli20', V2_ARCHIVE)
+        node = str(Path(shutil.which('node')).resolve())
         for row in rows:
             if row['label'].startswith('cli/'):
-                row['command'][:2] = [str(Path(shutil.which('node')).resolve()), str(BUNDLE)]
+                row['command'][:2] = [node, str(BUNDLE)]
+            if row['label'].startswith('setup/'):
+                row['command'][:2] = [node, str(REPO / 'scripts/bench/workload.cjs')]
         version = next(row for row in rows if row['label'] == 'cli/version')
         version['stdout'] = json.loads((REPO / 'packages/cli/package.json').read_text())['version'] + '\n'
         self.write_samples(rows)
 
         path = self.directory / 'environment.json'
         environment = json.loads(path.read_text())
+        environment['report_version'] = REPORT_VERSION
+        path.write_text(json.dumps(environment))
         with patch('verify_report.build_fingerprints', return_value=environment['fingerprints']):
-            verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
-            for field, value in [('stdout', 'wrong\n'), ('command', ['/wrong/node', str(BUNDLE)])]:
-                with self.subTest(field=field):
-                    original = version[field]
-                    version[field] = value
+            verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
+            setup = next(row for row in rows if row['label'] == 'setup/100')
+            for row, field, value in [(version, 'stdout', 'wrong\n'), (version, 'command', ['/wrong/node', str(BUNDLE)]),
+                                      (setup, 'command', [*setup['command'][:-1], '2'])]:
+                with self.subTest(field=field, label=row['label']):
+                    original = row[field]
+                    row[field] = value
                     self.write_samples(rows)
-                    with self.assertRaisesRegex(BehaviorCheckError, 'package version|wrong CLI executable'):
-                        verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
-                    version[field] = original
+                    with self.assertRaisesRegex(BehaviorCheckError, 'package version|wrong command'):
+                        verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
+                    row[field] = original
             self.write_samples(rows)
 
             changed = json.loads(path.read_text())
             changed['fingerprints']['harness_sha256']['scripts/bench/run.py'] = '0' * 64
             path.write_text(json.dumps(changed))
             with self.assertRaisesRegex(BehaviorCheckError, 'differ from workspace'):
-                verify(self.directory, COMMIT, 20, 'pull_request', workspace=True)
+                verify(self.directory, V2_COMMIT, 20, 'pull_request', workspace=True)
 
     def test_unknown_dist_format_is_not_a_legacy_report(self):
         self.load_report('cli20')
@@ -134,16 +203,41 @@ class ReportTests(unittest.TestCase):
                     verify(self.directory, COMMIT, 20, 'pull_request')
                 container[key] = original
 
+    def test_new_peer_samples_require_history_and_the_api_deadline(self):
+        rows = self.load_report('full20')
+        peer = next(row for row in rows if row['label'] == 'sync/100')
+        noop = next(row for row in map(json.loads, peer['stdout'].splitlines()) if row['label'] == 'peer/noop/100')
+        expected = {noop['label']: 1}
+        check_operations(json.dumps(noop), expected, legacy=True)
+        noop.update(historyReady=True, deadlineMs=300_000)
+        check_operations(json.dumps(noop), expected)
+        for key, value in [('historyReady', False), ('deadlineMs', 30_000)]:
+            with self.subTest(key=key):
+                missing = noop.copy()
+                del missing[key]
+                for changed in (missing, {**noop, key: value}):
+                    with self.assertRaises(BehaviorCheckError):
+                        check_operations(json.dumps(changed), expected)
+
     def test_resource_fields_must_agree_with_the_fixture_even_when_timings_match(self):
         rows = self.load_report('full20')
         cases = [
             ('sync/100', 'peer/initial/100', 'io.wchar', None),
             ('sync/100', 'peer/initial/100', 'wire.responseBytes', None),
             ('sync/100', 'peer/initial/100', 'wire.requests', 0),
+            ('sync/100', 'peer/initial/100', 'wire.requests', 1.5),
+            ('sync/100', 'peer/initial/100', 'wire.requestBytes', 1023999),
+            ('sync/100', 'peer/repair/100', 'wire.requestBytes', 10239),
+            ('sync/100', 'peer/noop/100', 'wire.requestBytes', 0),
+            ('sync/100', 'peer/noop/100', 'wire.responseBytes', 0),
             ('sync/100', 'peer/initial/100', 'receiver.commits', 0),
             ('sync/100', 'peer/initial/100', 'transferred', None),
             ('managed/100', 'managed/status/100', 'records', 0),
             ('managed/100', 'managed/publish/100', 'bodyBytes', 0),
+            ('managed/100', 'managed/publish/100', 'source.commits', 0),
+            ('viewer/0', 'viewer/idle/0', 'interval_ms', 0),
+            ('worker/0', 'worker/idle/0', 'interval_ms', None),
+            ('worker/0', 'worker/idle/0', 'passes', False),
             ('viewer/100', 'viewer/content/100', 'response_bytes', 1),
             ('viewer/0', 'viewer/index/0', 'response_bytes', 0),
             ('parser/text/10240', 'parser/text/10240', 'bytes', 1),
