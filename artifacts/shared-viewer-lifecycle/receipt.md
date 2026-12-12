@@ -190,9 +190,27 @@ node --test --test-reporter=tap scripts/sync-reader-browser.test.mjs
 node scripts/run-browser-tests.mjs
 ```
 
-All six commands exited zero and all children joined without runner intervention. The wrapper exited 1 for one zero-byte Chromium temporary file. A separate cleanup moved it into private evidence storage, verified the same inode and confirmed an empty temporary directory. Original receipt SHA-256 `8b5ff8c0848cd2236d76ab81f8d06d51224b444ec80ba7d685373f92b977510c`, cleanup SHA-256 `a5cb8d7bca64eca231bb90440c5cb90780ff7481faccce7b0a45bdb51a2b8fb9`.
+All six commands exited zero. The runner reaped all children and sent no forced signals. Ten adopted browser children had raw wait status 15 (SIGTERM). The wrapper exited 1 for one zero-byte Chromium temporary file. A separate cleanup moved it into private evidence storage and confirmed an empty temporary directory. Original receipt SHA-256 `8b5ff8c0848cd2236d76ab81f8d06d51224b444ec80ba7d685373f92b977510c`, cleanup SHA-256 `a5cb8d7bca64eca231bb90440c5cb90780ff7481faccce7b0a45bdb51a2b8fb9`.
 
 The `06465fc` merge incorporated PR114 at `75b89136347093481a190b946cf02acb9bf5d355`. Only benchmark files and the Verify workflow changed from the tested `02807b5`.
+
+## Storage revalidation after a denial
+
+[Hosted run 48988404803](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803) passed all 16 Actions jobs for `3708468` on `75b8913`. [Windows](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803/job/150677108535) passed 448 source tests including the four workers and inspection-and-unlock. [macOS](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803/job/150677108534) passed both foreground cases. Ubuntu [Node 20](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803/job/150677108804) and [Node 24](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803/job/150677108511) passed the deletion and finalization cases. Both [Node 20](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803/job/150677108538) and [Node 24](https://github.com/deveshsangwan/html-inbox/actions/runs/48988404803/job/150677108518) passed the truncated and malformed transport cases.
+
+The new public worker controls inject a persistent identity read failure during lock payload failure or after successful unlock following a denied rename. With the `3708468` worker on Node 24 the first cause was EIO instead of EPERM in both cases. The ordinary denial passed. Exit 1, two failures, one pass, no cancellations.
+
+On `ba8c3aa2408b10ca98d7440ed36ac67e533799f1`, failed storage revalidation preserves the outer identity conflict (HTTP 409), the original denial and any release failure within two IPC cause levels. Messages are bounded at 2,048 characters. Deeper details may be omitted. A successful check leaves an ordinary denial unclassified as a conflict (HTTP 500). The same candidate forwards synchronous throws from the delayed test listener to its existing startup error handler.
+
+```sh
+node --test --test-reporter=tap --test-name-pattern='^public deletion preserves the denial across storage revalidation' packages/cli/dist/document-deletion-worker.test.js
+node --test --test-reporter=tap packages/cli/dist/document-deletion-worker.test.js packages/cli/dist/document-deletion.test.js packages/cli/dist/viewer-document-deletion.test.js
+node --test --test-reporter=tap scripts/viewer-fixture-browser.test.mjs
+```
+
+The first command used the prior worker in a disposable build. After byte-for-byte restoration, Node 24 typecheck and build passed. The other commands passed 100 deletion/viewer tests with one Windows-only skip and 18 fixture tests on each of Node 20.20.2 and 24.19.0. The waiting terminal disconnected with exit 143 before admission. The original supervised run entered once and exited 0 with all children joined, no forced termination and empty temporary inventory. Negative log SHA-256 `103b18d6dce1a1b7df28acb88630f896ad236dd700c2e69beefd0c0f996ebec7`, receipt SHA-256 `2fbca84416e4590ac3a00fa4806122d2c29ece39a3c4db7a561492df85bfeccc`.
+
+PR114 at `32bbbf2` was included before these checks. The subsequent `b345300` merge of `62cece1` changed only benchmark Python files and documentation. All product and test inputs above match the tested source.
 
 ## Review boundaries
 
