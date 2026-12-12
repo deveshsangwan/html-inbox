@@ -42,7 +42,7 @@ Council round 1 reviewed `3a61d7c`: Claude Opus 5.5 at high effort scored 8.0/10
 - **Thrown `undefined`.** A warning callback that throws `undefined` while a malformed record is being reported must make the listing reject with exactly `undefined`.
 - **Unchanged earlier coverage:** hardening-sibling drain, corruption, missing, symlink, unsafe-entry and permission behaviour, and records removed after enumeration.
 
-Council round 2 reviewed `0ec8db6`. GPT-6.2 Sol at high effort scored 9.0/10, again with no production defect. It found that the cross-listing test still assumed the healthy home enumerated in seed order, that the late tied read relied on timing, that the reproduction note understated checkout writes, and that the earlier note about `undefined` was too broad. A filesystem rejection caught by `readMetadata` does become a `TypeError` when `.code` is read, but a warning callback that throws `undefined` reaches the worker unchanged. The tests and README now cover those points. The Claude Opus 5.5 round-2 run failed on a provider rate limit before reporting, so that round has no Opus score.
+Council round 2 reviewed `0ec8db6`. GPT-6.2 Sol at high effort scored 9.0/10, again with no production defect. It found that the cross-listing test still assumed the healthy home enumerated in seed order, that the late tied read relied on timing, that the reproduction note understated checkout writes, and that the earlier note about `undefined` was too broad. For malformed JSON, a warning callback that throws `undefined` reaches the listing worker unchanged. When hardening returns `incomplete`, the callback runs inside the filesystem try block. Its thrown `undefined` then produces a `TypeError` in the catch block that reads `.code`, as on the parent. After its rate limit cleared, Claude Opus 5.5 returned 8.0/10 for this same revision and independently reproduced the tie-test flake.
 
 Mutants of a compiled copy were each run three times on Node 24.19.0. Each of these failed at least one test every run:
 
@@ -73,4 +73,16 @@ Council round 4 reviewed `6832f50`. Claude Opus 5.5 at high effort scored 9.2/10
 - **Timeouts and corruption cases.** Following Opus, every listing test has a timeout. The corruption test also covers a metadata ID that does not match its directory and a symlinked `index.html`.
 - **README.** The README notes that a failed listing's waiting worker must still receive a permit before the listing rejects. It corrects two rounded percentages, 14.1% and 7.3%, from the raw samples.
 
-Opus's mutant without the loop's `!hasFailed` guard survives and is accepted as equivalent. The post-acquire check still prevents every read; the only cost is one permit acquisition and release per remaining entry after a failure.
+Removing the loop’s `!hasFailed` guard preserves the output. Each worker can acquire at most one extra permit before its post-acquire check returns. This can delay rejection while other listings hold permits.
+
+## Later qualification
+
+Round 5 Opus scored [88cf1ac](https://github.com/deveshsangwan/html-inbox/commit/88cf1ac1e2408382c2d195a9141e48ee42620414) 9.3/10. GPT-6.2 Sol scored the same revision 9.1/10. Neither reviewer found a listing production defect. Sol verified all 54 final measurement groups and flagged gate cleanup, sibling draining on ENOENT, the archived 32-reader diff, and the extra permit wait. The warning and extra-permit qualifications above incorporate the two documentation findings.
+
+The catalog change in [e2f99a9](https://github.com/deveshsangwan/html-inbox/commit/e2f99a93958a7434e0eac8cd594c267a2547cf32) applies to catalog JSON record reads. It compares the pathname and opened descriptor using exact BigInt device and inode values. Separate device and inode regressions demonstrate that Number conversion collapsed distinct identities in the parent. The original Windows job recorded unexpected fulfillment without recording the intercept count or identities. Its cause remains unknown. The change leaves the listing pool, other filesystem identity checks, and historical measurements outside its scope. [Original Windows job](https://github.com/deveshsangwan/html-inbox/actions/runs/45231408790/job/137891617193) · [Successor CI](https://github.com/deveshsangwan/html-inbox/actions/runs/45237889953)
+
+## December follow-up
+
+The FIFO test now records admission at the first directory check for each waiting record. The failure test holds all eight permits after transfer to the healthy listing. The failed listing must still be pending after all its active reads finish, until the queued worker receives a permit and exits without reading record nine. Both tests release their gates and join the listings in `finally`.
+
+The [current reproduction instructions](README.md#reproduce) supersede the historical in-place build procedure. Compilation and seeding use private output trees. The runner rejects identical compiled backends before measuring. The historical samples, including the original 32-reader working-tree diff, retain their original fingerprints.

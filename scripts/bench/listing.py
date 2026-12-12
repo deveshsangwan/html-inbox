@@ -19,6 +19,65 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def backend_variants(candidate):
+    baseline = subprocess.check_output(['git', 'show', f'{BASE}:packages/cli/src/backend.ts'], cwd=REPO)
+    variants = {'base': baseline}
+
+    for limit in ['8', '32']:
+        content, count = re.subn(rb'^const LISTING_READ_LIMIT = (?:8|32)(?=;\r?$)',
+                                 f'const LISTING_READ_LIMIT = {limit}'.encode(), candidate, flags=re.M)
+
+        if count != 1:
+            raise ValueError('Expected one LISTING_READ_LIMIT declaration set to 8 or 32')
+
+        variants[limit] = content
+
+    return variants
+
+
+def build_variants(out):
+    builds = {}
+
+    with tempfile.TemporaryDirectory(prefix='listing-build-', dir=out) as directory:
+        workspace = Path(directory)
+        cli = workspace / 'packages/cli'
+        shutil.copytree(REPO / 'packages/cli/src', cli / 'src')
+        for path in ['tsconfig.base.json', 'packages/cli/tsconfig.json', 'packages/cli/package.json']:
+            shutil.copyfile(REPO / path, workspace / path)
+        (workspace / 'node_modules').symlink_to(REPO / 'node_modules', target_is_directory=True)
+
+        source = cli / 'src/backend.ts'
+        for variant, content in backend_variants(source.read_bytes()).items():
+            source.write_bytes(content)
+            with (out / f'build-{variant}.log').open('w') as log:
+                subprocess.run([REPO / 'node_modules/.bin/tsc-rs', '-p', 'tsconfig.json'], cwd=cli,
+                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+
+            # Moving the completed output leaves a clean dist for the next compile.
+            target = out / f'dist-{variant}'
+            (cli / 'dist').rename(target)
+            builds[variant] = {'source_sha256': hashlib.sha256(content).hexdigest(),
+                               'files': {str(file.relative_to(target)): digest(file) for file in sorted(target.rglob('*.js'))}}
+
+    if len({build['files']['backend.js'] for build in builds.values()}) != len(builds):
+        raise ValueError('Expected three distinct compiled backends')
+
+    return builds
+
+
+def prepare_seeder(fixture_root, out):
+    # workload.cjs resolves documents.js relative to its own location. The original
+    # measurements seeded with the last build (32), independently of sample order.
+    seeder = fixture_root / 'scripts/bench/workload.cjs'
+    seeder.parent.mkdir(parents=True)
+    shutil.copyfile(REPO / 'scripts/bench/workload.cjs', seeder)
+    dist = fixture_root / 'packages/cli/dist'
+    dist.parent.mkdir(parents=True)
+    dist.symlink_to(out / 'dist-32', target_is_directory=True)
+
+    return seeder
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
@@ -27,44 +86,33 @@ def main():
     parser.add_argument('--samples', type=int, default=3)
     args = parser.parse_args()
 
+    if args.samples < 1:
+        parser.error('--samples must be positive')
+
     out = args.out.resolve()
+    if REPO / 'packages/cli' in out.parents:
+        parser.error('--out must be outside packages/cli')
+
     out.mkdir(parents=True, exist_ok=False)
-
-    source = REPO / 'packages/cli/src/backend.ts'
-    candidate = source.read_bytes()
-    baseline = subprocess.check_output(['git', 'show', f'{BASE}:packages/cli/src/backend.ts'], cwd=REPO)
-    builds = {}
-
-    try:
-        for variant, content in [('base', baseline), ('8', re.sub(rb'LISTING_READ_LIMIT = \d+', b'LISTING_READ_LIMIT = 8', candidate)), ('32', re.sub(rb'LISTING_READ_LIMIT = \d+', b'LISTING_READ_LIMIT = 32', candidate))]:
-            source.write_bytes(content)
-            with (out / f'build-{variant}.log').open('w') as log:
-                subprocess.run(['pnpm', 'build'], cwd=REPO, stdout=log, stderr=subprocess.STDOUT, check=True)
-
-            target = out / f'dist-{variant}'
-            shutil.copytree(REPO / 'packages/cli/dist', target)
-            builds[variant] = {'source_sha256': hashlib.sha256(content).hexdigest(),
-                               'files': {str(file.relative_to(target)): digest(file) for file in sorted(target.glob('*.js'))}}
-    finally:
-        source.write_bytes(candidate)
-
-    fixture_root = Path(tempfile.mkdtemp(prefix='listing-fixtures-', dir=out))
+    builds = build_variants(out)
     hashes = {}
 
+    fixture_root = Path(tempfile.mkdtemp(prefix='listing-fixtures-', dir=out))
     try:
+        seeder = prepare_seeder(fixture_root, out)
         environment = {'base': BASE, 'candidate_diff': subprocess.check_output(['git', 'diff', '--', 'packages/cli/src/backend.ts'], cwd=REPO, text=True),
                        'build_node': subprocess.check_output(['node', '--version'], text=True).strip(),
                        'kernel': subprocess.check_output(['uname', '-a'], text=True).strip(),
                        'filesystem': subprocess.check_output(['df', '-T', str(fixture_root)], text=True),
                        'builds': builds, 'fixture_root': str(fixture_root), 'samples': args.samples,
-                       'cache': 'uncontrolled warm OS cache; fixtures freshly written on ext4; child warms once before timing; no physical disk I/O claim'}
+                       'cache': 'uncontrolled warm OS cache; fixtures freshly written on filesystem reported above; child warms once before timing; no physical disk I/O claim'}
         (out / 'environment.json').write_text(json.dumps(environment, indent=2))
 
         for count in [100, 1000, 5000]:
             home = fixture_root / str(count)
             env = {'PATH': os.environ['PATH'], 'HOME': str(fixture_root), 'TMPDIR': str(fixture_root),
                    'HTML_INBOX_HOME': str(home), 'HTML_INBOX_CATALOG_HOME': str(fixture_root / 'catalog')}
-            subprocess.run([args.node24, str(REPO / 'scripts/bench/workload.cjs'), 'seed', str(home), str(count), '10240', '1'], env=env, check=True)
+            subprocess.run([args.node24, str(seeder), 'seed', str(home), str(count), '10240', '1'], env=env, check=True, timeout=180)
 
             for node in [args.node20, args.node24]:
                 for mode in ['direct1', 'direct4', 'http4']:
@@ -87,8 +135,8 @@ def main():
 
                             measured = json.loads(result.stdout)
                             key = (count, mode)
-                            if key in hashes:
-                                assert hashes[key] == measured['output_hash'], key
+                            if key in hashes and hashes[key] != measured['output_hash']:
+                                raise ValueError(f'Output changed for {count} records in {mode} on {node} ({variant})')
 
                             hashes[key] = measured['output_hash']
 
