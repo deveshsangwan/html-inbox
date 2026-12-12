@@ -14,6 +14,8 @@ Primary success metric is elapsed time for installed `--help` and `--version`. R
 
 Measure `npm exec --offline -- html-inbox <args>` and `npx --offline html-inbox <args>` from each consumer separately from direct execution. Resolve npm/npx CLI entrypoints and invoke them with the selected Node executable; prepend that runtime's directory to PATH so the launched CLI uses the same runtime. Record actual runtime/npm versions, artifact hashes, exact commands, and base/candidate refs. No registry fetch is part of a timed sample.
 
+The current `scripts/bench/startup.py` supports Python 3.9 and later on Linux. It probes only the selected launchers. Use `--launchers direct` to compare already-installed consumers with a standalone Node binary. The archived three-launcher comparison used the [runner at 47b38db](https://github.com/deveshsangwan/html-inbox/blob/47b38dbf933d3a7eef85e43ab823f1956dd531c3/scripts/bench/startup.py), which requires Python 3.11 or later.
+
 Use a focused companion to the #89 Linux wait4 runner for paired installed artifacts, 20 alternating samples per variant/command/runtime/launcher, after two untimed warmups. Keep stdout, stderr and exit code, require exact equivalence for help/version/errors, and record per-sample elapsed/CPU/peak RSS plus min/median/max. Filesystem caches are uncontrolled and warm; no cold-cache claim. CPU includes waited descendants, while peak RSS is the largest process high-water mark, not aggregate tree RSS. Launcher overhead must remain separately labeled. Save raw results with a durable report reference before reviews.
 
 ## November qualification gates

@@ -13,8 +13,12 @@ import time
 
 
 def digest(file):
+    checksum = hashlib.sha256()
     with file.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        while chunk := stream.read(64 * 1024):
+            checksum.update(chunk)
+
+    return checksum.hexdigest()
 
 
 def fingerprint(directory):
@@ -158,7 +162,10 @@ def main():
                         node_sha256=digest(node), runner_sha256=digest(Path(__file__)),
                         cache='uncontrolled warm filesystem caches', launchers=launchers,
                         fingerprints={v: fingerprint(p / 'node_modules/html-inbox') for v, p in consumers.items()})
-        for name in ['npm', 'npx']:
+        for name in launchers:
+            if name == 'direct':
+                continue
+
             cli = (node.parent / name).resolve()
             metadata[name] = dict(path=str(cli), sha256=digest(cli), version=probe_version(node, cli))
         (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2) + '\n')
@@ -168,7 +175,7 @@ def main():
             if launcher == 'direct':
                 command = [str(node), str(consumer / 'node_modules/html-inbox/bundle/index.js'), *arguments]
             else:
-                cli = str((node.parent / launcher).resolve())
+                cli = metadata[launcher]['path']
                 prefix = ['exec', '--offline', '--', 'html-inbox'] if launcher == 'npm' else ['--offline', 'html-inbox']
                 command = [str(node), cli, *prefix, *arguments]
 

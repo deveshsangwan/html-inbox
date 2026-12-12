@@ -1,4 +1,5 @@
 """Exercise the standalone startup runner with disposable installed CLI fixtures."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,7 +51,9 @@ esac
 
 class StandaloneTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
         self.out = self.root / 'results'
         shutil.copyfile(startup.__file__, self.root / 'startup.py')
         node = self.root / 'node'
@@ -113,13 +116,31 @@ if [ -f first ]; then : > second; else : > first; fi
 
     def test_metadata_probes_use_private_working_directory_and_environment(self):
         with patch.dict(os.environ, NODE_OPTIONS='--require=outside', npm_config_prefix='/outside'):
-            result = self.collect()
+            result = self.collect(launchers='direct,npm,npx')
 
         self.assertEqual(result.returncode, 0, result.stderr)
         metadata = json.loads((self.out / 'environment.json').read_text())
         self.assertEqual(metadata['node_version'], 'v24.0.0')
         for name in ('npm', 'npx'):
             self.assertEqual(metadata[name]['version'], '11.0.0')
+
+    def test_direct_does_not_require_package_launchers(self):
+        for name in ('npm', 'npx'):
+            (self.root / name).unlink()
+
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        metadata = json.loads((self.out / 'environment.json').read_text())
+        self.assertEqual(metadata['launchers'], ['direct'])
+        self.assertNotIn('npm', metadata)
+        self.assertNotIn('npx', metadata)
+
+    def test_fingerprints_include_the_final_partial_block(self):
+        content = bytes(range(256)) * 513
+        artifact = self.root / 'artifact'
+        artifact.write_bytes(content)
+
+        self.assertEqual(startup.digest(artifact), hashlib.sha256(content).hexdigest())
 
     def test_rejects_candidate_stderr_drift_during_warmup(self):
         result = self.collect(candidate=CLI.replace("option '--json'", "option: --json"))
@@ -140,12 +161,17 @@ if [ -f first ]; then : > second; else : > first; fi
 
 
 class SupervisionTests(unittest.TestCase):
+    def patch(self, target, name, **options):
+        replacement = patch.object(target, name, **options)
+        self.addCleanup(replacement.stop)
+        return replacement.start()
+
     def setUp(self):
-        self.spawn = self.enterContext(patch.object(startup.subprocess, 'Popen'))
+        self.spawn = self.patch(startup.subprocess, 'Popen')
         self.spawn.return_value.pid = 123
-        self.wait = self.enterContext(patch.object(os, 'waitid'))
-        self.kill = self.enterContext(patch.object(os, 'killpg'))
-        self.reap = self.enterContext(patch.object(os, 'wait4', side_effect=self.reap_after_kill))
+        self.wait = self.patch(os, 'waitid')
+        self.kill = self.patch(os, 'killpg')
+        self.reap = self.patch(os, 'wait4', side_effect=self.reap_after_kill)
 
         previous = signal.signal(signal.SIGTERM, self.interrupt_after_reap)
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
@@ -201,7 +227,7 @@ class SupervisionTests(unittest.TestCase):
         self.assertFalse(continued)
 
     def test_wall_time_includes_spawn_and_wait_but_excludes_cleanup(self):
-        clock = self.enterContext(patch.object(startup.time, 'perf_counter', return_value=1))
+        clock = self.patch(startup.time, 'perf_counter', return_value=1)
 
         def spawn(*args, **kwargs):
             clock.return_value = 1.125
