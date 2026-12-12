@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export async function readResolution({ scriptDirectory } = {}) {
+export async function readResolution() {
   const reference = await readFile(new URL("../skills/html-inbox/references/cli-resolution.md", import.meta.url), "utf8");
   const remoteReference = await readFile(new URL("../skills/html-inbox-remote/references/cli-resolution.md", import.meta.url), "utf8");
   assert.equal(remoteReference, reference, "Individually installed skills must carry the same resolution policy");
@@ -19,26 +19,7 @@ export async function readResolution({ scriptDirectory } = {}) {
 
   const skillDirectory = fileURLToPath(new URL("../skills/html-inbox/", import.meta.url)).replaceAll("'", "''");
 
-  const resolver = powershell.replace("<installed-skill-directory>", skillDirectory);
-  if (scriptDirectory && process.platform === "win32") {
-    // Run the registry smoke as a script so PowerShell reports a file and line on failure.
-    // Record the dispatcher's status before the host exits. The viewer's JSON only describes the viewer.
-    const scriptFile = path.join(scriptDirectory, "skill-operation.ps1");
-    await writeFile(scriptFile, `try {
-${powerShellOperation(resolver)}
-  $dispatcherExit = $LASTEXITCODE
-  [Console]::Error.WriteLine("Windows dispatcher exit: $dispatcherExit")
-  exit $dispatcherExit
-} catch {
-  [Console]::Error.WriteLine($_.Exception.ToString())
-  throw
-}
-`, { flag: "wx" });
-
-    return { bash, powershell: resolver, scriptFile };
-  }
-
-  return { bash, powershell: resolver };
+  return { bash, powershell: powershell.replace("<installed-skill-directory>", skillDirectory) };
 }
 
 function powerShellOperation(resolver) {
@@ -90,4 +71,27 @@ export async function runCommand(command, args, { cwd, env = {}, timeout = 120_0
       resolve({ code, stdout, stderr });
     });
   });
+}
+
+export async function readRegistryResolution(scriptDirectory) {
+  const resolution = await readResolution();
+  if (process.platform !== "win32") {
+    return resolution;
+  }
+
+  // Run the registry smoke as a script so PowerShell reports a file and line on failure.
+  // Record the dispatcher's status before the host exits. The viewer's JSON only describes the viewer.
+  const scriptFile = path.join(scriptDirectory, "skill-operation.ps1");
+  await writeFile(scriptFile, `try {
+${powerShellOperation(resolution.powershell)}
+  $dispatcherExit = $LASTEXITCODE
+  [Console]::Error.WriteLine("Windows dispatcher exit: $dispatcherExit")
+  exit $dispatcherExit
+} catch {
+  [Console]::Error.WriteLine($_.Exception.ToString())
+  throw
+}
+`, { flag: "wx" });
+
+  return { ...resolution, scriptFile };
 }
