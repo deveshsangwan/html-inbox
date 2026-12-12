@@ -86,7 +86,7 @@ if command == 'export':
             path.write_bytes(content)
     manifest = dict(schemaVersion=1, generatedAt='2026-11-07T00:00:00.000Z',
                     documentCount=0, files=files, snapshotHash=digest.hexdigest())
-    Path(out, inbox, 'snapshot-manifest.json').write_text(json.dumps(manifest))
+    Path(out, inbox, 'snapshot-manifest.json').write_text(json.dumps(manifest, indent=2))
     print(json.dumps(dict(outputDir=out, inboxPath='/' + inbox, capability=capability, ownerId=owner, manifest=manifest)))
     if SIGNAL_RUNNER:
         os.kill(os.getppid(), signal.SIGTERM)
@@ -388,6 +388,9 @@ class RunnerTests(unittest.TestCase):
         self.assertIn('BehaviorCheckError', failure['error'])
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertEqual([row['behavior'] for row in rows if row['label'] == 'cli/list/0'], ['failed'])
+        groups = json.loads((output / 'summary.json').read_text())['groups']
+        self.assertNotIn('cli/list/0', groups)
+        self.assertIn('cli/version', groups)
 
     def test_export_missing_any_required_file_fails(self):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
@@ -434,6 +437,8 @@ class RunnerTests(unittest.TestCase):
     def test_inconsistent_manifest_and_modified_file_fail(self):
         cases = [('stored', "Path(out, inbox, 'snapshot-manifest.json').write_text('{}')",
                   'stored manifest mismatch'),
+                 ('boolean', "Path(out, inbox, 'snapshot-manifest.json').write_text("
+                  "json.dumps(dict(manifest, schemaVersion=True), indent=2))", 'stored manifest mismatch'),
                  ('linked', "p = Path(out, '__html-inbox/ownership.json'); p.rename(p.with_name('target')); p.symlink_to('target')",
                   'linked export ownership marker'),
                  ('digest', "Path(out, inbox, 'assets/viewer.js').write_bytes(b'edit')",
@@ -648,13 +653,29 @@ with open({str(runner_pid)!r}, 'w') as stream:
         row = next(row for row in map(json.loads, (output / 'samples.jsonl').read_text().splitlines()) if row['label'] == 'cli/version')
         self.assertEqual(row['exit_code'], 17)
         self.assertIn('synthetic failure', row['stderr'])
+        self.assertNotIn('cli/version', json.loads((output / 'summary.json').read_text())['groups'])
 
     def test_timeout_kills_owned_process_group(self):
         output = self.root / 'results'
         self.assert_failed_cleanly(self.start(HANGING, 1, output), output)
 
         self.assert_processes_gone()
-        self.assertIn('TimeoutError', self.failures(output)[0]['error'])
+        failure = self.failures(output)[0]
+        self.assertIn('TimeoutError', failure['error'])
+        self.assertEqual(failure['reaped']['exit_code'], -signal.SIGKILL)
+        self.assertGreater(failure['reaped']['peak_rss_kib'], 0)
+
+    def test_clean_exit_during_timeout_cleanup_is_still_a_timeout(self):
+        output = self.root / 'results'
+        scenario = 'signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\nwhile True: signal.pause()'
+        self.assert_failed_cleanly(self.start(scenario, 3, output), output)
+
+        failure = self.failures(output)[0]
+        self.assertEqual(failure['label'], 'cli/version')
+        self.assertIn('TimeoutError', failure['error'])
+        self.assertEqual(failure['reaped']['exit_code'], 0)
+        self.assertGreater(failure['reaped']['elapsed_to_abort_ms'], 0)
+        self.assertNotIn('cli/version', json.loads((output / 'summary.json').read_text())['groups'])
 
     def test_runner_signals_clean_up_before_exit(self):
         for signum in [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]:
@@ -672,7 +693,10 @@ with open({str(runner_pid)!r}, 'w') as stream:
                 self.assert_failed_cleanly(runner, output)
 
                 self.assert_processes_gone()
-                self.assertIn('RunInterrupted', self.failures(output)[0]['error'])
+                failure = self.failures(output)[0]
+                self.assertIn('RunInterrupted', failure['error'])
+                self.assertEqual(failure['reaped']['exit_code'], -signal.SIGKILL)
+                self.assertGreaterEqual(failure['reaped']['cpu_ms'], 0)
 
     def test_descendant_outliving_successful_leader_fails_run(self):
         output = self.root / 'results'
@@ -682,9 +706,32 @@ with open({str(runner_pid)!r}, 'w') as stream:
         self.assertIn('outlived the workload process', self.failures(output)[0]['error'])
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertEqual([row['exit_code'] for row in rows if row['label'] == 'cli/version'], [0])
+        self.assertNotIn('cli/version', json.loads((output / 'summary.json').read_text())['groups'])
 
 
 class GroupObservationTests(unittest.TestCase):
+    def test_failed_reap_has_no_resource_claim(self):
+        import run
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            runner = run.ProcessRunner(output, {}, 10, mock.Mock())
+            reap = runner.reap
+
+            def lose_usage(child):
+                reap(child)
+                raise RuntimeError('reap failed')
+
+            with mock.patch.object(runner, 'wait_for_exit', side_effect=TimeoutError('primary deadline')), \
+                    mock.patch.object(runner, 'reap', side_effect=lose_usage):
+                with self.assertRaisesRegex(RuntimeError, 'reap failed'):
+                    runner.run('synthetic', [sys.executable, '-c', 'import time; time.sleep(30)'])
+
+            failure = json.loads((output / 'failures.jsonl').read_text())
+            self.assertIn('primary deadline', failure['context'])
+            self.assertIsNone(failure['reaped'])
+            self.assertIsNone(runner.active)
+
     def test_unreadable_proc_fails_cleanup_but_kills_and_reaps_the_workload(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)

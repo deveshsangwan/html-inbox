@@ -77,12 +77,25 @@ jobs:
 
       # Package smoke builds the bundle that the runner fingerprints before its cleanup tests.
       - name: Resource runner checks and real helper smoke
+        id: resource_smoke
         if: runner.os == 'Linux' && matrix.node == 24 && matrix.shard == '1/2'
         run: |
           pnpm test:bench
           python3 scripts/bench/run.py baseline --counts 0 --sizes 10240 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-smoke"
           python3 scripts/bench/run.py viewer --counts 100 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-viewer"
           python3 scripts/bench/run.py sync --counts 1 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-peer"
+          python3 scripts/bench/verify_report.py "$RUNNER_TEMP/bench-peer" "$GITHUB_SHA" 24 peer-smoke --workspace
+
+      - name: Preserve failed resource smoke reports
+        if: failure() && steps.resource_smoke.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resource-smoke-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/bench-smoke/*.json*
+            ${{ runner.temp }}/bench-viewer/*.json*
+            ${{ runner.temp }}/bench-peer/*.json*
+          if-no-files-found: warn
 
       - name: Website integrity
         if: matrix.shard != '2/2'
