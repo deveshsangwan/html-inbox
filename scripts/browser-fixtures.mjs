@@ -171,7 +171,10 @@ export function prepareBrowserFixture(t, prefix, prepare) {
     root = await mkdtemp(path.join(tmpdir(), prefix));
     checkOpen();
 
-    return prepare(root, owner);
+    const fixture = await prepare(root, owner);
+    checkOpen();
+
+    return fixture;
   });
 
   t.after(() => {
@@ -210,7 +213,10 @@ export async function closeFixtureResources(root, { browser, servers = [], viewe
   }
 
   if (failures.length > browserFailureCount) {
-    if (failedStartup) failures.push(failedStartup.error);
+    if (failedStartup) {
+      failures.push(failedStartup.error);
+    }
+
     throw new AggregateError(failures, `Browser fixture shutdown failed; evidence retained at ${root}`);
   }
 
