@@ -90,3 +90,20 @@ test('multiple passes within a window cannot establish the next idle boundary', 
     },
   }), /overlapping passes/);
 });
+
+test('a pass between observations conservatively marks the next window as maintenance', async () => {
+  const windows = [];
+  let passes = 1;
+  await recordWorkerWindows({
+    worker, samples: 3, intervalMs: 1, passCount: () => passes,
+    readWorker: async () => ({ lastRunAt: passes * 10, lastError: null }),
+    async record(label, operation) {
+      const row = await operation();
+      windows.push([label(row), row.completed_run_at]);
+      if (windows.length === 1) passes++;
+      return row;
+    },
+  });
+
+  assert.deepEqual(windows, [['worker/idle', 10], ['worker/maintenance', 10], ['worker/idle', 20]]);
+});

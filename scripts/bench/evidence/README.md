@@ -1,5 +1,9 @@
 # Issue 89 qualification
 
+The [targeted qualification at 6e5fab1](6e5fab1/README.md) covers the current sender custody and viewer link checks, plus matching and rejecting parser candidates.
+
+The [complete 0/100 baseline and CLI profiles at 9394bb0](9394bb0/README.md) include the raw reports used as verifier test fixtures. Both Node 20 and 24 runs separate first and subsequent viewer requests. They predate the additional checks for the sender’s persisted receipts and outbox, viewer index links and report provenance.
+
 The [worker and CLI qualification at 7c031fa](7c031fa/README.md) includes the startup barrier, complete JavaScript bundle inventory and runtime-specific raw samples.
 
 The [Node 24 and Node 20 qualification at 2e1dbc6](2e1dbc6/README.md) includes verified cleanup and raw samples. Its worker idle windows also predate the initial bookkeeping barrier.

@@ -4,18 +4,39 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-async function main() {
-  const [home, ...directories] = process.argv.slice(2);
+async function verifyBuilds(directories) {
   assert.equal(directories.length, 3, 'expected three build directories: base, 8 and 32');
 
   const builds = directories.map(directory => path.resolve(directory));
-  const hashes = new Set();
+  const inventories = [];
   for (const dist of builds) {
-    const backend = await fs.readFile(path.join(dist, 'backend.js'));
-    hashes.add(createHash('sha256').update(backend).digest('hex'));
+    const files = {};
+    const names = await fs.readdir(dist, { recursive: true });
+    for (const name of names.filter(name => name.endsWith('.js'))) {
+      const bytes = await fs.readFile(path.join(dist, name));
+      files[name] = createHash('sha256').update(bytes).digest('hex');
+    }
+
+    assert.ok(files['backend.js'], `missing backend.js in ${dist}`);
+    inventories.push(files);
   }
+
+  const hashes = new Set(inventories.map(files => files['backend.js']));
   assert.equal(hashes.size, 3, 'expected three distinct compiled backends');
 
+  const output = path.dirname(builds[0]);
+  const manifest = JSON.parse(await fs.readFile(path.join(output, 'environment.json'), 'utf8'));
+  for (const [index, variant] of ['base', '8', '32'].entries()) {
+    assert.equal(builds[index], path.join(output, `dist-${variant}`), 'expected base, 8 and 32 from one run');
+    assert.deepEqual(inventories[index], manifest.builds[variant].files, `compiled files differ for ${variant}`);
+  }
+
+  return builds;
+}
+
+async function main() {
+  const [home, ...directories] = process.argv.slice(2);
+  const builds = await verifyBuilds(directories);
   await fs.mkdir(home, { mode: 0o700 }); // Refuse an existing path, including real libraries.
   const results = [];
 
