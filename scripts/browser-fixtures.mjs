@@ -58,67 +58,135 @@ export async function publishLibraryFixtures(backend) {
 }
 
 export async function createBrowserFixture(t, mode, publishDocuments, options = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), "html-inbox-browser-"));
-  const resources = { servers: [] };
-  t.after(() => closeFixtureResources(root, resources));
+  const { browser, checkOpen, ...fixture } = await prepareBrowserFixture(t, "html-inbox-browser-", async (root, owner) => {
+    const home = path.join(root, "home");
+    if (options.appearance !== undefined) {
+      await setAppearancePreference(home, options.appearance);
+    }
 
-  const home = path.join(root, "home");
-  if (options.appearance !== undefined) {
-    await setAppearancePreference(home, options.appearance);
-  }
+    owner.checkOpen();
+    const backend = new LocalDocumentBackend(home);
+    const documents = await publishDocuments(backend);
+    const requests = [];
+    let inboxPath = "";
+    let server;
 
-  const backend = new LocalDocumentBackend(home);
-  const documents = await publishDocuments(backend);
-  const requests = [];
-  let inboxPath = "";
-  let server;
+    owner.checkOpen();
+    if (mode === "static") {
+      const appearance = (await readPreferences(home)).appearance;
+      owner.checkOpen();
+      const snapshot = await exportStaticSnapshot(backend, { outputDir: path.join(root, "snapshot"), appearance });
+      assert.equal(snapshot.manifest.documentCount, documents.length);
+      inboxPath = snapshot.inboxPath;
+      server = await owner.listen(await createStaticServer(snapshot, requests));
+    } else {
+      assert.equal(mode, "local");
+      server = await owner.startViewer(backend, home);
+    }
 
-  if (mode === "static") {
-    const snapshot = await exportStaticSnapshot(backend, {
-      outputDir: path.join(root, "snapshot"),
-      appearance: (await readPreferences(home)).appearance,
-    });
-    assert.equal(snapshot.manifest.documentCount, documents.length);
-    inboxPath = snapshot.inboxPath;
-    server = await startStaticServer(snapshot, requests);
-    resources.servers.push(server);
-  } else {
-    assert.equal(mode, "local");
-    server = await startFixtureViewer(resources, backend, home);
-  }
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const browser = await owner.launch(options.browserType ?? chromium);
 
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await (options.browserType ?? chromium).launch(
-    process.env.HTML_INBOX_BROWSER_EXECUTABLE
-      ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE }
-      : {},
-  );
-  resources.browser = browser;
+    return { browser, checkOpen: owner.checkOpen, documents, requests, origin, home, inboxUrl: `${origin}${inboxPath}/` };
+  });
+
+  // Closing the acquired browser can unblock pending Playwright page operations.
+  checkOpen();
   const context = await browser.newContext({ colorScheme: "dark" });
+  checkOpen();
   const page = await context.newPage();
+  checkOpen();
   page.setDefaultTimeout(10_000);
 
-  return { page, context, documents, requests, origin, home, inboxUrl: `${origin}${inboxPath}/` };
+  return { page, context, ...fixture };
 }
 
-export async function startFixtureViewer(resources, backend, home) {
-  try {
-    resources.viewer = await startViewerLifecycle(backend, home, 0);
-    return resources.viewer.server;
-  } catch (error) {
-    // A failed initializer cannot hand us its close handle; keep its diagnostics.
-    resources.failedViewerStartup = { error };
-    throw error;
+export function prepareBrowserFixture(t, prefix, prepare) {
+  const resources = { servers: [] };
+  let root;
+  let closing;
+
+  function checkOpen() {
+    t.signal?.throwIfAborted();
+    if (closing) {
+      throw new Error("Browser fixture teardown has started");
+    }
   }
+
+  async function acquire(start) {
+    checkOpen();
+
+    try {
+      return await start();
+    } catch (error) {
+      // A rejected acquisition may never return a close handle. Preserve its evidence.
+      resources.failedStartup = { error };
+      throw error;
+    }
+  }
+
+  const owner = {
+    checkOpen,
+    async startViewer(backend, home) {
+      resources.viewer = await acquire(() => startViewerLifecycle(backend, home, 0));
+      checkOpen();
+
+      return resources.viewer.server;
+    },
+    async listen(server) {
+      try {
+        await acquire(() => new Promise((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", () => {
+            server.off("error", reject);
+            resolve();
+          });
+        }));
+      } finally {
+        if (server.listening) resources.servers.push(server);
+      }
+
+      checkOpen();
+
+      return server;
+    },
+    async launch(browserType) {
+      resources.browser = await acquire(() => browserType.launch(
+        process.env.HTML_INBOX_BROWSER_EXECUTABLE
+          ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE }
+          : {},
+      ));
+      checkOpen();
+
+      return resources.browser;
+    },
+  };
+
+  // Register the entire sequential acquisition before the first operation starts.
+  // Teardown joins it before inspecting handles, including ones returned after abort.
+  const setup = Promise.resolve().then(async () => {
+    checkOpen();
+    root = await mkdtemp(path.join(tmpdir(), prefix));
+    checkOpen();
+
+    return prepare(root, owner);
+  });
+
+  t.after(() => {
+    closing ??= setup.catch(() => {}).then(() => root && closeFixtureResources(root, resources));
+    return closing;
+  });
+
+  return setup;
 }
 
 /**
  * Releases fixture resources in dependency order: browser, plain servers, then the owned viewer.
  * The root is removed only after the viewer proves its record cleanup, so failures keep evidence.
  */
-export async function closeFixtureResources(root, { browser, servers = [], viewer, failedViewerStartup }) {
+export async function closeFixtureResources(root, { browser, servers = [], viewer, failedStartup }) {
   const failures = [];
   try {
     await browser?.close();
@@ -142,15 +210,12 @@ export async function closeFixtureResources(root, { browser, servers = [], viewe
   }
 
   if (failures.length > browserFailureCount) {
-    if (failedViewerStartup) {
-      failures.push(failedViewerStartup.error);
-    }
-
+    if (failedStartup) failures.push(failedStartup.error);
     throw new AggregateError(failures, `Browser fixture shutdown failed; evidence retained at ${root}`);
   }
 
-  if (failedViewerStartup) {
-    failures.push(failedViewerStartup.error);
+  if (failedStartup) {
+    failures.push(failedStartup.error);
     throw new AggregateError(failures, `Browser fixture startup failed; evidence retained at ${root}`);
   }
 
@@ -169,7 +234,7 @@ export async function closeFixtureResources(root, { browser, servers = [], viewe
   }
 }
 
-async function startStaticServer(snapshot, requests) {
+async function createStaticServer(snapshot, requests) {
   const headers = JSON.parse(await readFile(
     path.join(snapshot.outputDir, snapshot.inboxPath.slice(1), "security-headers.json"),
     "utf8",
@@ -227,11 +292,6 @@ async function startStaticServer(snapshot, requests) {
       response.writeHead(500);
       response.end(String(error));
     });
-  });
-
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
   });
 
   return server;
