@@ -1,0 +1,141 @@
+{
+  "build": {
+    "cap_s": 120.0,
+    "elapsed_s": 0.71,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.06
+  },
+  "bundle": {
+    "cap_s": 120.0,
+    "elapsed_s": 1.73,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.05
+  },
+  "cli20": {
+    "cap_s": 180.0,
+    "elapsed_s": 2.9,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.02
+  },
+  "cli24": {
+    "cap_s": 180.0,
+    "elapsed_s": 3.12,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.02
+  },
+  "python": {
+    "cap_s": 90.0,
+    "elapsed_s": 18.34,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.04
+  },
+  "sensitivity20": {
+    "cap_s": 30.0,
+    "elapsed_s": 0.2,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.02
+  },
+  "sensitivity24": {
+    "cap_s": 30.0,
+    "elapsed_s": 0.2,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.05
+  },
+  "worker20": {
+    "cap_s": 180.0,
+    "elapsed_s": 8.82,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.04
+  },
+  "worker24": {
+    "cap_s": 180.0,
+    "elapsed_s": 7.73,
+    "reason": "exited",
+    "exit": 0,
+    "strays": {},
+    "survivors": {},
+    "unproved": {},
+    "cleanup_s": 0.03
+  },
+  "test_logs": {
+    "python": [
+      "..........................",
+      "----------------------------------------------------------------------",
+      "Ran 26 tests in 18.171s",
+      "",
+      "OK"
+    ],
+    "sensitivity20": [
+      "TAP version 13",
+      "# Subtest: an idle status cannot start sampling before zero-route bookkeeping commits",
+      "ok 1 - an idle status cannot start sampling before zero-route bookkeeping commits",
+      "  ---",
+      "  duration_ms: 13.769208",
+      "  ...",
+      "# Subtest: a background pass inside a window gets its own label and completes before the next idle sample",
+      "ok 2 - a background pass inside a window gets its own label and completes before the next idle sample",
+      "  ---",
+      "  duration_ms: 13.589194",
+      "  ...",
+      "# Subtest: a failed startup pass cannot produce an idle observation",
+      "ok 3 - a failed startup pass cannot produce an idle observation",
+      "  ---",
+      "  duration_ms: 2.322315",
+      "  ...",
+      "1..3",
+      "# tests 3",
+      "# suites 0",
+      "# pass 3",
+      "# fail 0",
+      "# cancelled 0",
+      "# skipped 0",
+      "# todo 0",
+      "# duration_ms 112.126799"
+    ],
+    "sensitivity24": [
+      "\u2714 an idle status cannot start sampling before zero-route bookkeeping commits (13.82972ms)",
+      "\u2714 a background pass inside a window gets its own label and completes before the next idle sample (14.422311ms)",
+      "\u2714 a failed startup pass cannot produce an idle observation (1.82209ms)",
+      "\u2139 tests 3",
+      "\u2139 suites 0",
+      "\u2139 pass 3",
+      "\u2139 fail 0",
+      "\u2139 cancelled 0",
+      "\u2139 skipped 0",
+      "\u2139 todo 0",
+      "\u2139 duration_ms 101.959112"
+    ]
+  }
+}

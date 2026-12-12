@@ -54,12 +54,24 @@ if command == 'list':
     print(LIST_OUTPUT)
 if command == 'export':
     out = sys.argv[sys.argv.index('--out') + 1]
-    for name in ['index.html', '__html-inbox/ownership.json', 'i/capability/index.html']:
-        if name == MISSING_EXPORT_FILE:
-            continue
-        os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
-        open(os.path.join(out, name), 'w').close()
-    os.makedirs(out, exist_ok=True)
+    import hashlib
+    from pathlib import Path
+    files = []
+    digest = hashlib.sha256()
+    for name in sorted(['index.html', '__html-inbox/ownership.json', 'i/capability/index.html',
+                        'i/capability/assets/viewer.js', 'i/capability/assets/viewer.css',
+                        'i/capability/security-headers.json']):
+        path = Path(out, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = b'file'
+        sha = hashlib.sha256(content).hexdigest()
+        files.append(dict(path=name, size=len(content), sha256=sha))
+        digest.update(f'{name}\\0{sha}\\0{len(content)}\\0'.encode())
+        if name != MISSING_EXPORT_FILE:
+            path.write_bytes(content)
+    manifest = dict(documentCount=0, files=files, snapshotHash=digest.hexdigest())
+    Path(out, 'i/capability/snapshot-manifest.json').write_text(json.dumps(manifest))
+    print(json.dumps(dict(outputDir=out, inboxPath='/i/capability', capability='capability', manifest=manifest)))
     if SIGNAL_RUNNER:
         os.kill(os.getppid(), signal.SIGTERM)
     if FAIL_THEN_SIGNAL:
@@ -201,7 +213,7 @@ class RunnerTests(unittest.TestCase):
             self.fail(f'synthetic processes may still run: {self.teardown_problems}')
 
     def start(self, scenario, timeout, output, lock_fixtures=False, list_output='[]', missing_export_file=None,
-              signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700):
+              signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700, workload='cli'):
         settings = (f'PIDS = {str(self.pids)!r}\nLOCK_FIXTURES = {lock_fixtures}\nLIST_OUTPUT = {list_output!r}\n'
                     f'MISSING_EXPORT_FILE = {missing_export_file!r}\nSIGNAL_RUNNER = {signal_runner}\n'
                     f'FAIL_THEN_SIGNAL = {fail_then_signal}\nHANG_PROBE = {hang_probe}\n')
@@ -213,7 +225,7 @@ class RunnerTests(unittest.TestCase):
         # The runner's fixture roots go inside this test's directory, so even a regressed runner cannot leave one in /tmp.
         temporary = self.root / 'tmp'
         temporary.mkdir(exist_ok=True)
-        runner = subprocess.Popen(['python3', str(RUNNER), 'cli', '--counts', '0', '--samples', '1', '--allow-stale-build',
+        runner = subprocess.Popen(['python3', str(RUNNER), workload, '--counts', '0', '--samples', '1', '--allow-stale-build',
                                    '--node', str(self.executable), '--timeout', str(timeout), '--out', str(output)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, 'TMPDIR': str(temporary)})
         self.addCleanup(self.stop_runner, runner)
@@ -282,7 +294,7 @@ class RunnerTests(unittest.TestCase):
         rows = [json.loads(line) for line in (output / 'samples.jsonl').read_text().splitlines()]
         self.assertTrue(all(row['wall_ms'] > 0 and row['exit_code'] == 0 for row in rows if 'wall_ms' in row))
         self.assertEqual({row['label']: row['behavior'] for row in rows if 'wall_ms' in row},
-                         {'control/spawn-floor': 'none', 'cli/version': 'none', 'setup/0': 'passed: helper exit status',
+                         {'control/spawn-floor': 'none', 'cli/version': 'none', 'setup/0': 'passed: helper output',
                           'cli/list/0': 'passed', 'cli/export/0': 'passed'})
         self.assertTrue(all(row['runner_peak_rss_kib_at_spawn'] > 0 for row in rows if 'wall_ms' in row))
         environment = json.loads((output / 'environment.json').read_text())
@@ -301,7 +313,8 @@ class RunnerTests(unittest.TestCase):
 
     def test_export_missing_any_required_file_fails(self):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
-                 'i/capability/index.html': 'exactly one inbox index'}
+                 'i/capability/index.html': 'exactly one inbox index',
+                 'i/capability/assets/viewer.js': 'file set differs'}
         for name, expected_error in cases.items():
             with self.subTest(missing=name):
                 output = self.root / f'results-{name.replace("/", "-")}'
@@ -311,6 +324,18 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(failure['label'], 'cli/export/0')
                 self.assertIn('BehaviorCheckError', failure['error'])
                 self.assertIn(expected_error, failure['error'])
+
+    def test_success_exit_with_incomplete_or_malformed_operations_fails(self):
+        partial = json.dumps(dict(label='viewer/idle/0', wall_ms=1000, cpu_ms=1, rss_bytes=1024))
+        for case, payload in [('empty', ''), ('truncated', partial), ('malformed', '{')]:
+            with self.subTest(case=case):
+                output = self.root / case
+                scenario = f"if command == 'viewer': sys.stdout.write({payload!r})"
+                runner = self.start(scenario, 10, output, workload='viewer')
+                self.assert_failed_cleanly(runner, output)
+                self.assertEqual(self.failures(output)[0]['label'], 'viewer/0')
+                last = json.loads((output / 'samples.jsonl').read_text().splitlines()[-1])
+                self.assertEqual((last['exit_code'], last['behavior'], last['stdout']), (0, 'failed', payload))
 
     def test_unlaunchable_node_is_recorded_as_probe_failure(self):
         output = self.root / 'results'

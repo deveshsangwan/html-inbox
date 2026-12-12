@@ -68,3 +68,25 @@ test('a failed startup pass cannot produce an idle observation', async () => {
     record: () => assert.fail('unexpected worker sample'),
   }), /zero-route worker pass failed/);
 });
+
+test('unexpected startup passes prevent sampling', async () => {
+  for (const passes of [0, 2]) {
+    await assert.rejects(recordWorkerWindows({
+      worker, samples: 1, passCount: () => passes,
+      readWorker: async () => ({ lastRunAt: 123, lastError: null }),
+      record: () => assert.fail('unexpected worker sample'),
+    }), /exactly one startup pass/);
+  }
+});
+
+test('multiple passes within a window cannot establish the next idle boundary', async () => {
+  let passes = 1;
+  await assert.rejects(recordWorkerWindows({
+    worker, samples: 1, intervalMs: 1, passCount: () => passes,
+    readWorker: async () => ({ lastRunAt: 123, lastError: null }),
+    async record(label, operation) {
+      passes += 2;
+      return operation();
+    },
+  }), /overlapping passes/);
+});
