@@ -613,6 +613,58 @@ async function legacyBackend(t, label, ids, onWarning = () => {}) {
   return { home, backend };
 }
 
+test('scoped and ordinary legacy listings share eight metadata read slots', async (t) => {
+  const ids = Array.from({ length: 12 }, (_, index) => `document-${index}`);
+  const scoped = await legacyBackend(t, 'scoped admission', ids);
+  const ordinary = await legacyBackend(t, 'ordinary admission', ['other']);
+  const eightStarted = deferred();
+  const ordinaryEnumerated = deferred();
+  const release = deferred();
+  let active = 0;
+  let peak = 0;
+  let ordinaryReads = 0;
+  const readMetadata = LocalDocumentBackend.prototype.readMetadata;
+  const enumerate = fs.readdir;
+  t.mock.method(fs, 'readdir', async (...args) => {
+    const entries = await enumerate(...args);
+    if (args[0] === path.join(ordinary.home, 'documents')) ordinaryEnumerated.resolve();
+    return entries;
+  });
+  t.mock.method(LocalDocumentBackend.prototype, 'readMetadata', async function (id) {
+    if (!ids.includes(id) && id !== 'other') return readMetadata.call(this, id);
+    if (this === ordinary.backend) ordinaryReads++;
+    active++;
+    peak = Math.max(peak, active);
+    if (active === 8) eightStarted.resolve();
+
+    try {
+      await release.promise;
+      return await readMetadata.call(this, id);
+    } finally {
+      active--;
+    }
+  });
+
+  const first = scoped.backend.withReadView((view) => view.listDocuments());
+  let second;
+  try {
+    await Promise.race([eightStarted.promise, first.then(() => assert.fail('scoped listing did not fill its slots'))]);
+    second = ordinary.backend.listDocuments();
+    await Promise.race([ordinaryEnumerated.promise, second.then(() => assert.fail('ordinary listing bypassed enumeration'))]);
+    await nextTurn();
+    assert.equal(ordinaryReads, 0);
+    assert.equal(active, 8);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([first, second]);
+  }
+
+  assert.equal((await first).length, 12);
+  assert.equal((await second).length, 1);
+  assert.equal(peak, 8);
+  assert.equal(active, 0);
+});
+
 test('legacy scoped list waits for every started metadata read and keeps the earliest failure', async (t) => {
   const { backend } = await legacyBackend(t, 'legacy join', ['first', 'second', 'third']);
   const earliest = new Error('last entry rejected first');
