@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { LocalDocumentBackend } from "./backend";
+import * as storage from "./private-storage";
 import { temporaryHome } from "./test-fixtures";
 
 function gate() {
@@ -163,9 +164,10 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   const healthyDocuments = path.join(healthyHome, "documents");
   const readdir = fs.readdir;
   const readFile = fs.readFile;
-  const lstat = fs.lstat;
+  const harden = storage.hardenPrivateDirectory;
   const heldReads: Array<(error?: Error) => void> = [];
   let isHoldingReads = true;
+  let failingAdmissions = 0;
   let failingReads = 0;
   let activeFailingReads = 0;
   let healthyAdmissions = 0;
@@ -173,6 +175,8 @@ test("a failed listing keeps its first error and skips queued reads while a wait
   const { promise: eightHeld, release: reportEightHeld } = gate();
   const { promise: healthyEnumerated, release: reportHealthyEnumerated } = gate();
   const { promise: healthyGate, release: releaseHealthyWorkers } = gate();
+  const firstHandoff = gate();
+  const allHandedOff = gate();
 
   // The failing home lists a real record ninth, so a worker that ignores the failure would make a counted read.
   t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
@@ -189,16 +193,23 @@ test("a failed listing keeps its first error and skips queued reads while a wait
     return entries;
   });
 
-  // Hardening starts with lstat on the record directory as soon as a worker holds a permit.
-  t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
-    const file = String(args[0]);
+  // Count admission before any directory I/O, even if the worker never reads metadata.
+  t.mock.method(storage, "hardenPrivateDirectory", async (file: string) => {
+    if (path.dirname(file) === failingDocuments && failingEnumeration.includes(path.basename(file))) {
+      failingAdmissions += 1;
+    }
 
     if (path.dirname(file) === healthyDocuments && healthyEnumeration.includes(path.basename(file))) {
       healthyAdmissions += 1;
+      firstHandoff.release();
+      if (healthyAdmissions === 8) {
+        allHandedOff.release();
+      }
+
       await healthyGate;
     }
 
-    return lstat(...args);
+    return harden(file);
   });
 
   t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
@@ -264,6 +275,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
 
     // This worker finishes, claims another record and queues behind the waiting listing.
     heldReads[7]();
+    await waitForGate(firstHandoff.promise, t.signal, "first permit transferred to the healthy listing");
     await setImmediate();
     assert.equal(healthyAdmissions, 1);
 
@@ -278,6 +290,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
 
     // All eight permits went to the healthy listing. The worker that claimed record nine
     // must still receive a permit before it can skip that record and finish draining.
+    await waitForGate(allHandedOff.promise, t.signal, "all permits transferred to the healthy listing");
     await setImmediate();
     assert.equal(healthyAdmissions, 8);
     assert.equal(activeFailingReads, 0);
@@ -286,6 +299,7 @@ test("a failed listing keeps its first error and skips queued reads while a wait
 
     assert.equal(await failing, firstError);
     assert.equal(activeFailingReadsAtSettlement, 0, "the failed listing drains its own reads before rejecting");
+    assert.equal(failingAdmissions, 8, "the queued worker never starts hardening record nine");
     assert.equal(failingReads, 8, "the queued worker skips its read after receiving a permit");
     assert.deepEqual(await healthy, expected);
     assert.equal(activeHealthyReads, 0);
@@ -323,14 +337,13 @@ test("a failed listing keeps its first error and skips queued reads while a wait
       return entries;
     });
 
-    recovery.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
-      const file = String(args[0]);
+    recovery.mock.method(storage, "hardenPrivateDirectory", async (file: string) => {
       if (path.dirname(file) === healthyDocuments && healthyEnumeration.includes(path.basename(file))) {
         admittedRecords += 1;
         await admissionsCounted.promise;
       }
 
-      return lstat(...args);
+      return harden(file);
     });
 
     // Sixteen workers ask in one turn. A leaked permit admits fewer than eight, a double release more.
@@ -364,7 +377,7 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   const heldReads: Array<() => void> = [];
   let isHoldingReads = true;
   const enumerationSignals = new Map<string, () => void>();
-  const lstat = fs.lstat;
+  const harden = storage.hardenPrivateDirectory;
   const waitingRecords = new Map([
     [path.join(firstHome, "documents", firstExpected[0].id), "first"],
     [path.join(secondHome, "documents", secondExpected[0].id), "second"],
@@ -374,15 +387,15 @@ test("waiting listings receive released permits in arrival order", { timeout: 10
   const { promise: admissionGate, release: releaseAdmission } = gate();
   const { promise: eightHeld, release: reportEightHeld } = gate();
 
-  t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
-    const waiter = waitingRecords.get(String(args[0]));
+  t.mock.method(storage, "hardenPrivateDirectory", async (file: string) => {
+    const waiter = waitingRecords.get(file);
     if (waiter) {
       admissions.push(waiter);
       reportAdmission();
       await admissionGate;
     }
 
-    return lstat(...args);
+    return harden(file);
   });
 
   // Records come before storage directories, so the holding listing's eight workers all read real records.

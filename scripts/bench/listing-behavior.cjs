@@ -34,6 +34,38 @@ async function verifyBuilds(directories) {
   return builds;
 }
 
+async function checkDeniedReads(Backend, home, warnings) {
+  // The unbounded parent can reject before other records finish. Give it only
+  // one record and fail directory hardening before either sibling starts.
+  const deniedHome = await fs.mkdtemp(path.join(home, 'denied-'));
+  const record = path.join(deniedHome, 'documents', 'good');
+  await fs.cp(path.join(home, 'documents', 'good'), record, { recursive: true });
+
+  const backend = new Backend(deniedHome, warning => warnings.push(warning));
+  const chmod = fs.chmod;
+  const denied = Object.assign(new Error('synthetic denial'), { code: 'EACCES' });
+  let interceptions = 0;
+
+  fs.chmod = async (...args) => {
+    if (String(args[0]) === record) {
+      interceptions += 1;
+      throw denied;
+    }
+
+    return chmod(...args);
+  };
+
+  try {
+    await assert.rejects(backend.getDocumentMetadata('good'), error => error === denied);
+    await assert.rejects(backend.getDocument('good'), error => error === denied);
+    await assert.rejects(backend.listDocuments(), error => error === denied);
+    assert.equal(interceptions, 3);
+    return denied.code;
+  } finally {
+    fs.chmod = chmod;
+  }
+}
+
 async function main() {
   const [home, ...directories] = process.argv.slice(2);
   const builds = await verifyBuilds(directories);
@@ -73,22 +105,8 @@ async function main() {
       assert.equal(await backend.getDocumentMetadata('../escape'), null);
       const modes = await Promise.all(['good', 'good/metadata.json', 'good/index.html'].map(async name => (await fs.stat(path.join(documents, name))).mode & 0o777));
       assert.deepEqual(modes, [0o700, 0o600, 0o600]);
-      const chmod = fs.chmod;
-      let deniedCode;
-      fs.chmod = async (...args) => {
-        if (String(args[0]) === path.join(documents, 'good')) {
-          throw Object.assign(new Error('synthetic denial'), { code: 'EACCES' });
-        }
-        return chmod(...args);
-      };
-      try {
-        await assert.rejects(backend.getDocumentMetadata('good'), error => {
-          deniedCode = error.code;
-          return error.code === 'EACCES';
-        });
-      } finally {
-        fs.chmod = chmod;
-      }
+
+      const deniedCode = await checkDeniedReads(Backend, home, warnings);
       assert.equal(warnings.length, 6, 'missing, unsafe and permission probes must add no warnings');
       results.push({ records, warnings: warnings.sort(), modes, deniedCode });
     }

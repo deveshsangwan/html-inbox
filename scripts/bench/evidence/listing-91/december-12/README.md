@@ -4,6 +4,8 @@ Four simultaneous listings of 5,000 records used **77.9% less peak RSS on Node 2
 
 ## Tradeoffs
 
+Eight is a memory-first choice. The 32-reader loop had the lower median elapsed time in 13 of 18 runtime, count and mode combinations. All 13 had overlapping three-sample ranges. The largest median penalty for eight was 19.8% for four direct listings of 1,000 records on Node 20. At that size it also took 15.3% longer for Node 20 HTTP and 14.6% longer for four direct lists on Node 24. A single listing at 5,000 on Node 20 took 15.3% longer with eight.
+
 - At 5,000 records the eight-reader loop reduced median process CPU for four listings by 20.6% and 15.9% against unbounded. Its median batch time was 4.4% and 13.9% lower. The Node 24 timing ranges overlap.
 - Against 32 readers, eight took 14.8% and 1.4% longer for four listings at 5,000. Their direct batch RSS medians were close. Eight kept the lower active-work limit and lower median single-list and HTTP peaks on both runtimes. The HTTP ranges for eight and 32 overlap. Garbage collection, request overlap and response allocations contribute to those peaks.
 - Eight sometimes lost to unbounded. At 1,000 records Node 20 HTTP elapsed rose 11.5% and Node 24 direct batch elapsed rose 12.6%. A single Node 24 listing at 5,000 took 3.2% longer. These ranges overlap. At 100 records on Node 20 a single list used 4.7% more process CPU. On Node 24 the 100-record HTTP case used 12.4% more peak RSS and 9.3% more process CPU with eight than with 32.
@@ -26,6 +28,8 @@ done
 The [162 raw samples](samples.jsonl.gz) include exact commands and outputs. The [environment and hashes](environment.json.gz) identify the source, builds, runner and filesystem. All samples exited zero without stderr. Direct results were compared in full against expected metadata and ordering. The direct hash covers that expectation. HTTP responses matched the full warm response, with one hash per size across builds and runtimes. Both diagnostic runs matched on records, all six sorted warnings, permission modes and injected denial.
 
 The [check logs](checks.tar.gz) include commands, build logs, both diagnostic runs and fixture cleanup. The earlier shared queue interruption happened before admission. The successful serial window ran from 11:29:38 to 11:34:36 UTC. The focused suite passed 87 tests per runtime and all ten runner tests passed. The two intentional failure probes changed the first eight-read setup signal to require nine in a private compiled test copy. They failed that test alone and the following FIFO test passed. The 1,830-entry inventory of installed dependencies, the maintained CLI output and backend source matched before and after this window.
+
+The [before and after inventories](inventories.tar.xz) each map relative paths to mode, modification time in nanoseconds, size and either file SHA-256, link target or null for directories. Both JSON files have SHA-256 `db14d6581927976072c14045a572101002d5e01efebdafe499a2d3c87c2c1990`. They cover this window only. The November cache changes remain recorded separately.
 
 ## Results
 
@@ -87,3 +91,11 @@ Each cell gives the median and minimum–maximum of three rotated samples. Fixtu
 | v24.19.0 | 5000 | http4 | unbounded | 1065.7 (1040.0–1106.6) | 4093.0 (3925.8–4350.1) | 9707.9 (9528.0–9787.5) |
 | v24.19.0 | 5000 | http4 | 8 | 544.8 (392.6–682.7) | 3860.4 (3857.6–3956.0) | 8710.7 (8624.4–8949.9) |
 | v24.19.0 | 5000 | http4 | 32 | 574.0 (570.8–580.6) | 3883.4 (3769.6–3900.6) | 8590.6 (8584.6–8658.3) |
+
+## Test sensitivity after the measurement
+
+[110cb7f](https://github.com/deveshsangwan/html-inbox/commit/110cb7fb745db2b0996a4f02c7f2843dddfde685) changes the listing regression and documentation since the measured checkout. The production files and measurement scripts are unchanged. The [test and mutation logs](mutations.tar.gz) record 87 focused passes on each runtime, ten runner test passes and 18 expected failures from nine separate production mutations on Node 20.20.2 and 24.19.0. No tests were cancelled.
+
+For each mutation, start with a fresh copy of the compiled CLI from the focused build. In `backend.js`, replace the sole occurrence of `old` with `new` from the corresponding entry in `mutants.json`. The archive includes the exact replacement strings, original and modified SHA-256 hashes, commands, expected test and observed failures. Run `node --test --test-reporter=tap <copy>/backend-listing.test.js` on each runtime. The test file stays unchanged throughout.
+
+The tests caught hardening the ninth record after failure without reading its metadata, removing the queued-worker guard, serving waiters in reverse order, releasing twice, overwriting the first error, losing an undefined rejection, omitting sibling drain, sorting ties by ID and admitting nine simultaneous reads. The hardening-only mutation failed the admission count on both runtimes, with nine attempts where eight were expected. This check is separate from the earlier withheld-signal test of the test harness itself.

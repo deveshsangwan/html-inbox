@@ -108,3 +108,15 @@ Claude Opus 5.5 High and GPT-6.3 Astra High each scored [74a843d](https://github
 The follow-up keeps installed dependency resolution available to external output directories, checks each compiled JavaScript inventory against the run manifest, identifies missing compiler output by variant and refuses dirty build inputs. Gate timeouts identify the stalled step. The catalog tests also accept matching device and inode values above the safe integer range on the first attempt.
 
 The third criterion of [#91](https://github.com/deveshsangwan/html-inbox/issues/91) remains open. This component bounds active metadata work. Request admission, response writes, metadata byte budgets and disconnect cancellation need a separate design decision. The measured workloads cannot establish a total memory ceiling.
+
+### December implementation review, round 4
+
+Claude Opus 5.5 High scored [a54d0b0](https://github.com/deveshsangwan/html-inbox/commit/a54d0b0294095bab8944ec602e780024e26927a5) 9.3/10 and GPT-6.3 Astra High scored it 9.6/10. Both passed the component’s functionality, quality and evidence and independently verified the [December comparison](december-12/README.md). Both kept criterion three open.
+
+The admission tests now observe entry to directory hardening on both homes, independently of which system call the storage helper makes first. The queued worker must skip hardening as well as the metadata read. The evidence includes the two inventories from the measurement window. The eight-permit limit still requires waiting for admitted operations and FIFO handoffs. Deadlines and cancellation across homes belong in the separate request-lifecycle design.
+
+### December implementation review, round 5
+
+Claude Opus 5.5 High scored [64c793b](https://github.com/deveshsangwan/html-inbox/commit/64c793b21402114b99139825bcec969ace92881e) 9.2/10 and GPT-6.3 Astra High scored it 9.6/10. Both passed the component’s functionality, code quality and evidence. The parent advanced during review. Integrating [cba620e](https://github.com/deveshsangwan/html-inbox/commit/cba620ede911ed5592a4de13a2be0ed5c84935e1) left production and seed logic unchanged.
+
+The [tradeoff summary](december-12/README.md#tradeoffs) now counts all groups using unrounded medians. The [scope notes](README.md#decision-and-scope) describe sibling delay on direct lookups and permission repair after failure. The expanded comparison checks permission denial on both direct lookups and listing. The inherited incomplete-record warning callback behavior remains unchanged for compatibility. A 1.x forward-port needs to include the catalog precision fix from [e2f99a9](https://github.com/deveshsangwan/html-inbox/commit/e2f99a93958a7434e0eac8cd594c267a2547cf32) and its tests as well as the listing changes.

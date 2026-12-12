@@ -1,11 +1,12 @@
 """Check the report downloaded by the resource workflow without imposing timing budgets."""
+import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
-import sys
+import shutil
 
-from run import HARNESS, REPO, check_operations, expect, operation_counts, summarize
+from run import HARNESS, REPO, build_fingerprints, check_list_ids, check_operations, expect, operation_counts, summarize
 
 
 def check_provenance(environment):
@@ -16,6 +17,7 @@ def check_provenance(environment):
            'missing execution limits')
 
     fingerprints = environment['fingerprints']
+    expect(fingerprints['candidate_sha256'] is None, 'hosted reports must use the production parser')
     files = fingerprints['bundle_js_files']
     entry = files.get('packages/cli/bundle/index.js')
     expect(entry and entry['sha256'] == fingerprints['bundle_sha256']
@@ -79,14 +81,14 @@ def check_cli_output(label, output):
         return
 
     count = int(label.rsplit('/', 1)[1])
-    result = json.loads(output)
     if label.startswith('cli/list/'):
-        expect(sorted(doc['id'] for doc in result) == [f'bench-{i:05}' for i in range(count)], 'wrong list IDs')
+        check_list_ids(output, [f'bench-{i:05}' for i in range(count)])
     else:
+        result = json.loads(output)
         expect(result['manifest']['documentCount'] == count, 'wrong export count')
 
 
-def verify(directory, commit, major, event):
+def verify(directory, commit, major, event, *, workspace=False):
     def read(name):
         return json.loads((directory / name).read_text())
 
@@ -98,6 +100,13 @@ def verify(directory, commit, major, event):
     samples = 2 if full else 1
     expect(environment['commit'] == commit and environment['node'].startswith(f'v{major}.'), 'wrong revision or runtime')
     check_provenance(environment)
+    if workspace:
+        # Do not take executable or candidate paths from the downloaded report.
+        node = shutil.which('node')
+        expect(node, 'missing workspace runtime')
+        actual = build_fingerprints(argparse.Namespace(node=node, candidate=None))
+        expect(environment['fingerprints'] == actual, 'report fingerprints differ from workspace')
+
     expect(not environment['dirty'], 'dirty source tree')
     expect(environment['counts'] == [0, 100] and environment['samples'] == samples, 'wrong fixture selection')
     expect(environment['sizes'] == [10240, 1048576, 9437184], 'wrong fixture sizes')
@@ -155,4 +164,10 @@ def verify(directory, commit, major, event):
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]), *sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('commit')
+    parser.add_argument('major')
+    parser.add_argument('event')
+    parser.add_argument('--workspace', action='store_true', help='compare with this build and node on PATH')
+    verify(**vars(parser.parse_args()))
