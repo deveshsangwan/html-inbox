@@ -125,6 +125,7 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
   let teardown;
   let home;
   let hasFailedRollback = false;
+  let hasStartedReporting = false;
   let hasSettledStartup = false;
   let hasFinishedReporting = false;
   const startupError = new Error("viewer configuration failed");
@@ -144,6 +145,7 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
   });
   const reporting = t.mock.method(records, "readViewerRecord", async (...args) => {
     if (hasFailedRollback) {
+      hasStartedReporting = true;
       reportingEntered.release();
       await releaseReporting.promise;
     }
@@ -167,7 +169,12 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
     });
 
   try {
-    await reportingEntered.promise;
+    await Promise.race([
+      reportingEntered.promise,
+      startup.then((error) => {
+        throw error ?? new Error("startup returned before rollback reporting started");
+      }),
+    ]);
     await setImmediate();
     assert.equal(hasSettledStartup, false, "startup rejection escaped before rollback reporting settled");
     const root = path.dirname(home);
@@ -190,7 +197,10 @@ test("failed viewer startup joins rollback reporting and retains fixture evidenc
   } finally {
     releaseReporting.release();
     await startup;
-    await reportingFinished.promise;
+    if (hasStartedReporting) {
+      await reportingFinished.promise;
+    }
+
     process.exitCode = previousExitCode;
     t.mock.restoreAll();
     if (home) await fs.rm(path.dirname(home), { recursive: true, force: true });

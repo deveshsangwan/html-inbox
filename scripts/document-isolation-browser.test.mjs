@@ -151,8 +151,8 @@ test("isolation fixture joins owned viewer cleanup before removing its home", { 
   }
 });
 
-for (const rejectsLaunch of [false, true]) {
-  test(`isolation fixture drains a late browser launch that ${rejectsLaunch ? "rejects" : "resolves"}`, async (t) => {
+for (const scenario of ["abort before teardown", "teardown during launch", "launch rejection during teardown"]) {
+  test(`isolation fixture drains a late browser launch on ${scenario}`, async (t) => {
     const controller = new AbortController();
     const launchEntered = gate();
     const releaseLaunch = gate();
@@ -178,11 +178,17 @@ for (const rejectsLaunch of [false, true]) {
       async launch() {
         launchEntered.release();
         await releaseLaunch.promise;
-        if (rejectsLaunch) {
+        if (scenario === "launch rejection during teardown") {
           throw launchError;
         }
 
-        return { async close() { closeCount++; } };
+        return {
+          async close() {
+            assert((await stat(home)).isDirectory());
+            assert(servers.every((server) => server.listening));
+            closeCount++;
+          },
+        };
       },
     });
     const failure = startup.then(() => undefined, (error) => error);
@@ -192,23 +198,34 @@ for (const rejectsLaunch of [false, true]) {
       assert.equal(servers.length, 3);
       assert(servers.every((server) => server.listening));
 
-      if (rejectsLaunch) {
-        // Teardown alone must fence startup even for contexts without a cancellation.
-        const closing = teardown().then(() => undefined, (error) => error);
+      let closing;
+      if (scenario === "abort before teardown") {
+        controller.abort();
+      } else {
+        const pending = teardown();
+        closing = pending.then(() => undefined, (error) => error);
+        assert.equal(teardown(), pending);
         await setImmediate();
+        assert(servers.every((server) => server.listening));
         assert((await stat(home)).isDirectory());
-        releaseLaunch.release();
-        assert.equal(await failure, launchError);
+      }
+
+      releaseLaunch.release();
+      const startupError = await failure;
+      if (scenario === "launch rejection during teardown") {
+        assert.equal(startupError, launchError);
         const cleanupError = await closing;
         assert(cleanupError instanceof AggregateError);
         assert(cleanupError.errors.includes(launchError));
         assert(cleanupError.message.includes(home));
         assert((await stat(home)).isDirectory());
       } else {
-        // An abort can arrive before node:test starts the teardown hook.
-        controller.abort();
-        releaseLaunch.release();
-        assert.equal(await failure, controller.signal.reason);
+        if (controller.signal.aborted) {
+          assert.equal(startupError, controller.signal.reason);
+        } else {
+          assert.match(startupError.message, /teardown has started/);
+        }
+
         await teardown();
         assert.equal(closeCount, 1);
         await assert.rejects(stat(home), { code: "ENOENT" });
