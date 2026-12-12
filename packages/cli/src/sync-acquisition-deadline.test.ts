@@ -423,8 +423,18 @@ async function runWorkerScenario(root: string, t: TestContext) {
       return expireHeldQueue(sourceHome, queueRequestMs, args[1]);
     });
 
+    let passStarts = 0;
+
     async function startWorker() {
-      const started = await startOwnedSyncWorker(sourceHome, { temporary: true });
+      const started = await startOwnedSyncWorker(sourceHome, {
+        temporary: true,
+        testHooks: {
+          onEvent(event) {
+            if (event.type === "pass") passStarts++;
+          },
+        },
+      });
+
       ports.push(started.record.controlOrigin);
       return started;
     }
@@ -468,6 +478,7 @@ async function runWorkerScenario(root: string, t: TestContext) {
     async function checkWakeSuppression(current: Awaited<ReturnType<typeof startWorker>>, expectedHits: number,
       retryAt?: number) {
       const admissionsBefore = admissions;
+      const passesBefore = passStarts;
       const guardMarginMs = retryAt === undefined ? null : retryAt - Date.now();
       if (guardMarginMs !== null) {
         assert.ok(guardMarginMs > 0, `suppression requires real backoff at entry (remaining ${guardMarginMs} ms)`);
@@ -484,12 +495,16 @@ async function runWorkerScenario(root: string, t: TestContext) {
         await flight;
         const joinMarginMs = retryAt === undefined ? null : retryAt - Date.now();
         t.diagnostic(`wake suppression ${JSON.stringify({ expectedHits, queueHits, admissionsBefore, admissions,
-          guardMarginMs, openMarginsMs: suppression?.openMarginsMs, joinMarginMs })}`);
+          guardMarginMs, openMarginsMs: suppression?.openMarginsMs, joinMarginMs, passes: passStarts - passesBefore })}`);
         suppression = undefined;
       }
 
       assert.equal(queueHits, expectedHits, "suppressed wake and ticket must not reach the queue");
       assert.equal(admissions, admissionsBefore, "suppression must precede route admission");
+
+      // A temporary worker has no periodic passes. A dropped wake would
+      // also leave admissions unchanged, but only the ticket would run.
+      assert.equal(passStarts - passesBefore, 2, "both the explicit wake and ticket must start a pass");
     }
 
     worker = await startWorker();
