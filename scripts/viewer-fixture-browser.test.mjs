@@ -47,7 +47,10 @@ test("local fixture joins owned record cleanup before removing its root", async 
   const outcome = closing.then(() => undefined, (error) => error);
 
   try {
-    await entered.promise;
+    await Promise.race([
+      entered.promise,
+      closing.then(() => assert.fail("fixture teardown settled before owned record cleanup started")),
+    ]);
     // Drain callbacks from native listener close while record cleanup is gated.
     await setImmediate();
     assert.equal(hasStartedRootRemoval, false, "fixture root removal started while owned cleanup was gated");

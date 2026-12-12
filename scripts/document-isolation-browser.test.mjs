@@ -194,14 +194,15 @@ for (const rejectsLaunch of [false, true]) {
 
       if (rejectsLaunch) {
         // Teardown alone must fence startup even for contexts without a cancellation.
-        const closing = teardown();
-        const retained = assert.rejects(closing, (error) =>
-          error instanceof AggregateError && error.errors.includes(launchError) && error.message.includes(home));
+        const closing = teardown().then(() => undefined, (error) => error);
         await setImmediate();
         assert((await stat(home)).isDirectory());
         releaseLaunch.release();
         assert.equal(await failure, launchError);
-        await retained;
+        const cleanupError = await closing;
+        assert(cleanupError instanceof AggregateError);
+        assert(cleanupError.errors.includes(launchError));
+        assert(cleanupError.message.includes(home));
         assert((await stat(home)).isDirectory());
       } else {
         // An abort can arrive before node:test starts the teardown hook.
