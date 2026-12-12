@@ -114,6 +114,12 @@ def parse_arguments():
         if not (args.implementation_dist / 'sync-store.js').is_file():
             parser.error('signature implementation dist must contain sync-store.js')
 
+        has_cache = (args.implementation_dist / 'sync-signatures.js').is_file()
+        if args.signature_mode == 'keys' and not has_cache:
+            parser.error('--signature-mode keys requires a build with sync-signatures.js')
+
+        args.expected_signature_mode = args.signature_mode if has_cache else 'uncached-parent'
+
     stale_inputs = stale_build_inputs()
     if stale_inputs and not args.allow_stale_build:
         parser.error(f'the build is older than its inputs; rebuild or pass --allow-stale-build: {stale_inputs[:5]}')
@@ -366,7 +372,7 @@ class ProcessRunner:
         if 'wall_ms' in row:
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
-    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None):
+    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None, expected_signature_mode=None):
         """Run a measured command; its row records how its behavior was checked.
 
         Helpers assert inside Node. Verify their sample counts independently
@@ -377,7 +383,8 @@ class ProcessRunner:
             operations = ()
             try:
                 if completed and expected_operations is not None:
-                    operations = check_operations(result['output'], expected_operations, fixture_size)
+                    operations = check_operations(result['output'], expected_operations, fixture_size,
+                                                  expected_signature_mode=expected_signature_mode)
                     behavior = 'passed: helper output'
                 if completed and check:
                     check(result['output'])
@@ -553,9 +560,11 @@ def run_workloads(args, runner, root):
             for sample in range(args.samples):
                 signature_root = root / f'signatures-{count}-{sample}'
                 fixture_args = [str(signature_root), str(count), str(args.sizes[0]), '1', args.signature_mode, '-', str(args.implementation_dist)]
-                runner.run(f'signatures/setup/{count}', signature_helper + ['signature-setup'] + fixture_args, expected_operations={})
+                runner.run(f'signatures/setup/{count}', signature_helper + ['signature-setup'] + fixture_args,
+                           expected_operations={}, expected_signature_mode=args.expected_signature_mode)
                 runner.run(f'signatures/process/{count}', signature_helper + [args.workload] + fixture_args,
-                           expected_operations=signature_operation_counts(args.workload, count), fixture_size=args.sizes[0])
+                           expected_operations=signature_operation_counts(args.workload, count), fixture_size=args.sizes[0],
+                           expected_signature_mode=args.expected_signature_mode)
                 shutil.rmtree(signature_root)
 
         if args.workload in ['baseline', 'cli', 'viewer']:
@@ -697,7 +706,7 @@ def signature_operation_counts(workload, count):
     return Counter({f'signatures/{name}/{count}': times for name, times in operations.items()})
 
 
-def check_signature_operation(row, size):
+def check_signature_operation(row, size, expected_mode):
     """Check both fresh helper output and the raw rows used for paired comparisons."""
     label = row['label']
     _, operation, count = label.split('/')
@@ -713,7 +722,8 @@ def check_signature_operation(row, size):
            f'inconsistent hit/miss counts for {label}')
 
     mode = row.get('signature_mode')
-    expect(mode in ('uncached-parent', 'keys', 'full'), f'invalid signature mode for {label}')
+    expect(mode == expected_mode and mode in ('uncached-parent', 'keys', 'full'),
+           f'wrong signature mode for {label}: expected {expected_mode}, got {mode}')
     caches = row.get('cache_usage')
     if mode == 'uncached-parent':
         expect(caches == [] and crypto['signatureCalls'] == 0, f'unexpected parent cache for {label}')
@@ -724,6 +734,14 @@ def check_signature_operation(row, size):
         if mode == 'keys':
             expect(crypto['signatureHits'] == caches[0]['verifications'] == caches[0]['verificationBytes'] == 0,
                    f'unexpected verification reuse for {label}')
+
+    # Each isolated read validates the whole ledger exactly once. Worker passes
+    # have variable background activity and the corruption checks can fail early.
+    if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'get', 'churn-miss', 'churn-repeat'):
+        attempts = crypto['verifications'] if mode == 'uncached-parent' else crypto['signatureCalls']
+        expect(attempts == int(count), f'wrong verification count for {label}')
+        if operation in ('snapshot-cold', 'churn-miss'):
+            expect(crypto['verifications'] == int(count), f'expected fresh verifications for {label}')
 
     if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'churn-miss', 'churn-repeat'):
         check_metrics(row, ('records',), label)
@@ -829,7 +847,7 @@ def check_operation_resources(row, size, legacy):
                f'wrong response size for {label}')
 
 
-def check_operations(output, expected, fixture_size=None, *, legacy=False):
+def check_operations(output, expected, fixture_size=None, *, legacy=False, expected_signature_mode=None):
     operations = []
     counts = Counter()
     for line in output.splitlines():
@@ -837,7 +855,7 @@ def check_operations(output, expected, fixture_size=None, *, legacy=False):
         expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
         label = row['label']
         if label.startswith('signatures/'):
-            check_signature_operation(row, fixture_size)
+            check_signature_operation(row, fixture_size, expected_signature_mode)
         else:
             check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):

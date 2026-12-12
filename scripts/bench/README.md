@@ -99,7 +99,9 @@ The signature worker checks a completed pass on the selected route. After timing
 
 `signature_pairs.py` reverses variant order on alternate blocks. It verifies the two spawn controls, setup and measured child against the plan and fixture root. Only the measured child's stdout supplies observations. The driver writes `commands.jsonl` and `pairs-summary.json`. Take the median of each operation's within-block `cpu_ratio` values from `paired` for comparisons with the parent and `paired_vs_keys` for full versus keys. Use `--variants parent,keys,candidate` for both.
 
-Collection and aggregation check signature counters, cache usage, memory, I/O, no-op traffic and worker closure. On INT, TERM or HUP the pairing driver forwards cancellation to the active runner and waits for its supervised cleanup. It records the runner's actual exit status, stops admitting blocks and reports an incomplete comparison even if the final runner exited successfully during cancellation.
+Collection and aggregation check the reported mode against the selected build, signature counters, cache usage, memory, I/O, no-op traffic and worker closure. Each isolated snapshot, list, get and churn read must attempt one verification per record. Cold snapshots and freshly signed churn records must invoke native verification for every record. Worker activity can vary with the pass duration.
+
+On INT, TERM or HUP the pairing driver forwards cancellation to the active runner and waits for its supervised cleanup. It records the runner's actual exit status, stops admitting blocks and reports an incomplete comparison even if the final runner exited successfully during cancellation.
 
 ```sh
 python3 scripts/bench/signature_pairs.py --parent-dist "$PARENT_DIST" --parent-ref "$PARENT_SHA" \

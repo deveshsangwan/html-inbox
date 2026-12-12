@@ -244,10 +244,7 @@ def summarize(planned, commands, workload):
         mode = 'uncached-parent' if run['variant'] == 'parent' else run['implementation']['signature_mode']
         for line in measured_stdout(run, workload, fixture_root).splitlines():
             operation = json.loads(line)
-            if operation.get('signature_mode') != mode:
-                raise ValueError(f'operation mode differs from the paired plan: {output}')
-
-            bench.check_signature_operation(operation, run['size'])
+            bench.check_signature_operation(operation, run['size'], mode)
             operations[operation['label']].append(operation)
 
         expected = bench.signature_operation_counts(workload, entry['count'])

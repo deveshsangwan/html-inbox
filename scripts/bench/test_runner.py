@@ -136,12 +136,19 @@ FAILING = "print('synthetic failure', file=sys.stderr)\nsys.exit(17)\n"
 
 def signature_row(label, mode='full', cpu=1):
     _, operation, count = label.split('/')
+    attempts = int(count) if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'get', 'churn-miss', 'churn-repeat') else 0
+    calls = 0 if mode == 'uncached-parent' else attempts
+    hits = calls if mode == 'full' and operation in ('snapshot-warm', 'list', 'get', 'churn-repeat') else 0
     memory = dict(rss=1024, heapUsed=64, heapTotal=128, external=5, arrayBuffers=1)
     cache = dict(keys=1, keyBytes=740, verifications=0, verificationBytes=0)
+    if mode == 'full':
+        cache.update(verifications=int(count), verificationBytes=int(count) * 1400)
+
     row = dict(label=label, cpu_ms=cpu, wall_ms=1, rss_bytes=1024, process_peak_rss_kib=1,
                io=dict(rchar=42, wchar=0, read_bytes=0, write_bytes=0, cancelled_write_bytes=0),
                signature_mode=mode, cache_usage=[] if mode == 'uncached-parent' else [cache],
-               crypto=dict(parsedKeys=0, verifications=0, signatureCalls=0, signatureHits=0, signatureMisses=0),
+               crypto=dict(parsedKeys=0, verifications=attempts - hits, signatureCalls=calls,
+                           signatureHits=hits, signatureMisses=calls - hits),
                gc_excluded_from_operation_timing=True, memory_before_gc=memory, memory_before=memory,
                memory_after=memory, memory_after_gc=memory, records=int(count))
     if operation == 'get':
@@ -253,7 +260,8 @@ class RunnerTests(unittest.TestCase):
             self.fail(f'synthetic processes may still run: {self.teardown_problems}')
 
     def start(self, scenario, timeout, output, lock_fixtures=False, list_output='[]', missing_export_file=None,
-              signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700, workload='cli'):
+              signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700, workload='cli',
+              signature_mode='full'):
         settings = (f'PIDS = {str(self.pids)!r}\nLOCK_FIXTURES = {lock_fixtures}\nLIST_OUTPUT = {list_output!r}\n'
                     f'MISSING_EXPORT_FILE = {missing_export_file!r}\nSIGNAL_RUNNER = {signal_runner}\n'
                     f'FAIL_THEN_SIGNAL = {fail_then_signal}\nHANG_PROBE = {hang_probe}\n')
@@ -265,8 +273,8 @@ class RunnerTests(unittest.TestCase):
         # The runner's fixture roots go inside this test's directory, so even a regressed runner cannot leave one in /tmp.
         temporary = self.root / 'tmp'
         temporary.mkdir(exist_ok=True)
-        sizes = ['--sizes', '10240'] if workload in bench.SIGNATURE_WORKLOADS else []
-        runner = subprocess.Popen(['python3', str(RUNNER), workload, *sizes, '--counts', '0', '--samples', '1', '--allow-stale-build',
+        signature_args = ['--sizes', '10240', '--signature-mode', signature_mode] if workload in bench.SIGNATURE_WORKLOADS else []
+        runner = subprocess.Popen(['python3', str(RUNNER), workload, *signature_args, '--counts', '0', '--samples', '1', '--allow-stale-build',
                                    '--node', str(self.executable), '--timeout', str(timeout), '--out', str(output)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, 'TMPDIR': str(temporary)})
         self.addCleanup(self.stop_runner, runner)
@@ -483,6 +491,15 @@ class RunnerTests(unittest.TestCase):
                 last = json.loads((output / 'samples.jsonl').read_text().splitlines()[-1])
                 self.assertEqual((last['exit_code'], last['behavior'], last['stdout'].strip()), (0, 'failed', row))
 
+    def test_standalone_keys_run_rejects_complete_full_cache_output(self):
+        output = self.root / 'wrong-mode'
+        counts = bench.signature_operation_counts('signature-history', 0)
+        payload = '\n'.join(json.dumps(signature_row(label)) for label, n in counts.items() for _ in range(n))
+        scenario = f"if sys.argv[3] == 'signature-history': print({payload!r})"
+        runner = self.start(scenario, 10, output, workload='signature-history', signature_mode='keys')
+        self.assert_failed_cleanly(runner, output)
+        self.assertIn('expected keys, got full', self.failures(output)[0]['error'])
+
     def test_unlaunchable_node_is_recorded_as_probe_failure(self):
         output = self.root / 'results'
         self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, executable_mode=0o600), output)
@@ -517,6 +534,16 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(failure['label'], 'probe/node-version')
         self.assertIn('TimeoutError', failure['error'])
         self.assertFalse((output / 'commands.jsonl').exists())
+
+    def assert_runner_reaped(self, pid, start):
+        state, observed_start, _ = observe_process(pid)
+        self.assertIsNotNone(state, f'cannot verify runner {pid}')
+        self.assertNotEqual(observed_start, start, 'runner was not reaped')
+
+    def test_unobservable_runner_does_not_demonstrate_reaping(self):
+        with mock.patch.object(sys.modules[__name__], 'observe_process', return_value=(None, None, b'')):
+            with self.assertRaisesRegex(AssertionError, 'cannot verify runner'):
+                self.assert_runner_reaped(12345, 100)
 
     def test_signature_pair_interrupt_reaps_runner_and_resistant_workload_before_stopping(self):
         for signum, group in [(signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, True)]:
@@ -561,7 +588,7 @@ with open({str(runner_pid)!r}, 'w') as stream:
 
                 driver.communicate(timeout=15)
                 self.assertEqual(driver.returncode, 128 + signum)
-                self.assertNotEqual(observe_process(pid)[1], start, 'runner was not reaped')
+                self.assert_runner_reaped(pid, start)
                 self.assert_processes_gone()
                 commands = (output / 'commands.jsonl').read_text().splitlines()
                 self.assertEqual(len(commands), 1)
@@ -996,7 +1023,7 @@ class InstrumentationTests(unittest.TestCase):
             samples = run['out'] / 'samples.jsonl'
             rows = [json.loads(line) for line in samples.read_text().splitlines()]
             original = rows[2]['stdout']
-            bench.check_operations(original, counts, 10240)
+            bench.check_operations(original, counts, 10240, expected_signature_mode='full')
             commands = [self.command_receipt(run)]
             self.assertTrue(signature_pairs.summarize(planned, commands, 'signatures')['complete'])
 
@@ -1017,9 +1044,44 @@ class InstrumentationTests(unittest.TestCase):
                 rows[2]['stdout'] = '\n'.join(map(json.dumps, operations))
                 samples.write_text('\n'.join(map(json.dumps, rows)))
                 with self.subTest(live=field), self.assertRaisesRegex(bench.BehaviorCheckError, 'signatures/worker-'):
-                    bench.check_operations(rows[2]['stdout'], counts, 10240)
+                    bench.check_operations(rows[2]['stdout'], counts, 10240, expected_signature_mode='full')
                 with self.subTest(aggregate=field), self.assertRaisesRegex(bench.BehaviorCheckError, 'signatures/worker-'):
                     signature_pairs.summarize(planned, commands, 'signatures')
+
+    def test_isolated_reads_must_validate_every_record_in_all_variants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.pair_arguments(Path(directory), 100, 1, ['parent', 'keys', 'candidate'])
+            planned = signature_pairs.plan_runs(args, {'v20.20.2': '/node20'})
+            counts = bench.signature_operation_counts('signatures', 100)
+            for run in planned:
+                self.write_signature_block(run, [label for label, n in counts.items() for _ in range(n)])
+
+            commands = [self.command_receipt(run) for run in planned]
+            self.assertTrue(signature_pairs.summarize(planned, commands, 'signatures')['complete'])
+            for run in planned:
+                samples = run['out'] / 'samples.jsonl'
+                original = samples.read_text()
+                for name in ['snapshot-cold', 'snapshot-warm', 'list', 'get', 'churn-miss', 'churn-repeat']:
+                    rows = [json.loads(line) for line in original.splitlines()]
+                    operations = [json.loads(line) for line in rows[2]['stdout'].splitlines()]
+                    target = next(row for row in operations if row['label'] == f'signatures/{name}/100')
+                    target['crypto'] = dict.fromkeys(target['crypto'], 0)
+                    rows[2]['stdout'] = '\n'.join(map(json.dumps, operations))
+                    samples.write_text('\n'.join(map(json.dumps, rows)))
+
+                    with self.subTest(mode=target['signature_mode'], operation=name):
+                        with self.assertRaisesRegex(bench.BehaviorCheckError, 'wrong verification count'):
+                            bench.check_operations(rows[2]['stdout'], counts, 10240, expected_signature_mode=target['signature_mode'])
+                        with self.assertRaisesRegex(bench.BehaviorCheckError, 'wrong verification count'):
+                            signature_pairs.summarize(planned, commands, 'signatures')
+
+                samples.write_text(original)
+
+        for name in ['snapshot-cold', 'churn-miss']:
+            row = signature_row(f'signatures/{name}/100')
+            row['crypto'].update(verifications=0, signatureMisses=0, signatureHits=100)
+            with self.assertRaisesRegex(bench.BehaviorCheckError, 'expected fresh verifications'):
+                bench.check_signature_operation(row, 10240, 'full')
 
     def test_signature_pairs_reject_swapped_blocks_of_the_same_variant(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1178,7 +1240,7 @@ class InstrumentationTests(unittest.TestCase):
 
             samples = zero[0]['out'] / 'samples.jsonl'
             samples.write_text(samples.read_text().replace('uncached-parent', 'full'))
-            with self.assertRaisesRegex(ValueError, 'operation mode'):
+            with self.assertRaisesRegex(bench.BehaviorCheckError, 'wrong signature mode'):
                 signature_pairs.summarize(zero, [command], 'signatures')
 
             cleanup = dict(CLEAN, process_groups_empty=False, unverified_groups=[{'group': 123, 'survivors': [124]}])
