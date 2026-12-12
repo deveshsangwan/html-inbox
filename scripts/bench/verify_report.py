@@ -7,7 +7,10 @@ import shutil
 
 from run import (BUNDLE, DIST_HASH_FORMAT, HARNESS, REPO, REPORT_VERSION, BehaviorCheckError,
                  build_fingerprints, check_export_report, check_listing,
-                 check_metrics, check_operations, check_version, expect, operation_counts, summarize)
+                 check_metrics, check_operations, check_version, expect, manifest_bytes, operation_counts, summarize)
+
+# Only the original 9394bb0 runner produced the unversioned fixtures supported here.
+LEGACY_RUNNER_SHA256 = 'b3728bb33101ccf32f90f06a1564516d6d6036cd35a97f7c1f1af376f9512bad'
 
 
 def check_provenance(environment):
@@ -44,13 +47,26 @@ def check_provenance(environment):
                'missing or invalid build fingerprint')
 
 
-def check_command(row, node, root, samples):
+def recorded_paths(row):
+    # Offline verification binds the whole report to one runtime and checkout without accessing either.
+    command = row.get('command')
+    expect(isinstance(command, list) and len(command) >= 2, 'missing recorded command')
+    node, script = map(Path, command[:2])
+    suffix = BUNDLE.relative_to(REPO) if row['label'].startswith('cli/') else Path('scripts/bench/workload.cjs')
+    expect(node.is_absolute() and script.is_absolute() and '..' not in script.parts
+           and script.parts[-len(suffix.parts):] == suffix.parts, 'wrong recorded entry point')
+    return str(node), script.parents[len(suffix.parts) - 1]
+
+
+def check_command(row, node, repo, root, samples, fixture_size):
     label = row['label']
-    cli = [node, str(BUNDLE)]
-    helper = [node, str(REPO / 'scripts/bench/workload.cjs')]
     if label == 'control/spawn-floor':
-        expected = ['/bin/true']
-    elif label == 'cli/version':
+        expect(row.get('command') == ['/bin/true'], 'wrong spawn control')
+        return
+
+    cli = [node, str(repo / BUNDLE.relative_to(REPO))]
+    helper = [node, str(repo / 'scripts/bench/workload.cjs')]
+    if label == 'cli/version':
         expected = cli + ['--version']
     elif label.startswith('parser/'):
         _, shape, size = label.split('/')
@@ -63,15 +79,15 @@ def check_command(row, node, root, samples):
             if mode == 'cli/export':
                 expected += ['--out', str(root / 'export')]
         elif mode == 'setup':
-            expected = helper + ['seed', library, count, '10240', '1']
+            expected = helper + ['seed', library, count, str(fixture_size), '1']
         else:
             store = library if mode == 'viewer' else str(root / f'{mode}-{count}')
-            expected = helper + [mode, store, count, '10240', str(samples)]
+            expected = helper + [mode, store, count, str(fixture_size), str(samples)]
 
     expect(row.get('command') == expected, f'wrong command for {label}')
 
 
-def check_cli_output(row, workspace):
+def check_cli_output(row, workspace, root):
     label = row['label']
     output = row.get('stdout')
     expect(isinstance(output, str) and output.strip(), f'empty output for {label}')
@@ -84,8 +100,15 @@ def check_cli_output(row, workspace):
     expected_ids = [f'bench-{i:05}' for i in range(count)]
     if label.startswith('cli/list/'):
         check_listing(output, expected_ids)
-    else:
-        check_export_report(json.loads(output), expected_ids)
+        return
+
+    result = json.loads(output)
+    expect(result['outputDir'] == str(root / 'export'), 'wrong export destination')
+    check_export_report(result, expected_ids)
+    manifest = result['manifest']
+    # The manifest lists every file except itself.
+    total = sum(entry['size'] for entry in manifest['files']) + len(manifest_bytes(manifest))
+    return f'disk/export/{count}', total
 
 
 def expected_rows(event, samples):
@@ -138,12 +161,16 @@ def verify(directory, commit, major, event, *, workspace=False):
     check_provenance(environment)
 
     # Versioned reports always use the framed digest. Removing a version must not relax peer checks.
-    legacy = not workspace and 'report_version' not in environment and 'dist_js_format' not in environment['fingerprints']
+    fingerprints = environment['fingerprints']
+    legacy = (not workspace and event != 'peer-smoke' and 'report_version' not in environment
+              and 'dist_js_format' not in fingerprints
+              and fingerprints['harness_sha256']['scripts/bench/run.py'] == LEGACY_RUNNER_SHA256)
     version = environment.get('report_version')
     expect(legacy or (type(version) is int and version == REPORT_VERSION
                       and 'dist_js_format' in environment['fingerprints']), 'unknown report version')
 
     node = None
+    repo = REPO
     if workspace:
         # Do not take executable or candidate paths from the downloaded report.
         node = shutil.which('node')
@@ -164,6 +191,7 @@ def verify(directory, commit, major, event, *, workspace=False):
     expected.update(dict.fromkeys(helpers, 1))
 
     rows = []
+    pending_disk = None
     for line in (directory / 'samples.jsonl').read_text().splitlines():
         row = json.loads(line)
         label = row['label']
@@ -171,12 +199,15 @@ def verify(directory, commit, major, event, *, workspace=False):
         expected[label] -= 1
         if label.startswith('disk/'):
             check_metrics(row, ('logical_bytes', 'allocated_bytes'), label)
-            expect(row['logical_bytes'] > 0, 'empty export')
+            expect(pending_disk == (label, row['logical_bytes']), 'disk row disagrees with preceding export')
+            pending_disk = None
             continue
 
+        expect(pending_disk is None, 'missing disk row after export')
         expect(type(row['exit_code']) is int and row['exit_code'] == 0, f'failed sample: {label}')
-        if workspace:
-            check_command(row, node, root, samples)
+        if node is None and label != 'control/spawn-floor':
+            node, repo = recorded_paths(row)
+        check_command(row, node, repo, root, samples, environment['sizes'][0])
         check_metrics(row, ('wall_ms', 'cpu_ms', 'peak_rss_kib', 'runner_peak_rss_kib_at_spawn',
                             'input_blocks', 'output_blocks'), label)
         operations = ()
@@ -187,7 +218,7 @@ def verify(directory, commit, major, event, *, workspace=False):
             behavior = 'none' if label == 'control/spawn-floor' else 'passed'
             expect(row.get('behavior') == behavior, f'wrong behavior status: {label}')
             if label.startswith('cli/'):
-                check_cli_output(row, workspace)
+                pending_disk = check_cli_output(row, workspace, root)
         rows.append(dict(label=label, wall_ms=row['wall_ms'], operations=operations))
 
     expect(not any(expected.values()), f'missing samples: {expected}')
