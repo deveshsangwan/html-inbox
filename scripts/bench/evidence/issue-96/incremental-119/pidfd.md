@@ -7,9 +7,9 @@ The second December comparison includes the initial-stat cleanup and pooled-buff
 | 20.20.2 | 1 | 156.88 | 153.47 | −1.83 | −1.14 | −7.92 to +10.48 | 4/7 |
 | 20.20.2 | 100 | 1005.10 | 619.70 | −412.56 | −41.18 | −660.16 to −35.49 | 7/7 |
 | 24.19.0 | 1 | 136.60 | 135.85 | −0.75 | −0.55 | −3.14 to +11.96 | 5/7 |
-| 24.19.0 | 100 | 795.21 | 560.73 | −221.40 | −28.36 | −358.68 to −199.88 | 7/7 |
+| 24.19.0 | 100 | 795.21 | 560.73 | −221.39 | −28.36 | −358.68 to −199.88 | 7/7 |
 
-At 100 records, median paired CLI CPU fell by 554.63 and 252.03 ms respectively. Peak CLI RSS fell by 30,940 and 3,376 KiB. Batch operation time fell by 62.62% and 53.72%. Node 24 batch end RSS rose by 2,576,384 bytes (+3.02%), while its process peak rose by 556 KiB (+0.65%). At one record the Node 20 batch process took 11.38 ms longer at the paired median. There is no consistent one-record win.
+At 100 records, median paired CLI CPU fell by 554.63 and 252.03 ms respectively. Peak CLI RSS fell by 30,940 and 3,376 KiB. Batch operation time fell by 62.62% and 53.72%. Node 24 batch end RSS rose by 2,576,384 bytes (+3.02%), while its process peak rose by 556 KiB (+0.65%). At one record the Node 20 batch process took 11.38 ms longer at the paired median. The in-process batch itself took 2.24 ms longer (+15.42%, two of seven faster), following a 0.53 ms increase in the earlier comparison. There is no consistent one-record win.
 
 [All 28 pairs](pidfd-pairs.csv) give both arms of all eleven metrics, in alternating AB/BA order starting with AB. [Separate instrumented probes](pidfd-io.csv) give native counts and seven Linux process counters before and after. At 100 records both arms checked **8,623,896 ledger bytes in 102 CLI opens** and 8,539,348 bytes in 101 batch opens. This saves repeated reconstruction and validation, while retaining full ledger reads. Physical device traffic depends on caching.
 

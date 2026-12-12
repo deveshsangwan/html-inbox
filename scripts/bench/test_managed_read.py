@@ -118,7 +118,7 @@ class ManagedArgumentsTests(unittest.TestCase):
             (('managed-read', '--baseline-repo', '.', '--counts', '129'), 'counts for managed-read'),
             (('managed-read', '--baseline-repo', '.', '--sizes', '1048576'), '--sizes 10240'),
             (('cli', '--baseline-repo', '.'), 'only supported by managed-read'),
-            (('sync', '--counts', '1'), 'counts for sync'),
+            (('managed', '--counts', '1'), 'counts for managed'),
         ]:
             with self.subTest(args=args):
                 with self.assertRaises(SystemExit):
@@ -209,7 +209,17 @@ class ExportEquivalenceTests(unittest.TestCase):
                 directory.chmod(0o700)
         spec = {'documents': [dict(metadata=dict(id='original'), sha256=hashlib.sha256(content).hexdigest(), bytes=len(content))]}
         result = dict(outputDir=str(root), capability=CAPABILITY, inboxPath=f'/i/{CAPABILITY}', ownerId=owner, manifest=manifest)
-        return spec, json.dumps(result, indent=2) + '\n'
+        return spec, json.dumps(result, indent=2, ensure_ascii=False) + '\n'
+
+    def test_cli_output_preserves_unicode_in_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'résumé 例'
+            spec, stdout = self.fixture(root)
+            self.assertIn('résumé 例', stdout)
+            inspect_export(root, spec, stdout)
+
+            with self.assertRaises(AssertionError):
+                inspect_export(root, spec, json.dumps(json.loads(stdout), indent=2) + '\n')
 
     def test_full_fixed_options_compare_every_file_byte(self):
         with tempfile.TemporaryDirectory() as directory:

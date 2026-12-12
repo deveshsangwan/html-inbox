@@ -147,7 +147,7 @@ def inspect_export(destination, spec, stdout, deterministic=False):
     assert (destination / MANIFEST_FILE).read_bytes() == json.dumps(canonical, indent=2).encode()
     if not deterministic:
         canonical_result = dict(outputDir=str(destination), capability=CAPABILITY, inboxPath=f'/i/{CAPABILITY}', ownerId=owner['ownerId'], manifest=canonical)
-        assert stdout == json.dumps(canonical_result, indent=2) + '\n'
+        assert stdout == json.dumps(canonical_result, indent=2, ensure_ascii=False) + '\n'
     content_paths = {name for name in files if name.endswith('/content/index.html')}
     assert content_paths == {f"i/{CAPABILITY}/documents/{entry['metadata']['id']}/content/index.html" for entry in owned}
     for entry in owned:
@@ -183,6 +183,10 @@ def run_count(args, repo, root, count, node, run, builds):
     def emit(name, value):
         with (args.out / name).open('a') as output:
             output.write(json.dumps(value) + '\n')
+
+    def compare_pair(exports, deterministic=False):
+        first, second = exports['baseline'], exports['candidate']
+        return compare_exports(first[0], second[0], first[1], second[1], deterministic)
 
     def execute(label, command, extra_env=None, destination=None, evidence=None, expected_operations=None):
         try:
@@ -226,7 +230,7 @@ def run_count(args, repo, root, count, node, run, builds):
                                 destination=destination, evidence=Path(label) / role / 'api-export')
             exports[role] = (destination, inspect_export(destination, spec, output, deterministic=True))
             batch(f'behavior/{label}/{role}/batch', role, fixture_root, spec)
-        comparison = compare_exports(exports['baseline'][0], exports['candidate'][0], exports['baseline'][1], exports['candidate'][1], True)
+        comparison = compare_pair(exports, deterministic=True)
         emit('behavior.jsonl', dict(label=label, comparison=comparison, documents=spec['documents']))
         assert sha((Path(spec['home']) / 'sync/ledger.json').read_bytes()) == spec['ledgerSha256']
         return spec
@@ -247,7 +251,7 @@ def run_count(args, repo, root, count, node, run, builds):
                                   destination=destination, evidence=Path(f'owned-{count}') / f'pair-{sample}' / role / 'cli-export')
             exports[role] = (destination, inspect_export(destination, spec, output), row)
             batches[role] = batch(f'managed-read/batch/{role}/{count}', role, fixture, spec)
-        comparison = compare_exports(exports['baseline'][0], exports['candidate'][0], exports['baseline'][1], exports['candidate'][1], False)
+        comparison = compare_pair(exports)
         pair = dict(count=count, sample=sample, order=order, equivalence=comparison, metrics={})
         for metric, baseline, candidate in [
             ('cli_export_process_ms', exports['baseline'][2]['wall_ms'], exports['candidate'][2]['wall_ms']),
@@ -268,6 +272,7 @@ def run_count(args, repo, root, count, node, run, builds):
         emit('pairs.jsonl', pair)
 
     # Separate full-operation I/O probes, never part of primary paired timing labels.
+    probe_exports = {}
     for role in ['baseline', 'candidate']:
         for operation in ['cli-export', 'batch']:
             profile = args.out / f'io-{count}-{role}-{operation}.json'
@@ -278,7 +283,7 @@ def run_count(args, repo, root, count, node, run, builds):
                 command = bundles[role] + ['export', '--json', '--home', spec['home'], '--capability', CAPABILITY, '--out', str(destination)]
                 output, _ = execute(f'count-probe/{operation}/{role}/{count}', command, overrides,
                                     destination=destination, evidence=Path(f'owned-{count}') / role / 'count-probe')
-                inspect_export(destination, spec, output)
+                probe_exports[role] = (destination, inspect_export(destination, spec, output))
             else:
                 batch(f'count-probe/{operation}/{role}/{count}', role, fixture, spec, overrides)
             probe = json.loads(profile.read_text())
@@ -295,6 +300,8 @@ def run_count(args, repo, root, count, node, run, builds):
             assert probe['counts']['checkedLedgerBytes'] == reads * ledger.stat().st_size
             assert probe['io']['rchar'] >= probe['counts']['checkedLedgerBytes'] + probe['counts']['bodyBytes']
             assert probe['io']['syscr'] >= probe['counts']['ledgerOpens'] + probe['counts']['bodyOpens']
+
+    emit('probe-equivalence.jsonl', dict(count=count, equivalence=compare_pair(probe_exports)))
     assert sha((Path(spec['home']) / 'sync/ledger.json').read_bytes()) == spec['ledgerSha256']
     emit('paired-summary.jsonl', dict(count=count, n=len(pairs), metrics={
         key: dict(delta_min=min(pair['metrics'][key]['delta'] for pair in pairs),

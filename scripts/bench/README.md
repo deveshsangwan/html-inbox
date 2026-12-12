@@ -36,7 +36,7 @@ The parser candidate must export synchronous `validateHtml`; it is trusted code 
 ## Managed complete reads for #96
 
 
-At the [b249 integration checkpoint](../../docs/performance/96-integration-120.md),
+At the [b249 integration checkpoint](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/docs/performance/96-integration-120.md),
 the existing bundles predated the merge. The subsequent [caf2d6f smoke](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/actual-parent-smoke-caf2d6f.md)
 rebuilt both bundles and exercised explicit parent selection on Node 20.20.2 and
 24.19.0. That receipt covers the revisions it names.
@@ -56,7 +56,7 @@ particular parent, pass its full SHA. The b249 smoke used this command shape:
 
 ```sh
 python3 scripts/bench/run.py managed-read \
-  --baseline-repo /home/agent/.t3/worktrees/html-inbox/t3-26d1cd47 \
+  --baseline-repo /absolute/path/to/clean-b249-checkout \
   --expected-baseline-commit b24927abf4cae14c9bbf1753ff6ea2cfb7a945ad \
   --node /absolute/path/to/node20 \
   --counts 1 --sizes 10240 --samples 1 --timeout 30 \
@@ -122,7 +122,9 @@ normalization or validation suppression is used. Unexpected stderr fails.
 `pairs.jsonl` retains every metric, absolute/relative candidate-minus-parent
 delta, order and output comparison. `paired-summary.jsonl` reports paired
 delta min/median/max and median relative change without pooling runtimes.
-`behavior.jsonl` records the untimed controls. `outputs/` preserves complete
+`behavior.jsonl` records the untimed controls. `probe-equivalence.jsonl` records
+the same stable-byte comparison for the two instrumented CLI exports at each
+count, separate from timings. `outputs/` preserves complete
 generated export trees, including partial staging/backup trees on failures.
 Libraries, ledgers, donor keys and catalog material remain only in the owned
 temporary root and are removed after child cleanup. Raw stdout/stderr,
