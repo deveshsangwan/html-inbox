@@ -1,6 +1,14 @@
 # Issue96 stack on reviewed shared viewer lifecycle
 
-Current: root accepted normal source qualification from c77 hosted20.20.2/24.22.2 plus existing exact20.20.2/24.19.0 affected controls, and accepted measured-package behavior on BOTH exact runtimes. A's original Node24 disposal stop remains immutable, with its retained compile-cache root untouched. Root also accepted the [combined original610100-record complete-export benefit](../../scripts/bench/evidence/issue-96/combined-610-c77.md) independently on exact20/24; the bounded combined performance criterion is satisfied. The earlier [c491/b249 result](../../scripts/bench/evidence/issue-96/paired-performance-c491419.md) remains a separate immediate-parent comparison.
+## December integration
+
+[The incremental comparison](../../scripts/bench/evidence/issue-96/incremental-119/README.md) measures #122 on top of #119's signature cache in a private combined tree. Complete 100-document exports improved in each of seven pairs per runtime. The CLI read the entire ledger 102 times in both arms. At one document the direction varied. All results belong to the source and build hashes in the reports.
+
+[Focused controls](../../scripts/bench/evidence/issue-96/focused-af5739b.md) cover shared legacy listing admission, cancellation and handle draining. The read view is partial work on #96. Every body fetch still checks the current ledger bytes.
+
+## November checkpoints
+
+At the c77 checkpoint, root accepted normal source qualification from c77 hosted20.20.2/24.22.2 plus existing exact20.20.2/24.19.0 affected controls, and accepted measured-package behavior on BOTH exact runtimes. A's original Node24 disposal stop remains immutable, with its retained compile-cache root untouched. Root also accepted the [combined original610100-record complete-export benefit](../../scripts/bench/evidence/issue-96/combined-610-c77.md) independently on exact20/24; the bounded combined performance criterion is satisfied. The earlier [c491/b249 result](../../scripts/bench/evidence/issue-96/paired-performance-c491419.md) remains a separate immediate-parent comparison.
 
 One-record gain is unproven. Full per-body ledger I/O and the partial reload-elimination scope remain. Five retained roots remain, no all-roots-clean claim. Full broad24.19 invocations and original local300s unit -15/incomplete/20 subsequent unrun remain historical facts, without redundant reruns. Both dc28 legacy-lock/LENGTH observations and other shared CI limitations remain open. Two fresh same-pin reviews and root/current-head CI readiness decisions remain; draft/no merge/release/full96 closure. Everything below is a historical checkpoint, not current execution authority.
 

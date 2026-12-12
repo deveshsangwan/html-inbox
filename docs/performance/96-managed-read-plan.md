@@ -1,10 +1,13 @@
 # Checked managed reads within one operation
 
 Related to [issue #96](https://github.com/deveshsangwan/html-inbox/issues/96).
-This records the approved partial exact-complete-byte experiment and its
-baseline contracts. Candidate correctness passed at the frozen fc858 revision;
-broader qualification and performance remain gated by the orchestrator. No
-performance improvement is claimed.
+Every read still checks the full serialized ledger. Exact byte equality inside
+one callback avoids reparsing and repeated global verification. The
+[incremental measurements](../../scripts/bench/evidence/issue-96/incremental-119/README.md)
+and [current listing and lifetime controls](../../scripts/bench/evidence/issue-96/focused-af5739b.md)
+are separate from the earlier checkpoints below.
+
+## Original experiment
 
 Source preparation passed `node --check scripts/bench/managed-read-contract.cjs`
 and `git diff --cached --check`, both exit 0. The original 18-case probe
