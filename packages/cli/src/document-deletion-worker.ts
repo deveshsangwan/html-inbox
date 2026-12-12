@@ -206,8 +206,8 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
 
     await checkStorageIdentity(storage);
 
-    // A sibling can commit after unlock. Its success cannot explain away our denied rename.
-    if (hasAttemptedRename && hasErrorCode(error, "EPERM")) {
+    // A sibling can commit after unlock. Only a missing source can reconcile a failed rename.
+    if (hasAttemptedRename && !hasErrorCode(error, "ENOENT")) {
       throw error;
     }
 
@@ -288,34 +288,42 @@ async function acquireDocumentLock(storage: StorageIdentity, id: string): Promis
 async function createDocumentLock(storage: StorageIdentity, lockPath: string): Promise<() => Promise<void>> {
   const file = await open(lockPath, "wx", 0o600);
   let identity: FileIdentity | undefined;
+  let creation: { release: () => Promise<void> } | { error: unknown };
 
   try {
-    try {
-      const info = await file.stat();
+    const info = await file.stat();
 
-      if (!isOwnedRegularFile(info)) {
-        throw new Error("Deletion lock must be a regular private file");
-      }
-
-      identity = info;
-      await checkStorageIdentity(storage);
-      await file.writeFile(`${JSON.stringify({ pid: process.pid, token: randomUUID() })}\n`);
-
-      return () => releaseDocumentLock(storage, lockPath, info);
-    } finally {
-      await file.close();
+    if (!isOwnedRegularFile(info)) {
+      throw new Error("Deletion lock must be a regular private file");
     }
+
+    identity = info;
+    await checkStorageIdentity(storage);
+    await file.writeFile(`${JSON.stringify({ pid: process.pid, token: randomUUID() })}\n`);
+    creation = { release: () => releaseDocumentLock(storage, lockPath, info) };
   } catch (error) {
-    if (identity) {
-      try {
-        await releaseDocumentLock(storage, lockPath, identity);
-      } catch (releaseError) {
-        throw combineDeletionFailures(error, releaseError);
-      }
-    }
-
-    throw error;
+    creation = { error };
   }
+
+  try {
+    await file.close();
+  } catch (closeError) {
+    creation = { error: "error" in creation ? combineDeletionFailures(creation.error, closeError) : closeError };
+  }
+
+  if ("release" in creation) {
+    return creation.release;
+  }
+
+  if (identity) {
+    try {
+      await releaseDocumentLock(storage, lockPath, identity);
+    } catch (releaseError) {
+      throw combineDeletionFailures(creation.error, releaseError);
+    }
+  }
+
+  throw creation.error;
 }
 
 function combineDeletionFailures(error: unknown, releaseError: unknown) {
@@ -338,15 +346,8 @@ function combineDeletionFailures(error: unknown, releaseError: unknown) {
 }
 
 async function releaseDocumentLock(storage: StorageIdentity, lockPath: string, identity: FileIdentity): Promise<void> {
-  try {
-    await checkStorageIdentity(storage);
-  } catch (error) {
-    if (error instanceof DocumentIdentityError) {
-      return;
-    }
-
-    throw error;
-  }
+  // If storage cannot be verified, leave the lock untouched and report the failed release.
+  await checkStorageIdentity(storage);
 
   try {
     const current = await checkFile(lockPath);

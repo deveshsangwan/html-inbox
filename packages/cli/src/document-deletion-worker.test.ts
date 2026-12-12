@@ -118,6 +118,60 @@ for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and
   });
 }
 
+for (const phase of ["before-commit", "after-commit"]) {
+  test(`an unverifiable unlock retains the lock and reports failure ${phase}`, async (t) => {
+    const fixture = await workerFixture(t);
+    const deleter = await createDocumentDeleter(fixture);
+    const committed = phase === "after-commit";
+    interceptWorker(t, fixture, phase);
+
+    await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+      assert.ok(error instanceof Error);
+
+      if (committed) {
+        assert.ok(error instanceof DocumentCleanupError);
+        assert.deepEqual(error.metadata, fixture.metadata);
+      } else {
+        assert.equal(error instanceof DocumentCleanupError, false);
+        assert.equal("code" in error && error.code, "EPERM");
+      }
+
+      assert.ok(error.cause instanceof DocumentIdentityError);
+      const fault = error.cause.cause;
+      assert.ok(fault instanceof Error);
+      assert.equal(fault.message, "injected unlock identity failure");
+      assert.equal("code" in fault && fault.code, "EIO");
+
+      return true;
+    });
+
+    const documents = path.join(fixture.home, "documents");
+    assert.equal(await exists(path.join(documents, fixture.metadata.id)), !committed);
+    const remaining = await fs.readdir(path.join(documents, ".trash"));
+    assert.equal(remaining.length, 1);
+    assert.match(remaining[0], /^\.delete-.*\.lock$/);
+  });
+}
+
+test("a lock write failure survives descriptor close failure across IPC", async (t) => {
+  const fixture = await workerFixture(t);
+  const deleter = await createDocumentDeleter(fixture);
+  interceptWorker(t, fixture, "lock-write-and-close");
+
+  await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal("code" in error && error.code, "EPERM");
+    assert.ok(error.cause instanceof Error);
+    assert.equal(error.cause.message, "injected close failure");
+    assert.equal("code" in error.cause && error.cause.code, "EIO");
+
+    return true;
+  });
+
+  assert.ok(await exists(path.join(fixture.home, "documents", fixture.metadata.id)));
+  assert.deepEqual(await fs.readdir(path.join(fixture.home, "documents", ".trash")), []);
+});
+
 for (const phase of ["rename", "purge", "unlink"]) {
   test(`cwd binding preserves replacement data when root movement is attempted inside ${phase}`, async (t) => {
     const fixture = await workerFixture(t);
@@ -316,15 +370,31 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
         : new Failure("injected pre-rename failure" + ".".repeat(3000));
       throw Object.assign(failure, { code: "EPERM" });
     };
+    let identityReadsUntilFault = 0;
     fs.open = async (...args) => {
       if (args[1] === "wx") checkRelative(args[0]);
+      if (identityReadsUntilFault > 0 && path.basename(args[0]) === "instance-id" && --identityReadsUntilFault === 0) {
+        throw Object.assign(new Error("injected unlock identity failure"), { code: "EIO" });
+      }
       if (config.phase === "inspection-and-unlock" && path.basename(args[0]) === "metadata.json") failBeforeRename();
       const file = await originalOpen(...args);
       if (config.phase === "lock-write-and-unlock" && args[1] === "wx") file.writeFile = failBeforeRename;
+      if (config.phase === "lock-write-and-close" && args[1] === "wx") {
+        file.writeFile = failBeforeRename;
+        const close = file.close.bind(file);
+        file.close = async () => {
+          await close();
+          throw Object.assign(new Error("injected close failure"), { code: "EIO" });
+        };
+      }
       return file;
     };
     fs.rename = async (...args) => {
       checkRelative(args[0]); checkRelative(args[1]);
+      if (config.phase === "before-commit") {
+        identityReadsUntilFault = 1;
+        failBeforeRename();
+      }
       if (config.phase === "rename-and-unlock" || config.phase.endsWith("identity-and-unlock")) failBeforeRename();
       if (config.phase === "rename") await moveRoot();
       return originalRename(...args);
@@ -336,7 +406,9 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
         await originalRm(path.join(String(args[0]), "index.html"));
         throw Object.assign(new Error("injected purge failure"), { code: "EIO" });
       }
-      return originalRm(...args);
+      await originalRm(...args);
+      // The post-purge check must succeed before the unlock check fails once.
+      if (config.phase === "after-commit") identityReadsUntilFault = 2;
     };
     fs.unlink = async (...args) => {
       checkRelative(args[0]);
