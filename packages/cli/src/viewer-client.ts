@@ -181,9 +181,12 @@ export function initializeViewer(): void {
     }
 
     const publishCommand = document.querySelector(".empty-state code");
-    publishCommand?.addEventListener("focus", () => {
-      window.getSelection()?.selectAllChildren(publishCommand);
-    });
+
+    if (publishCommand) {
+      const selectCommand = () => window.getSelection()?.selectAllChildren(publishCommand);
+      publishCommand.addEventListener("focus", selectCommand);
+      publishCommand.addEventListener("click", selectCommand);
+    }
 
     input.addEventListener("focus", () => {
       menus.forEach((menu) => {
@@ -226,6 +229,7 @@ export function initializeViewer(): void {
       }
 
       const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".doc:not([hidden]) > .doc__title"));
+
       if (links.length === 0) {
         return;
       }
