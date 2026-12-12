@@ -157,7 +157,7 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
   const links = page.locator(".doc__title");
 
   for (const width of [320, 390, 685]) {
-    await page.setViewportSize({ width, height: 360 });
+    await page.setViewportSize({ width, height: 420 });
     await page.goto(origin);
     assert.equal(await page.locator(".appearance-control").isVisible(), false);
     await links.last().focus();
@@ -183,6 +183,28 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
     }
 
     assert(await links.first().evaluate((link) => link === document.activeElement));
+  }
+});
+
+test("short hub viewports let the wrapped search bar scroll away", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  await page.goto(origin);
+
+  for (const width of [390, 685]) {
+    await page.setViewportSize({ width, height: 360 });
+    await page.locator(".doc__title").last().focus();
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    const layout = await page.evaluate(() => ({
+      top: document.querySelector(".library__bar").getBoundingClientRect().top,
+      padding: getComputedStyle(document.documentElement).scrollPaddingTop,
+    }));
+    assert(layout.top < 0, `The wrapped header stayed pinned at ${width}px`);
+    assert.equal(layout.padding, "0px");
+
+    await page.keyboard.press("/");
+    assert(await page.getByRole("searchbox").evaluate((input) =>
+      input === document.activeElement && input.getBoundingClientRect().top >= 0,
+    ));
   }
 });
 

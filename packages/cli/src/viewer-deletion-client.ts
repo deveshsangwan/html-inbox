@@ -154,7 +154,13 @@ export function initializeDocumentDeletion(): void {
       event.preventDefault();
       closeDialog();
     });
-    dialog.addEventListener("close", () => restoreFocus?.focus({ preventScroll: true }));
+    dialog.addEventListener("close", () => {
+      restoreFocus?.focus({ preventScroll: true });
+
+      if (!isReader) {
+        restoreFocus?.scrollIntoView({ block: "nearest" });
+      }
+    });
     cancel.addEventListener("click", closeDialog);
 
     document.querySelectorAll<HTMLButtonElement>("[data-delete-document]").forEach((button) => {

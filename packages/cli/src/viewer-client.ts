@@ -376,6 +376,7 @@ export function initializeViewer(): void {
         else url.searchParams.delete("q");
         window.history.replaceState(null, "", url);
         applySearch(value);
+        window.scrollTo(0, 0);
       };
 
       searchForm.addEventListener("submit", (event) => {

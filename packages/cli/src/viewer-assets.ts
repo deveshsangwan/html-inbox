@@ -473,7 +473,7 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
   .brand__name { display: none; }
   .brand { min-width: 2.75rem; justify-content: center; }
 }
-@media (max-height: 22rem) {
+@media (max-height: 22rem), (max-width: 58rem) and (max-height: 26rem) {
   .library__bar { position: relative; }
   html { scroll-padding-block-start: 0; }
 }

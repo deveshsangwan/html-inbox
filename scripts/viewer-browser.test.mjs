@@ -501,17 +501,46 @@ for (const mode of ["local", "static"]) {
   });
 }
 
+async function publishLongList(backend) {
+  const documents = [];
+
+  for (let index = 0; index < 24; index += 1) {
+    documents.push(await publishBrowserDocument(backend, `Report ${index}`, `report-${index}.html`, isolationHtml));
+  }
+
+  return documents;
+}
+
+test("static search shows the first results when filtering from deep in the list", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishLongList);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(inboxUrl);
+  const search = page.getByRole("searchbox");
+  const count = page.locator("[data-document-count]");
+
+  for (const action of ["input", "submit", "clear"]) {
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    assert(await page.evaluate(() => scrollY > innerHeight));
+
+    if (action === "input") {
+      await search.fill("report");
+    } else if (action === "submit") {
+      await search.press("Enter");
+    } else {
+      await page.locator("[data-search-clear]").click();
+    }
+
+    assert.equal(await count.textContent(), action === "clear" ? "24 documents" : "24 of 24 documents");
+    assert(await count.evaluate((element) =>
+      element.getBoundingClientRect().top >= document.querySelector(".library__bar").getBoundingClientRect().bottom,
+    ), `The result count remained under the sticky bar after ${action}`);
+    assert(await search.evaluate((input) => input === document.activeElement));
+  }
+});
+
 for (const mode of ["local", "static"]) {
   test(`${mode} sticky inbox controls keep keyboard focus visible on phones and desktops`, { timeout: 30_000 }, async (t) => {
-    const { page, inboxUrl } = await createBrowserFixture(t, mode, async (backend) => {
-      const documents = [];
-
-      for (let index = 0; index < 24; index += 1) {
-        documents.push(await publishBrowserDocument(backend, `Report ${index}`, `report-${index}.html`, isolationHtml));
-      }
-
-      return documents;
-    });
+    const { page, inboxUrl } = await createBrowserFixture(t, mode, publishLongList);
 
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 700 });
