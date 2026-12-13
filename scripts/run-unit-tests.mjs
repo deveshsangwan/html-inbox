@@ -21,14 +21,8 @@ const durability = new Set([
   "sync-protocol-faults.test.js",
   "sync-shutdown-ingestion.test.js",
   "sync-storage-faults.test.js",
+  "sync-worker-credentials.test.js",
 ]);
-
-function ciShard(name) {
-  if (delivery.has(name)) return "1/2";
-  if (durability.has(name)) return "2/2";
-
-  return "general";
-}
 
 const args = process.argv.slice(2);
 const directory = new URL("../packages/cli/dist/", import.meta.url);
@@ -59,11 +53,19 @@ if (shard !== undefined) {
     args.push("--test-concurrency=1");
   }
 
-  if (shard !== "1/1") {
-    files = files.filter((name) => ciShard(name) === shard);
+  if (shard === "1/2" || shard === "2/2") {
+    const suites = shard === "1/2" ? delivery : durability;
+    for (const name of suites) {
+      if (!files.includes(name)) throw new Error(`Missing serial suite: ${name}`);
+      if (delivery.has(name) && durability.has(name)) throw new Error(`Duplicate serial suite: ${name}`);
+    }
+
+    files = files.filter((name) => suites.has(name));
   }
 
   if (shard === "general") {
+    files = files.filter((name) => !delivery.has(name) && !durability.has(name));
+
     // Start the longest suite first so it overlaps the shorter files.
     const priority = (name) => name === "sync-worker-faults.test.js" ? 0 : 1;
     files.sort((a, b) => priority(a) - priority(b));
