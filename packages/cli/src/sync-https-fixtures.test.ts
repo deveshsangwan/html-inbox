@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import https from "node:https";
 import type { RequestListener } from "node:http";
 import net from "node:net";
@@ -14,9 +14,23 @@ import {
   type SyncFixtureServerCredentials,
 } from "./sync-https-fixtures";
 
+test("ordinary HTTPS fixtures generate only fresh trusted credentials", async (t) => {
+  const first = await createSyncHttpsCredentials(t);
+  const second = await createSyncHttpsCredentials(t);
+  const files = await readdir(first.directory);
+
+  assert.deepEqual(files.filter((name) => name.endsWith(".key")).sort(), ["trusted-ca.key", "trusted.key"]);
+  const server = new X509Certificate(await readFile(first.trusted.certPath));
+  const firstCa = new X509Certificate(await readFile(first.caPath));
+  const secondCa = new X509Certificate(await readFile(second.caPath));
+
+  assert.ok(server.verify(firstCa.publicKey));
+  assert.ok(!server.verify(secondCa.publicKey));
+});
+
 // These exercise TLS and fault plumbing only. No fixture response proves application custody or sync acceptance.
 test("real subprocess HTTPS fixtures validate trust, faults and cleanup", { timeout: 60_000 }, async (t) => {
-  const credentials = await createSyncHttpsCredentials(t);
+  const credentials = await createSyncHttpsCredentials(t, "include-invalid");
   const ca = await readFile(credentials.caPath);
   const routes = [{ label: "body", pathname: "/body", method: "POST" }];
   const children: Awaited<ReturnType<typeof startSyncHttpsProxy>>[] = [];

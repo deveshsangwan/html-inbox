@@ -25,8 +25,11 @@ export interface SyncFixtureServerCredentials {
 export interface SyncHttpsCredentials {
   directory: string;
   caPath: string;
-  rogueCaPath: string;
   trusted: SyncFixtureServerCredentials;
+}
+
+interface SyncHttpsCertificateCases extends SyncHttpsCredentials {
+  rogueCaPath: string;
   rogue: SyncFixtureServerCredentials;
   wrongHost: SyncFixtureServerCredentials;
   expired: SyncFixtureServerCredentials;
@@ -58,7 +61,9 @@ function fixtureEnvironment(directory: string): NodeJS.ProcessEnv {
   };
 }
 
-export async function createSyncHttpsCredentials(t: Pick<TestContext, "after">): Promise<SyncHttpsCredentials> {
+export function createSyncHttpsCredentials(t: Pick<TestContext, "after">, mode: "include-invalid"): Promise<SyncHttpsCertificateCases>;
+export function createSyncHttpsCredentials(t: Pick<TestContext, "after">): Promise<SyncHttpsCredentials>;
+export async function createSyncHttpsCredentials(t: Pick<TestContext, "after">, mode?: "include-invalid") {
   const directory = await mkdtemp(path.join(tmpdir(), "html-inbox-sync-tls-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await chmod(directory, 0o700);
@@ -91,7 +96,6 @@ export async function createSyncHttpsCredentials(t: Pick<TestContext, "after">):
   }
 
   const trustedCa = await authority("trusted-ca");
-  const rogueCa = await authority("rogue-ca");
   const validSan = "DNS:localhost,IP:127.0.0.1,IP:::1";
 
   async function server(name: string, ca: SyncFixtureServerCredentials, san: string, isExpired = false) {
@@ -133,11 +137,16 @@ export async function createSyncHttpsCredentials(t: Pick<TestContext, "after">):
 
   try {
     const trusted = await server("trusted", trustedCa, validSan);
+    const credentials = { directory, caPath: trustedCa.certPath, trusted };
+
+    if (!mode) return credentials;
+
+    const rogueCa = await authority("rogue-ca");
     const rogue = await server("rogue", rogueCa, validSan);
     const wrongHost = await server("wrong-host", trustedCa, "DNS:wrong-host.invalid");
     const expired = await server("expired", trustedCa, validSan, true);
 
-    return { directory, caPath: trustedCa.certPath, rogueCaPath: rogueCa.certPath, trusted, rogue, wrongHost, expired };
+    return { ...credentials, rogueCaPath: rogueCa.certPath, rogue, wrongHost, expired };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;
