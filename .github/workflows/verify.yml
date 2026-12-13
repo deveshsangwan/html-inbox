@@ -2,6 +2,7 @@ name: Verify
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -20,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      preview: ${{ steps.select.outputs.preview }}
+      nodes: ${{ steps.select.outputs.nodes }}
       source: ${{ steps.select.outputs.source }}
       skills: ${{ steps.select.outputs.skills }}
       browser: ${{ steps.select.outputs.browser }}
@@ -41,6 +44,7 @@ jobs:
       - name: Select checks from the complete merge diff
         id: select
         env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-scope.mjs
 
@@ -60,7 +64,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: [20, 24]
+        node: ${{ fromJSON(needs.plan.outputs.nodes) }}
         # The two sync shards run serially within each job. General tests share a worker pool.
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
         exclude:
@@ -254,7 +258,8 @@ jobs:
         run: node scripts/run-browser-tests.mjs
 
   verify:
-    name: Verify
+    # A shortened draft run must never satisfy the required Verify check.
+    name: ${{ needs.plan.outputs.preview == 'true' && 'Draft feedback' || 'Verify' }}
     if: always()
     needs: [plan, source, skills, browser-linux, browser-native]
     runs-on: ubuntu-latest
@@ -264,12 +269,18 @@ jobs:
         shell: bash
         env:
           PLAN: ${{ needs.plan.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          PREVIEW: ${{ needs.plan.outputs.preview }}
           SOURCE: ${{ needs.plan.outputs.source }}:${{ needs.source.result }}
           SKILLS: ${{ needs.plan.outputs.skills }}:${{ needs.skills.result }}
           LINUX: ${{ needs.plan.outputs.browser }}:${{ needs.browser-linux.result }}
           NATIVE: ${{ needs.plan.outputs.browser }}:${{ needs.browser-native.result }}
         run: |
           test "$PLAN" = success
+          case "$PREVIEW:$DRAFT" in
+            false:*|true:true) ;;
+            *) exit 1 ;;
+          esac
           for group in SOURCE SKILLS LINUX NATIVE; do
             echo "$group ${!group}"
             case "${!group}" in

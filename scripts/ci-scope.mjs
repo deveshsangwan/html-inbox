@@ -86,9 +86,22 @@ export function planForEvent(event, base, cwd = process.cwd()) {
   }
 }
 
+export function workflowOutputs(plan, isDraft) {
+  // Draft feedback keeps the Linux smoke and native Windows checks. Any
+  // uncertain diff selects all groups, so it cannot take this shortcut.
+  const preview = isDraft && plan.source && !plan.skills && plan.tests.length === 0;
+
+  return {
+    ...plan,
+    preview,
+    nodes: preview ? [24] : [20, 24],
+    shards: plan.tests.length ? ["1/1"] : ["1/2", "2/2", "general"],
+  };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const plan = planForEvent(process.env.GITHUB_EVENT_NAME, process.env.BASE_SHA);
-  const outputs = { ...plan, shards: plan.tests.length ? ["1/1"] : ["1/2", "2/2", "general"] };
+  const outputs = workflowOutputs(plan, process.env.PR_DRAFT === "true");
 
   console.log("Verify selection", outputs);
   for (const [key, value] of Object.entries(outputs)) {

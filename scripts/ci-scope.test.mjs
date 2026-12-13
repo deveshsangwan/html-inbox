@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { planChecks, planForEvent } from "./ci-scope.mjs";
+import { planChecks, planForEvent, workflowOutputs } from "./ci-scope.mjs";
 
 const all = { source: true, skills: true, browser: true, tests: [] };
 const site = { source: false, skills: false, browser: false, tests: [] };
@@ -63,4 +63,20 @@ test("the merge diff includes earlier commits and the old side of a rename", (t)
 
   assert.deepEqual(planForEvent("pull_request", base, cwd), { ...site, skills: true });
   assert.deepEqual(planForEvent("pull_request", topic, cwd), all);
+});
+
+test("draft source feedback expands on review and never narrows shared or unknown changes", () => {
+  const source = changed("packages/cli/src/index.ts");
+  const draft = workflowOutputs(source, true);
+
+  assert.equal(draft.preview, true);
+  assert.deepEqual(draft.nodes, [24]);
+  assert.deepEqual(draft.shards, ["1/2", "2/2", "general"]);
+  assert.deepEqual(workflowOutputs(source, false), { ...draft, preview: false, nodes: [20, 24] });
+
+  for (const plan of [all, site, changed(".github/workflows/verify.yml"), changed("unknown"),
+    changed("packages/cli/src/a.test.ts"), changed("packages/cli/src/index.ts", "skills/x.md")]) {
+    assert.equal(workflowOutputs(plan, true).preview, false);
+    assert.deepEqual(workflowOutputs(plan, true).nodes, [20, 24]);
+  }
 });

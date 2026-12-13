@@ -295,6 +295,8 @@ corepack pnpm verify
 
 Pull requests select checks from the complete merge diff. The **Select checks** log lists the decision. Website checks always run. CLI source edits run Source and Browser, while the independent Skills checks use disposable executables and the published npm fallback. Edits to up to six top-level CLI test files alone run those suites on all four platform combinations, alongside typechecking, the build, harness and package checks. Deleted suites, larger batches and changes to shared inputs expand coverage. An unknown path, an unverifiable diff or a push to `main` or `release/0.7` runs the full matrix.
 
+For draft PRs that need the broad Source suite but no Skills checks, **Draft feedback** runs all source tests on Linux and Windows with Node 24. Browser coverage stays unchanged. Marking the PR ready for review triggers **Verify** with Linux and macOS Node 20 source coverage restored. Only Verify should be required for merging. Workflow edits and unknown inputs always get the full matrix, even in drafts.
+
 When adding dependencies between suites, update [the selection rules](scripts/ci-scope.mjs) and run `node --test scripts/ci-scope.test.mjs scripts/run-unit-tests.test.mjs`. Local `pnpm verify` always runs the full local suite.
 
 ### TypeScript compiler
