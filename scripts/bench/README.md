@@ -4,10 +4,10 @@ This prerequisite for #89 changes no production behavior and claims no speedup. 
 
 The [qualification index](evidence/README.md) links the [complete Node 20 and 24 reports](evidence/bc5ffe0/README.md) and their reproduction commands.
 
-One command builds the release bundle and runs the ordinary baseline:
+Build the release bundle and run the two-sample baseline used by the manual Resource report workflow. This sets the timeout to 1,800 seconds per child.
 
 ```sh
-pnpm build && pnpm --filter html-inbox bundle && pnpm bench baseline --out artifacts/bench/baseline
+pnpm build && pnpm --filter html-inbox bundle && pnpm bench baseline --samples 2 --timeout 1800 --out artifacts/bench/baseline
 ```
 
 Defaults are three samples, 0/100 records and 10 KiB/1 MiB/9 MiB parser inputs. The output directory must be new. The runner checks each TypeScript source against its emitted JavaScript, reports missing or orphaned outputs, compares shared build inputs with the oldest compiled output, and checks each bundle JavaScript file against the newest compiled output. These checks use modification times, so they catch edits, checkouts and a bundle rebuilt over old output, but not every possible mismatch; the recorded fingerprints identify the measured bytes. `--allow-stale-build` overrides the check and is recorded with the stale paths; such runs are not comparison evidence.
@@ -29,13 +29,153 @@ pnpm bench baseline --node /absolute/path/to/node20 --out artifacts/bench/node20
 pnpm test:bench
 ```
 
-`--sizes` accepts comma-separated 10240,1048576,9437184. CLI/viewer/managed/sync use the first size; parser uses all sizes and both dense-element/text shapes. `--counts` accepts 0,100,1000,5000,10000. Only sync accepts two additional counts. Use 1 for a quick transfer, no-op and repair check, or 129 for two holdings pages. The runner refuses record workloads whose largest count times the first size exceeds 1 GiB of fixture bodies, because peer and managed runs build every input in memory first. At 129 records with 10 KiB bodies we checked sync behavior only. Other record workloads above 100 records or 10 KiB remain unqualified. Large managed/sync runs preserve current durability and can be expensive, and each peer pass has a fixed 300-second reconciliation deadline. `--timeout` sets the per-child deadline, up to 3600 seconds, and also bounds metadata probes. There are no timing assertions.
+`--sizes` accepts comma-separated values from 10240, 1048576 and 9437184. CLI, viewer, managed and sync use the first size. Signature workloads require exactly one size. The parser uses every size with both dense-element and text inputs.
+
+`--counts` accepts 0, 100, 1000, 5000 and 10000 for the standard workloads. Sync also accepts 1 for a quick transfer, no-op and repair check, and 129 for two holdings pages. The separate `managed-read` comparison accepts only 1 and 100 with 10 KiB bodies.
+
+The runner refuses record workloads whose largest count times the first size exceeds 1 GiB of fixture bodies because peer and managed runs build every input in memory first. The 129-record check with 10 KiB bodies covers sync behavior only. Baseline combinations above 100 records or 10 KiB remain unqualified. Large managed and sync runs preserve current durability and can be expensive. Each peer pass has a fixed 300-second reconciliation deadline. `--timeout` sets the per-child deadline up to 3600 seconds and also bounds metadata probes. There are no timing assertions.
 
 The parser candidate must export synchronous `validateHtml`; it is trusted code that runs inside the helper process. Exact validation results must match the production validator on the measured input and a small adversarial corpus before timing. This does not replace the full validation unit tests. The helper measures the prebuilt fixture’s UTF-8 byte length before warm-up and checks it against the requested size. The measured validator gets one warm-up call per fixture with or without a candidate, so nested parser samples are comparable between the two modes. Candidate process totals also include running the production validator as the oracle, and that oracle call also warms parser code the candidate may share, so compare candidates only through the nested parser samples. Parser operation timings exclude module startup and input construction; process timings include them and behavior checks. Never compare parser microbenchmarks directly to end-to-end publication or full sync.
 
+## Managed complete reads for #96
+
+
+At the [b249 integration checkpoint](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/docs/performance/96-integration-120.md),
+the existing bundles predated the merge. The subsequent [caf2d6f smoke](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/actual-parent-smoke-caf2d6f.md)
+rebuilt both bundles and exercised explicit parent selection on Node 20.20.2 and
+24.19.0. That receipt covers the revisions it names.
+
+`managed-read` requires a clean app-managed baseline checkout with built
+release artifacts. `--expected-baseline-commit` accepts exactly 40 hexadecimal
+SHA characters, resolves case to lowercase and must equal that checkout's
+actual clean HEAD. Abbreviations, ref names and malformed values reject; the
+flag is invalid on other workloads. It does not infer a parent from branches.
+`environment.json` records the resolved expected SHA next to both actual
+commits, compiled JS maps and bundle hashes. Build provenance still requires
+recorded build commands.
+
+The explicit legacy default is `610c931b7b22920cce59cf03e49c0de15ebaf2a2`.
+Use the default to reproduce older commands. For a comparison against a
+particular parent, pass its full SHA. The b249 smoke used this command shape:
+
+```sh
+python3 scripts/bench/run.py managed-read \
+  --baseline-repo /absolute/path/to/clean-b249-checkout \
+  --expected-baseline-commit b24927abf4cae14c9bbf1753ff6ea2cfb7a945ad \
+  --node /absolute/path/to/node20 \
+  --counts 1 --sizes 10240 --samples 1 --timeout 30 \
+  --out /absolute/fresh/managed-read-b249-node20
+```
+
+The [seven-pair measurement](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/paired-performance-c491419.md)
+used the same explicit b249 argument at c491419. Earlier runs against 610 used
+the default:
+
+```sh
+python3 scripts/bench/run.py managed-read \
+  --baseline-repo /absolute/path/to/clean-610-checkout \
+  --node /absolute/path/to/node20 \
+  --counts 1,100 --sizes 10240 --samples 7 --timeout 60 \
+  --out artifacts/bench/managed-read-legacy-node20
+```
+
+Repeat separately with the exact Node 24 binary and a new output directory.
+Defaults for this mode are 1/100 owned records, 10 KiB bodies, concurrency one
+and seven baseline/candidate pairs. Each pair reverses the preceding pair's
+order. Setup enrolls real legacy records through `ManagedSyncStore.enroll`,
+including its validation, signatures, identity anchor and durable commits.
+Both revisions read the same enrolled home and body files. Body bytes differ
+by record ID. No ledger is edited or accepted state fabricated. Setup, output
+comparison and evidence copying occur outside primary process timings.
+
+The primary metric is complete release CLI `export --json` elapsed time from
+process launch through exit. The command includes real selection, validation,
+body/copy rendering, manifest generation and output publication. It uses a
+fixed capability and a fresh destination. Process CPU, peak RSS and kernel
+block counts support that metric. Historical measurements through the [incremental comparison](evidence/issue-96/incremental-119/README.md)
+used 5 ms polling. The integrated runner detects exit with a pidfd. Each
+runtime now includes the common spawn-floor controls. Keep the runner revision
+fixed within a comparison. The paired summaries exclude these controls.
+
+The companion's complete batch consumes the actual `LocalDocumentBackend`
+interface. The parent lists then serially fetches every visible body; the
+candidate enters its real `withReadView` callback and does the same work before
+draining. There is no CLI batch command. Both consumers check metadata and
+digest every complete body, releasing each buffer before the next read. Batch
+operation elapsed/CPU and resident memory after drain exclude module/input
+setup; separate process measurements include them. These are supporting
+complete-read measurements, not parser or signature microbenchmarks.
+
+Controls outside the measured pairs export through the actual API with fixed capability, owner,
+timestamp and appearance options. They compare every emitted path and byte,
+complete metadata/body results, manifest entries and snapshot hashes. A second
+real enrolled fixture includes colliding imported IDs with distinct bytes, an
+owned tombstone and a suppressed import. Export must omit all imports; batch
+must return exactly the visible owned and imported records. The frozen
+mutation/lifetime probes qualify concurrent changes separately from timings.
+
+The release CLI exposes no owner or generation-time flags. Primary CLI output
+therefore retains those generated values. The comparator checks their exact
+schemas and serialization, every manifest entry and derived hash, while
+requiring equal bytes for every other file. It records the two precise nonce
+files, owners and timestamps. `outputDir` also differs in the exact captured
+stdout. This is explicit CLI nondeterminism, not whole-output byte equality.
+The fixed-option API control supplies that stronger comparison. No broad
+normalization or validation suppression is used. Unexpected stderr fails.
+
+`pairs.jsonl` retains every metric, absolute/relative candidate-minus-parent
+delta, order and output comparison. `paired-summary.jsonl` reports paired
+delta min/median/max and median relative change without pooling runtimes.
+`behavior.jsonl` records the untimed controls. `probe-equivalence.jsonl` records
+the same stable-byte comparison for the two instrumented CLI exports at each
+count, separate from timings. `outputs/` preserves complete
+generated export trees, including partial staging/backup trees on failures.
+Libraries, ledgers, donor keys and catalog material remain only in the owned
+temporary root and are removed after child cleanup. Raw stdout/stderr,
+commands, exits and owned PIDs/groups stay in the existing runner receipts.
+
+Separate count probes repeat complete CLI/batch operations with an explicit
+preload. They count actual bounded ledger/body reads and `/proc/self/io`
+deltas without skipping any native read or validation. Their elapsed/CPU/RSS
+include instrumentation and startup and are excluded from primary timing
+labels. Unchanged N-record fixtures should read N+2 complete ledgers for CLI
+selection plus export, and N+1 for batch. Full serialized ledger bytes per
+body remain O(N); fewer parses do not establish zero-I/O reads or full #96
+completion. `/proc` and block counts do not prove physical device traffic.
+
+The preload retains exact raw before/after `/proc/self/io` text. The Python
+companion requires all seven named fields as decimal integers, rejects
+missing/malformed/duplicate/unknown fields or decreasing counters, and saves
+parsed before/after values and independently computed deltas alongside that
+text. Missing values never become zero. It also checks syscall-read bytes
+and counts against the separately observed native FileHandle activity.
+Physical read/write byte counters may legitimately be zero. Parent-side
+parsing occurs outside the count process metrics. Requalification evidence
+must independently recompute the saved raw deltas without using this parser.
+
+The initial 76b20f5 smoke exposed an invalid regex parser that wrote all-zero
+`/proc` dictionaries. Its [partial receipt](https://github.com/deveshsangwan/html-inbox/blob/6169df8db82d31c1955412a260f7d44db80c9381/scripts/bench/evidence/issue-96/ci-harness-76b20f5.md)
+preserves the original data and bounded passing facts. Those profiles do not
+qualify this source repair or support zero-I/O/performance claims.
+
+The comparator unit cases use synthetic export files solely to test its
+accept/reject rules. Application workloads always use real enrollment and
+export. A smoke request should use `--counts 1 --samples 1`, exercise both
+exact runtimes sequentially, and make no benefit claim.
+The workload rejects optimized Python execution because its output oracle
+uses assertions. Metadata probes for both checkouts use the runner's owned
+process groups. Both builds undergo the same staleness checks. Their recorded
+maps include lazy JavaScript chunks. A batch must emit exactly one operation row with the requested role,
+count or control name and finite, nonnegative elapsed, CPU and RSS values.
+Primary, behavior and I/O labels remain separate. The seed attests the
+visible and owned counts and the ledger digest. The raw row records
+immediate command checks. Read `behavior.jsonl`, `pairs.jsonl`, `paired-summary.jsonl` and
+the final success flag for the cross-process comparisons. A partial run
+is not accepted as a comparison.
+
 ## Workloads
 
-Only CLI commands run the release bundle. The viewer, worker, parser, managed storage and sync helpers load compiled JavaScript from `packages/cli/dist`. Every seeded, worker and peer document has an equal-size body carrying its own label, so byte checks also verify which document was returned.
+Only CLI commands run the release bundle. The viewer, worker, parser, managed storage and sync helpers load compiled JavaScript from `packages/cli/dist`. Every seeded, worker and peer document in the baseline has an equal-size body carrying its own label, so byte checks also verify which document was returned.
 
 ### CLI
 
@@ -117,3 +257,31 @@ python3 scripts/bench/verify_report.py artifacts/bench/full "$(git rev-parse HEA
 ```
 
 Commit concise evidence under `scripts/bench/evidence/`; CI uploads full raw results. Performance PRs should include exact commands, revisions, spread, behavior and cleanup outcomes. Keep runtime-upgrade effects separate from source changes. This suite's acceptance is reproducibility and cleanup, not a runtime gain. Compare each workload against itself across revisions.
+
+## Origin signature companion
+
+See [R8 full operations and the separate capacity probes](evidence/signatures-94-r8/README.md) for the measured `08d5b2b` and `a97f965` builds, commands, raw data and limits. The [earlier matrix](evidence/signatures-94.md) used `610c931` and `999c75d`.
+
+Each sample uses separate setup and measured processes. Setup must produce no stdout. The runner retains stderr for diagnostics. With 0 records, `signature-history` emits 13 observations and `signatures` emits 17. At 100 records, get and corruption checks bring the totals to 15 and 19. At 1,000 or more records each churn phase runs ⌈18,000 / count⌉ times instead of three. The runner checks the exact labels and counts before accepting each process. The pairing driver checks them again when aggregating the raw output.
+
+Issue 94 adds opt-in `signatures` and `signature-history` workloads. The first measures full reads and configured warm owned-worker no-op passes over real TLS. Public validating store operations establish actual receiver custody, followed by confirmed zero-transfer TLS reconciliation before timing. It does not measure initial sync, cold daemon launch or separate hosts. Both peers share one process and signature cache. Signature fixtures use the same equal-size HTML body for every record, as in the pinned comparisons. `signature-history` omits worker setup and measures full reads, re-signing churn and bounded retention independently.
+
+Use `--implementation-dist` with `--implementation-ref` to compare preserved builds from actual source pins. The pairing driver fingerprints selected JavaScript and companion sources before the first block. It checks each process's environment and complete runner invocation against that plan, including the unique output path for each block. Operations must identify the uncached parent, full candidate or benchmark-only `keys` adapter as requested.
+
+In `environment.json`, use `signature_implementation.dist_js_sha256` for the selected implementation. Paths in this digest are relative to the selected dist. The separate `fingerprints.dist_js_sha256` uses repository-relative paths and the stale-input check covers the checkout. Both digests use `path-nul-size-nul-content-v2`. Independently verify the selected build against its source and build receipt. The R8 archive retains its historical format and requires its pinned driver.
+
+The signature worker checks a completed pass on the selected route. After timing it requires positive request and byte counts, zero rejections, matching signed records and committed receipts on both peers, and confirmed sender obligations for the receiver's current storage incarnation.
+
+`signature_pairs.py` reverses variant order on alternate blocks. With three variants it rotates the middle position after each forward/reverse pair. Use `--pairs 6` to cover every order once per runtime. Historical R8 kept keys in the middle for all five blocks.
+
+The driver verifies the two spawn controls, setup and measured child against the plan and fixture root. Only the measured child's stdout supplies observations. The driver writes `commands.jsonl` and `pairs-summary.json`. Take the median of each operation's within-block `cpu_ratio` values from `paired` for comparisons with the parent and `paired_vs_keys` for full versus keys. Use `--variants parent,keys,candidate` for both.
+
+Collection and aggregation check the reported mode against the selected build, signature counters, cache usage, memory, I/O, no-op traffic and worker closure. Each isolated snapshot, list, get and churn read must attempt one verification per record. Cold snapshots and freshly signed churn records must invoke native verification for every record. Worker activity can vary with the pass duration.
+
+On INT, TERM or HUP the pairing driver forwards cancellation to the active runner and waits for its supervised cleanup. It records the runner's actual exit status, stops admitting blocks and reports an incomplete comparison even if the final runner exited successfully during cancellation.
+
+```sh
+python3 scripts/bench/signature_pairs.py --parent-dist "$PARENT_DIST" --parent-ref "$PARENT_SHA" \
+  --candidate-dist "$CANDIDATE_DIST" --candidate-ref "$CANDIDATE_SHA" --node "$NODE20" --node "$NODE24" \
+  --cells 100:10240 --variants parent,keys,candidate --pairs 6 --out "$OUT"
+```

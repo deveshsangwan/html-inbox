@@ -57,10 +57,10 @@ export interface DocumentBackend {
   deleteDocument(id: string): Promise<DeleteResult | null>;
 }
 
-export type DocumentSource = Pick<
-  DocumentBackend,
-  "listDocuments" | "getDocumentMetadata" | "getDocument"
->;
+export type DocumentSource = Pick<DocumentBackend, "listDocuments" | "getDocumentMetadata" | "getDocument">;
+
+/** A callback can use these reads only until it settles, one at a time. */
+export type DocumentReadView = DocumentSource;
 
 export function parseDocumentMetadata(value: unknown): DocumentMetadata {
   if (!value || typeof value !== "object" || Array.isArray(value)) {

@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 BUNDLE = REPO / 'packages/cli/bundle/index.js'
 DIST = REPO / 'packages/cli/dist'
 HARNESS = [Path(__file__).resolve(), REPO / 'scripts/bench/workload.cjs', REPO / 'scripts/bench/sync.cjs']
+SIGNATURE_WORKLOADS = ('signatures', 'signature-history')
 SUPPORTED_COUNTS = [0, 100, 1000, 5000, 10000]
 SUPPORTED_SIZES = [10240, 1048576, 9437184]
 MAX_FIXTURE_BYTES = 1 << 30
@@ -54,17 +55,31 @@ def expect(condition, message):
 def parse_arguments():
     allowed_counts = SUPPORTED_COUNTS
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync'])
-    parser.add_argument('--counts', default='0,100')
-    parser.add_argument('--sizes', default='10240,1048576,9437184')
-    parser.add_argument('--samples', type=int, default=3)
+    parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync', 'managed-read', *SIGNATURE_WORKLOADS])
+    parser.add_argument('--counts')
+    parser.add_argument('--sizes')
+    parser.add_argument('--samples', type=int)
     parser.add_argument('--node', default=shutil.which('node'))
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--candidate', help='CommonJS module exporting validateHtml for exact-result parser comparison')
+    parser.add_argument('--signature-mode', choices=['full', 'keys'], default='full',
+                        help='Signatures companion only: production behavior or parsed-key reuse without verification reuse')
+    parser.add_argument('--implementation-dist', type=Path, help='Signatures only: prebuilt production dist directory')
+    parser.add_argument('--implementation-ref', help='Signatures only: asserted source pin for the selected build, independently verify its build receipt')
     parser.add_argument('--timeout', type=int, default=600)
     parser.add_argument('--allow-stale-build', action='store_true',
                         help='measure even when build inputs are newer than the build; recorded in environment.json')
+    parser.add_argument('--baseline-repo', type=Path, help='Clean baseline checkout for managed-read')
+    parser.add_argument('--expected-baseline-commit', help='Full baseline SHA for managed-read (legacy default 610c931)')
     args = parser.parse_args()
+
+    paired = args.workload == 'managed-read'
+    if args.counts is None:
+        args.counts = '1,100' if paired else '0,100'
+    if args.sizes is None:
+        args.sizes = '10240' if paired else '10240,1048576,9437184'
+    if args.samples is None:
+        args.samples = 7 if paired else 3
 
     try:
         args.counts = [int(n) for n in args.counts.split(',')]
@@ -77,8 +92,34 @@ def parse_arguments():
 
     if not args.node:
         parser.error('node was not found; supply --node with an executable path')
+
+    if paired or args.expected_baseline_commit is not None:
+        from managed_read import resolve_expected_baseline_commit
+        try:
+            args.expected_baseline_commit = resolve_expected_baseline_commit(args.workload, args.expected_baseline_commit)
+        except ValueError as error:
+            parser.error(str(error))
+
+    if paired:
+        allowed_counts = [1, 100]
+        if not __debug__:
+            parser.error('managed-read requires Python assertions enabled')
+        if not args.baseline_repo or args.sizes != [10240]:
+            parser.error('managed-read requires --baseline-repo and --sizes 10240')
+        args.baseline_repo = args.baseline_repo.resolve()
+    elif args.baseline_repo:
+        parser.error('--baseline-repo is only supported by managed-read')
+
     if args.candidate and args.workload not in ['baseline', 'parser']:
         parser.error('--candidate requires the parser or baseline workload')
+    if args.signature_mode != 'full' and args.workload not in SIGNATURE_WORKLOADS:
+        parser.error('--signature-mode requires the signatures workload')
+    if (args.implementation_dist or args.implementation_ref) and args.workload not in SIGNATURE_WORKLOADS:
+        parser.error('--implementation-dist and --implementation-ref require the signatures workload')
+    if bool(args.implementation_dist) != bool(args.implementation_ref):
+        parser.error('--implementation-dist and --implementation-ref must be supplied together')
+    if args.workload in SIGNATURE_WORKLOADS and len(args.sizes) != 1:
+        parser.error('signature workloads take exactly one --sizes value')
     if len(set(args.counts)) != len(args.counts) or len(set(args.sizes)) != len(args.sizes):
         parser.error('counts and sizes must not contain duplicates')
     if any(n not in allowed_counts for n in args.counts):
@@ -96,7 +137,23 @@ def parse_arguments():
     if not BUNDLE.is_file() or not (DIST / 'index.js').is_file():
         parser.error('build and bundle first: pnpm build && pnpm --filter html-inbox bundle')
 
+    if args.workload in SIGNATURE_WORKLOADS:
+        args.implementation_dist = (args.implementation_dist or DIST).resolve()
+        if not (args.implementation_dist / 'sync-store.js').is_file():
+            parser.error('signature implementation dist must contain sync-store.js')
+
+        has_cache = (args.implementation_dist / 'sync-signatures.js').is_file()
+        if args.signature_mode == 'keys' and not has_cache:
+            parser.error('--signature-mode keys requires a build with sync-signatures.js')
+
+        args.expected_signature_mode = args.signature_mode if has_cache else 'uncached-parent'
+
     stale_inputs = stale_build_inputs()
+    if paired:
+        cli = args.baseline_repo / 'packages/cli'
+        if not (cli / 'bundle/index.js').is_file() or not (cli / 'dist/index.js').is_file():
+            parser.error('build and bundle the baseline checkout first')
+        stale_inputs.extend(f'baseline: {path}' for path in stale_build_inputs(args.baseline_repo))
     if stale_inputs and not args.allow_stale_build:
         parser.error(f'the build is older than its inputs; rebuild or pass --allow-stale-build: {stale_inputs[:5]}')
 
@@ -111,14 +168,16 @@ def javascript_files(directory):
                   if path.suffix in ('.js', '.cjs', '.mjs') and path.is_file())
 
 
-def stale_build_inputs():
+def stale_build_inputs(repo=None):
     """Check the src -> dist -> bundle build order. Only fingerprints identify the actual bytes."""
-    compiled = {path: path.stat().st_mtime_ns for path in javascript_files(DIST)}
+    repo = REPO if repo is None else repo
+    cli = repo / 'packages/cli'
+    dist = cli / 'dist'
+    compiled = {path: path.stat().st_mtime_ns for path in javascript_files(dist)}
     oldest_output = min(compiled.values())
     newest_output = max(compiled.values())
-    cli = REPO / 'packages/cli'
-    shared = [REPO / 'package.json', cli / 'package.json', cli / 'tsconfig.json',
-              REPO / 'tsconfig.base.json', REPO / 'pnpm-lock.yaml']
+    shared = [repo / 'package.json', cli / 'package.json', cli / 'tsconfig.json',
+              repo / 'tsconfig.base.json', repo / 'pnpm-lock.yaml']
     stale = []
 
     # The CLI tsconfig mirrors src under dist. Refreshing one output says nothing about its siblings.
@@ -131,25 +190,25 @@ def stale_build_inputs():
             shared.append(source)
             continue
 
-        output = DIST / source.relative_to(cli / 'src').with_suffix(extensions[source.suffix])
+        output = dist / source.relative_to(cli / 'src').with_suffix(extensions[source.suffix])
         emitted = compiled.pop(output, None)
 
         if emitted is None:
-            stale.append(f'{source.relative_to(REPO)} missing output {output.relative_to(REPO)}')
+            stale.append(f'{source.relative_to(repo)} missing output {output.relative_to(repo)}')
         elif source.stat().st_mtime_ns > emitted:
-            stale.append(str(source.relative_to(REPO)))
+            stale.append(str(source.relative_to(repo)))
 
     for orphan in compiled:
-        stale.append(f'{orphan.relative_to(REPO)} has no source')
+        stale.append(f'{orphan.relative_to(repo)} has no source')
 
     for path in shared:
         if not path.is_file() or path.stat().st_mtime_ns > oldest_output:
-            stale.append(str(path.relative_to(REPO)))
+            stale.append(str(path.relative_to(repo)))
 
     # ncc can write lazy chunks independently of the entrypoint.
-    for artifact in javascript_files(BUNDLE.parent):
+    for artifact in javascript_files(cli / 'bundle'):
         if artifact.stat().st_mtime_ns < newest_output:
-            stale.append(f'{artifact.relative_to(REPO)} predates packages/cli/dist')
+            stale.append(f'{artifact.relative_to(repo)} predates packages/cli/dist')
 
     return sorted(stale)
 
@@ -201,6 +260,21 @@ def build_fingerprints(args):
                 candidate_sha256=sha256_file(Path(args.candidate)) if args.candidate else None)
 
 
+def signature_build(dist, ref):
+    # Comparators may live outside the checkout, so use names relative to the selected build.
+    return dict(dist=str(dist), asserted_source_ref=ref, source_pin_verified=False,
+                dist_js_format=DIST_HASH_FORMAT, dist_js_sha256=dist_javascript_sha256(dist, dist),
+                companion_sha256={name: sha256_file(REPO / 'scripts/bench' / name)
+                                  for name in ['run.py', 'workload.cjs', 'signatures.cjs']})
+
+
+def signature_implementation(args):
+    if args.workload not in SIGNATURE_WORKLOADS:
+        return None
+
+    return dict(signature_build(args.implementation_dist, args.implementation_ref), signature_mode=args.signature_mode)
+
+
 def host_description():
     cpuinfo = Path('/proc/cpuinfo').read_text()
     model = next((line.split(':', 1)[1].strip() for line in cpuinfo.splitlines() if line.startswith('model name')), None)
@@ -226,8 +300,9 @@ def collect_metadata(args, runner, fixture_root):
     fingerprints = build_fingerprints(args)
     bundle_files = fingerprints['bundle_js_files']
 
-    return dict(report_version=REPORT_VERSION,
-                commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(), dirty=probe('dirty', 'git', 'status', '--porcelain'),
+    metadata = dict(report_version=REPORT_VERSION,
+                commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(),
+                dirty=probe('dirty', 'git', '--no-optional-locks', 'status', '--porcelain'),
                 node=probe('node-version', args.node, '--version').strip(),
                 versions=json.loads(probe('node-versions', args.node, '-p', 'JSON.stringify(process.versions)')),
                 parser=json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version'],
@@ -240,8 +315,26 @@ def collect_metadata(args, runner, fixture_root):
                 stale_build_inputs=args.stale_inputs,
                 allow_stale_build=args.allow_stale_build,
                 limits={'timeout_seconds': args.timeout, 'concurrency': 1}, fixture_root=str(fixture_root),
-                fingerprints=fingerprints, runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
+                fingerprints=fingerprints, signature_implementation=signature_implementation(args),
+                runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
                 invocation=sys.argv)
+
+    if args.workload == 'managed-read':
+        from managed_read import build_info
+
+        baseline = args.baseline_repo
+        metadata['expected_baseline_commit'] = args.expected_baseline_commit
+        metadata['compared_builds'] = {
+            'baseline': build_info(baseline, probe('baseline-commit', 'git', '-C', str(baseline), 'rev-parse', 'HEAD').strip(),
+                                   probe('baseline-dirty', 'git', '--no-optional-locks', '-C', str(baseline), 'status', '--porcelain'),
+                                   args.expected_baseline_commit),
+            'candidate': build_info(REPO, metadata['commit'], metadata['dirty']),
+        }
+        for name in ('managed_read.py', 'managed-read.cjs', 'managed-read-io.cjs'):
+            path = REPO / 'scripts/bench' / name
+            fingerprints['harness_sha256'][str(path.relative_to(REPO))] = sha256_file(path)
+
+    return metadata
 
 
 def live_group_members(group):
@@ -357,7 +450,7 @@ class ProcessRunner:
         if 'wall_ms' in row and row['behavior'] in ('passed', 'passed: helper output', 'none'):
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
-    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None):
+    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None, expected_signature_mode=None, extra_env=None):
         """Run a measured command; its row records how its behavior was checked.
 
         Helpers assert inside Node. Verify their sample counts independently
@@ -368,7 +461,8 @@ class ProcessRunner:
             operations = ()
             try:
                 if completed and expected_operations is not None:
-                    operations = check_operations(result['output'], expected_operations, fixture_size)
+                    operations = check_operations(result['output'], expected_operations, fixture_size,
+                                                  expected_signature_mode=expected_signature_mode)
                     behavior = 'passed: helper output'
                 if completed and check:
                     check(result['output'])
@@ -377,25 +471,30 @@ class ProcessRunner:
                 behavior = 'failed'
                 raise
             finally:
-                self.append(dict(label=label, command=command, exit_code=result['exit_code'], wall_ms=result['wall_ms'],
-                                 cpu_ms=result['cpu_ms'], peak_rss_kib=result['peak_rss_kib'],
-                                 runner_peak_rss_kib_at_spawn=result['runner_peak_rss_kib_at_spawn'],
-                                 input_blocks=result['input_blocks'], output_blocks=result['output_blocks'],
-                                 behavior=behavior, stdout=result['output'], stderr=result['errors']), operations)
-            return result['output']
+                row = dict(label=label, command=command, pid=result['pid'], process_group=result['pid'],
+                           exit_code=result['exit_code'], wall_ms=result['wall_ms'],
+                           cpu_ms=result['cpu_ms'], peak_rss_kib=result['peak_rss_kib'],
+                           runner_peak_rss_kib_at_spawn=result['runner_peak_rss_kib_at_spawn'],
+                           input_blocks=result['input_blocks'], output_blocks=result['output_blocks'],
+                           behavior=behavior, stdout=result['output'], stderr=result['errors'])
+                if extra_env:
+                    row['explicit_probe_environment'] = extra_env
+                self.append(row, operations)
+            # Paired workloads compare this command with its partner after each process exits.
+            return row
 
-        return self.supervise(label, command, self.timeout, measured)
+        return self.supervise(label, command, self.timeout, measured, extra_env=extra_env)
 
     def capture(self, label, command, timeout):
         """Run an unmeasured helper command, such as a metadata probe, and return its output."""
         return self.supervise(label, command, timeout, lambda result, completed: result['output'])
 
-    def supervise(self, label, command, timeout, finish):
+    def supervise(self, label, command, timeout, finish, *, extra_env=None):
         self.interrupts.check()
 
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             try:
-                result = self.execute(label, command, timeout, stdout, stderr)
+                result = self.execute(label, command, timeout, stdout, stderr, extra_env)
                 if result['exit_code']:
                     result['failure'] = 'not checked: command failed'
                     finish(result, False)
@@ -409,10 +508,11 @@ class ProcessRunner:
                 self.record_failure(label, command, error, stdout, stderr)
                 raise
 
-    def execute(self, label, command, timeout, stdout, stderr):
+    def execute(self, label, command, timeout, stdout, stderr, extra_env):
+        env = self.env if not extra_env else {**self.env, **extra_env}
         runner_peak_at_spawn = runner_peak_rss_kib()
         start = time.perf_counter()
-        child = subprocess.Popen(command, env=self.env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
+        child = subprocess.Popen(command, env=env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
         self.active = child
         self.unverified_groups[child.pid] = None
         wait_error = None
@@ -440,7 +540,7 @@ class ProcessRunner:
 
         stdout.seek(0)
         stderr.seek(0)
-        return dict(exit_code=exit_code, wall_ms=wall_ms, cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
+        return dict(pid=child.pid, exit_code=exit_code, wall_ms=wall_ms, cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
                     peak_rss_kib=usage.ru_maxrss, runner_peak_rss_kib_at_spawn=runner_peak_at_spawn,
                     input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock,
                     output=stdout.read().decode(errors='replace'), errors=stderr.read().decode(errors='replace'),
@@ -537,7 +637,7 @@ def check_listing(output, expected_ids):
                f'wrong list metadata for {expected_ids[index]}')
 
 
-def run_workloads(args, runner, root):
+def run_workloads(args, runner, root, builds=None):
     node = [args.node]
     helper = node + [str(REPO / 'scripts/bench/workload.cjs')]
     cli = node + [str(BUNDLE)]
@@ -550,8 +650,25 @@ def run_workloads(args, runner, root):
             runner.run('cli/version', cli + ['--version'], check_version)
 
     for count in args.counts:
+        if args.workload == 'managed-read':
+            from managed_read import run_count
+            run_count(args, REPO, root, count, node, runner.run, builds)
+            continue
+
         home = root / f'library-{count}'
         expected_ids = [f'bench-{i:05}' for i in range(count)]
+        if args.workload in SIGNATURE_WORKLOADS:
+            signature_helper = node + ['--expose-gc', str(REPO / 'scripts/bench/workload.cjs')]
+            for sample in range(args.samples):
+                signature_root = root / f'signatures-{count}-{sample}'
+                fixture_args = [str(signature_root), str(count), str(args.sizes[0]), '1', args.signature_mode, '-', str(args.implementation_dist)]
+                runner.run(f'signatures/setup/{count}', signature_helper + ['signature-setup'] + fixture_args,
+                           expected_operations={}, expected_signature_mode=args.expected_signature_mode)
+                runner.run(f'signatures/process/{count}', signature_helper + [args.workload] + fixture_args,
+                           expected_operations=signature_operation_counts(args.workload, count), fixture_size=args.sizes[0],
+                           expected_signature_mode=args.expected_signature_mode)
+                shutil.rmtree(signature_root)
+
         if args.workload in ['baseline', 'cli', 'viewer']:
             runner.run(f'setup/{count}', helper + ['seed', str(home), str(count), str(args.sizes[0]), '1'], expected_operations={})
 
@@ -683,6 +800,80 @@ def measure_export(runner, cli, home, destination, count, expected_ids):
     shutil.rmtree(destination)
 
 
+def signature_operation_counts(workload, count):
+    """Operation labels and repeat counts each process must emit, mirroring signatures.cjs."""
+    churn_rounds = -(-18_000 // count) if count >= 1000 else 3
+    operations = {'snapshot-cold': 1, 'snapshot-warm': 5, 'list': 1, 'churn-miss': churn_rounds, 'churn-repeat': churn_rounds}
+    if count:
+        # Without records there is nothing to get or corrupt, so signatures.cjs skips both.
+        operations.update({'get': 1, 'adversarial': 1})
+    if workload == 'signatures':
+        operations.update({'worker-startup': 1, 'worker-noop-validated-custody': 1, 'worker-idle': 1, 'worker-close': 1})
+
+    return Counter({f'signatures/{name}/{count}': times for name, times in operations.items()})
+
+
+def check_signature_operation(row, size, expected_mode):
+    """Check both fresh helper output and the raw rows used for paired comparisons."""
+    label = row['label']
+    _, operation, count = label.split('/')
+    check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes', 'process_peak_rss_kib'), label)
+    check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
+    expect(row.get('gc_excluded_from_operation_timing') is True, f'unverified GC boundary for {label}')
+    for phase in ('memory_before_gc', 'memory_before', 'memory_after', 'memory_after_gc'):
+        check_metrics(row.get(phase), ('rss', 'heapUsed', 'heapTotal', 'external', 'arrayBuffers'), label)
+
+    crypto = row.get('crypto')
+    check_metrics(crypto, ('parsedKeys', 'verifications', 'signatureCalls', 'signatureHits', 'signatureMisses'), label)
+    expect(crypto['signatureCalls'] == crypto['signatureHits'] + crypto['signatureMisses'],
+           f'inconsistent hit/miss counts for {label}')
+
+    mode = row.get('signature_mode')
+    expect(mode == expected_mode and mode in ('uncached-parent', 'keys', 'full'),
+           f'wrong signature mode for {label}: expected {expected_mode}, got {mode}')
+    caches = row.get('cache_usage')
+    if mode == 'uncached-parent':
+        expect(caches == [] and crypto['signatureCalls'] == 0, f'unexpected parent cache for {label}')
+    else:
+        expect(isinstance(caches, list) and len(caches) == 1, f'missing singleton cache for {label}')
+        check_metrics(caches[0], ('keys', 'keyBytes', 'verifications', 'verificationBytes'), label)
+        expect(crypto['verifications'] == crypto['signatureMisses'], f'inconsistent verifications for {label}')
+        if mode == 'keys':
+            expect(crypto['signatureHits'] == caches[0]['verifications'] == caches[0]['verificationBytes'] == 0,
+                   f'unexpected verification reuse for {label}')
+
+    # Each isolated read validates the whole ledger exactly once. Worker passes
+    # have variable background activity and the corruption checks can fail early.
+    if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'get', 'churn-miss', 'churn-repeat'):
+        attempts = crypto['verifications'] if mode == 'uncached-parent' else crypto['signatureCalls']
+        expect(attempts == int(count), f'wrong verification count for {label}')
+        if operation in ('snapshot-cold', 'churn-miss'):
+            expect(crypto['verifications'] == int(count), f'expected fresh verifications for {label}')
+
+    if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'churn-miss', 'churn-repeat'):
+        check_metrics(row, ('records',), label)
+        expect(row.get('records') == int(count), f'wrong record count for {label}')
+    elif operation == 'get':
+        check_metrics(row, ('bytes',), label)
+        expect(row.get('bytes') == size, f'wrong body size for {label}')
+    elif operation == 'worker-noop-validated-custody':
+        check_metrics(row, ('transferred',), label)
+        wire = row.get('wire')
+        check_metrics(wire, ('requests', 'requestBytes', 'responseBytes', 'rejected'), label)
+        expect(min(wire['requests'], wire['requestBytes'], wire['responseBytes']) > 0 and wire['rejected'] == 0,
+               f'invalid TLS traffic for {label}')
+        expect(isinstance(row.get('routeId'), str) and row['routeId'] and row.get('transferred') == 0,
+               f'invalid no-op route or transfer count for {label}')
+    elif operation == 'worker-idle':
+        check_metrics(row, ('interval_ms',), label)
+        expect(row.get('interval_ms') == 1000, f'wrong observation interval for {label}')
+    elif operation == 'worker-close':
+        expect(row.get('worker_record_removed') is True, f'unverified worker closure for {label}')
+    elif operation == 'adversarial':
+        expect(row.get('global_snapshot_validation') is True and
+               row.get('rejected') == ['signature', 'signed-field', 'public-key'], f'incomplete corruption checks for {label}')
+
+
 def operation_counts(mode, count, samples):
     if mode == 'viewer':
         expected = {f'viewer/idle/{count}': 1, f'viewer/first-index/{count}': 1, f'viewer/index/{count}': samples}
@@ -795,14 +986,17 @@ def check_viewer_request(row, position):
         expect(row.get('document') == f'bench-{sample % count:05}', 'wrong viewer document rotation')
 
 
-def check_operations(output, expected, fixture_size=None, *, report_version=REPORT_VERSION):
+def check_operations(output, expected, fixture_size=None, *, report_version=REPORT_VERSION, expected_signature_mode=None):
     operations = []
     counts = Counter()
     for line in output.splitlines():
         row = json.loads(line)
         expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
         label = row['label']
-        check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
+        if label.startswith('signatures/'):
+            check_signature_operation(row, fixture_size, expected_signature_mode)
+        else:
+            check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
             check_operation_resources(row, fixture_size, report_version)
         if label.startswith('viewer/'):
@@ -849,19 +1043,23 @@ def cleanup_receipt(root, runner):
                 unverified_groups=[dict(group=group, survivors=members) for group, members in runner.unverified_groups.items()])
 
 
+def fixture_environment(root):
+    return {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
+            'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
+            'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
+
+
 def main():
     args = parse_arguments()
     args.out.mkdir(parents=True, exist_ok=False)
     interrupts = Interrupts()
     root = Path(tempfile.mkdtemp(prefix='html-inbox-bench-'))
-    env = {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
-           'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
-           'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
-    runner = ProcessRunner(args.out, env, args.timeout, interrupts)
+    runner = ProcessRunner(args.out, fixture_environment(root), args.timeout, interrupts)
     failure = None
     try:
-        (args.out / 'environment.json').write_text(json.dumps(collect_metadata(args, runner, root), indent=2))
-        run_workloads(args, runner, root)
+        metadata = collect_metadata(args, runner, root)
+        (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2))
+        run_workloads(args, runner, root, metadata.get('compared_builds'))
     except BaseException as error:
         failure = error
 

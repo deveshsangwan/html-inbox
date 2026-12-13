@@ -412,6 +412,13 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       if (String(args[0]).startsWith(`${f.root}/`)) handles.push(file);
       return file;
     });
+
+    const origin = performance.now();
+    const elapsed = () => Math.round(performance.now() - origin);
+    const phases: { launch?: number; ackHeld?: number; completeEntry?: number; responseHeld?: number;
+      beforeStatus?: number; afterStatus?: number } = {};
+    let remainingBeforeAction: number | undefined;
+
     const completionHeld = latch();
     const acknowledgementHeld = latch();
     let completion: SyncRequestOptions | undefined;
@@ -423,6 +430,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     t.mock.method(SyncClient.prototype, "json", function<T>(this: SyncClient, auth: RouteAuthorization, endpoint: "identity" | "manifest" | "holdings" | "offer",
       envelope: unknown, parse: (value: unknown) => T, maximum: number, options: SyncRequestOptions = {}) {
       if (endpoint === "manifest" && parseObject(envelope, "manifest operation").op === "complete") {
+        phases.completeEntry ??= elapsed();
         starts += 1;
         completion = options;
       }
@@ -433,6 +441,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       const end = response.end.bind(response);
       t.mock.method(response, "end", (...values: Parameters<typeof end>) => {
         if (request.url === "/sync/v1/manifest" && completion && holds === 0) {
+          phases.responseHeld = elapsed();
           holds += 1;
           response.once("close", () => { responseClosed = true; });
           releaseResponse = () => { releaseResponse = () => {}; end(...values); };
@@ -459,6 +468,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
         }
         if (payload.ticketId && payload.state === "queued" && acknowledgementHolds === 0) {
           acknowledgement = { ticketId: parseString(payload.ticketId) };
+          phases.ackHeld = elapsed();
           acknowledgementHolds += 1;
           response.once("close", () => { acknowledgementClosed = true; });
           releaseAcknowledgement = () => { releaseAcknowledgement = () => {}; if (!response.destroyed) end(...values); };
@@ -487,6 +497,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     assert.equal(acknowledgementHolds, 0);
 
     const args = await f.publicationArgs(source, ["--wait-ms", "5000", "--json"]);
+    phases.launch = elapsed();
     const cli = f.launch(["ack", mode === "signal" ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
     try {
       // Child startup precedes the delivery budget. The fixture's child timeout
@@ -497,14 +508,34 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
           throw new Error(`CLI exited before both responses were held: ${JSON.stringify({ code, signal })}`);
         }),
       ]);
+
+      assert.equal(acknowledgementHolds, 1);
+      assert.equal(holds, 1);
+      assert.ok(acknowledgement);
+      assert.equal(starts, 1);
+      assert.ok(completion?.signal);
+      assert.ok(completion.deadlineAt);
+      assert.equal(completion.signal.aborted, false);
+      assert.equal(responseClosed, false);
+      assert.equal(acknowledgementClosed, false);
+      phases.beforeStatus = elapsed();
+      const control = parseWorkerControlStatus(await contactWorker(source.home, "status"));
+      phases.afterStatus = elapsed();
+      assert.equal(control.tickets.length, 1);
+      assert.equal(control.tickets[0].ticketId, acknowledgement.ticketId);
+      assert.equal(control.tickets[0].state, "running");
+      remainingBeforeAction = completion.deadlineAt - Date.now();
+      assert.ok(remainingBeforeAction > 2000);
     } catch (error) {
       const sourceStatus = sourceWorker.status();
       const destinationStatus = destinationWorker.status();
       t.diagnostic(JSON.stringify({
-        phase: "held-ack-preparation-failed", mode, acknowledgementHolds, starts, holds,
+        phase: "held-ack-preparation-failed", mode, acknowledgementHolds, starts, holds, phases,
+        // The reconciliation deadline and per-request cap are distinct.
+        requestMs: completion?.requestMs ?? null, remainingBeforeAction: remainingBeforeAction ?? null,
         acknowledgementClosed, responseClosed,
         completionAborted: completion?.signal?.aborted ?? null,
-        completionRemainingMs: completion?.deadlineAt ? completion.deadlineAt - Date.now() : null,
+        completionRemainingMs: remainingBeforeAction ?? (completion?.deadlineAt ? completion.deadlineAt - Date.now() : null),
         cliExitCode: cli.child.exitCode, cliSignal: cli.child.signalCode,
         sourceState: sourceStatus.processState, destinationState: destinationStatus.processState,
         ticketCount: sourceStatus.tickets.length,
@@ -514,21 +545,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       throw error;
     }
 
-    assert.equal(acknowledgementHolds, 1);
-    assert.equal(holds, 1);
-    assert.ok(acknowledgement);
-    assert.equal(starts, 1);
-    assert.ok(completion?.signal);
-    assert.ok(completion.deadlineAt);
-    assert.equal(completion.signal.aborted, false);
-    assert.equal(responseClosed, false);
-    assert.equal(acknowledgementClosed, false);
-    const control = parseWorkerControlStatus(await contactWorker(source.home, "status"));
-    assert.equal(control.tickets.length, 1);
-    assert.equal(control.tickets[0].ticketId, acknowledgement.ticketId);
-    assert.equal(control.tickets[0].state, "running");
-    assert.ok(completion.deadlineAt - Date.now() > 2000);
-    t.diagnostic(JSON.stringify({ mode, acknowledgementHolds, starts, holds, remainingBeforeAction: completion.deadlineAt - Date.now(), ports }));
+    t.diagnostic(JSON.stringify({ mode, acknowledgementHolds, starts, holds, remainingBeforeAction, ports }));
 
     if (mode === "signal") {
       assert.equal(cli.child.kill("SIGINT"), true);

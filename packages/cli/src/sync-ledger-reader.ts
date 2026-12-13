@@ -73,7 +73,7 @@ export async function readManagedLedgerBytes(ledgerPath: string): Promise<Buffer
         throw new Error("Managed ledger became unsafe during open");
       }
 
-      const bytes = await readBoundedFile(file, SYNC_LIMITS.ledgerBytes, "Managed ledger exceeds byte limit");
+      const bytes = await readBoundedFile(file, SYNC_LIMITS.ledgerBytes, "Managed ledger exceeds byte limit", { isolated: true });
       const completed = await file.stat({ bigint: true });
       if (!isPrivateLedgerFile(completed) || !hasSameMetadata(opened, completed)) {
         throw new Error("Managed ledger metadata changed during read");

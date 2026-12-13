@@ -3,7 +3,8 @@ import { lstat, readFile, readdir, realpath, rename, rm } from "node:fs/promises
 import { homedir } from "node:os";
 import path from "node:path";
 import { ManagedSyncStore } from "./sync-store";
-import { parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, DeleteResult, DocumentBackend, DocumentMetadata, isSafeDocumentId, PublishInput, StoredDocument } from "./documents";
+import { parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, DeleteResult, DocumentBackend, DocumentMetadata, isSafeDocumentId, PublishInput, StoredDocument, type DocumentReadView } from "./documents";
+import { withLocalDocumentReadView } from "./local-document-read-view";
 import { deleteStoredDocument } from "./document-deletion";
 import {
   ensurePrivateDirectory,
@@ -14,6 +15,30 @@ import {
 } from "./private-storage";
 
 export const DEFAULT_PORT = 3217;
+
+const LISTING_READ_LIMIT = 8;
+let activeListingReads = 0;
+const waitingListingReads: Array<() => void> = [];
+
+async function acquireListingRead(): Promise<void> {
+  if (activeListingReads < LISTING_READ_LIMIT) {
+    activeListingReads += 1;
+    return;
+  }
+
+  await new Promise<void>((resolve) => waitingListingReads.push(resolve));
+}
+
+function releaseListingRead(): void {
+  const next = waitingListingReads.shift();
+
+  if (next) {
+    next();
+    return;
+  }
+
+  activeListingReads -= 1;
+}
 
 export function getInboxHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.HTML_INBOX_HOME
@@ -76,9 +101,21 @@ export class LocalDocumentBackend implements DocumentBackend {
     return metadata;
   }
 
+  async withReadView<T>(operation: (view: DocumentReadView) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return withLocalDocumentReadView(this.home, (managed) => ({
+      listDocuments: () => this.listCurrentDocuments(managed),
+      getDocumentMetadata: (id) => this.readCurrentMetadata(id, managed),
+      getDocument: (id) => this.readCurrentDocument(id, managed),
+    }), operation, signal);
+  }
+
   async listDocuments(): Promise<DocumentMetadata[]> {
+    return this.listCurrentDocuments();
+  }
+
+  private async listCurrentDocuments(managed?: DocumentReadView): Promise<DocumentMetadata[]> {
     if (await ManagedSyncStore.isEnrolled(this.home)) {
-      return new ManagedSyncStore(this.home).listDocuments();
+      return (managed ?? new ManagedSyncStore(this.home)).listDocuments();
     }
 
     await this.prepareStorage();
@@ -94,15 +131,59 @@ export class LocalDocumentBackend implements DocumentBackend {
       throw error;
     }
 
-    const documents = await Promise.all(entries.map((id) => this.readMetadata(id)));
+    const documents: Array<DocumentMetadata | null> = new Array(entries.length).fill(null);
+    let nextIndex = 0;
+    let hasFailed = false;
+    let firstError: unknown;
+    const readNext = async () => {
+      while (!hasFailed && nextIndex < entries.length) {
+        const index = nextIndex++;
+        await acquireListingRead();
+
+        try {
+          if (hasFailed) {
+            return;
+          }
+
+          documents[index] = await this.readMetadata(entries[index]);
+        } catch (error) {
+          if (!hasFailed) {
+            firstError = error;
+          }
+
+          hasFailed = true;
+        } finally {
+          releaseListingRead();
+        }
+      }
+    };
+
+    // Each request allocates only a fixed set of workers. The shared slots also
+    // cap metadata reads across backend instances serving simultaneous requests.
+    await Promise.all(Array.from(
+      { length: Math.min(LISTING_READ_LIMIT, entries.length) }, readNext,
+    ));
+
+    if (hasFailed) {
+      throw firstError;
+    }
+
     return documents
       .filter((metadata): metadata is DocumentMetadata => metadata !== null)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async getDocument(id: string): Promise<StoredDocument | null> {
+    return this.readCurrentDocument(id);
+  }
+
+  private async readCurrentDocument(id: string, managed?: DocumentReadView): Promise<StoredDocument | null> {
     if (await ManagedSyncStore.isEnrolled(this.home)) {
-      return isSafeDocumentId(id) ? new ManagedSyncStore(this.home).getDocument(id) : null;
+      if (!isSafeDocumentId(id)) {
+        return null;
+      }
+
+      return (managed ?? new ManagedSyncStore(this.home)).getDocument(id);
     }
 
     const metadata = await this.getDocumentMetadata(id);
@@ -123,12 +204,16 @@ export class LocalDocumentBackend implements DocumentBackend {
   }
 
   async getDocumentMetadata(id: string): Promise<DocumentMetadata | null> {
+    return this.readCurrentMetadata(id);
+  }
+
+  private async readCurrentMetadata(id: string, managed?: DocumentReadView): Promise<DocumentMetadata | null> {
     if (!isSafeDocumentId(id)) {
       return null;
     }
 
     if (await ManagedSyncStore.isEnrolled(this.home)) {
-      return new ManagedSyncStore(this.home).getDocumentMetadata(id);
+      return (managed ?? new ManagedSyncStore(this.home)).getDocumentMetadata(id);
     }
 
     await this.prepareStorage();
@@ -220,10 +305,15 @@ export class LocalDocumentBackend implements DocumentBackend {
     }
 
     try {
-      await Promise.all([
+      const hardening = [
         hardenPrivateFile(path.join(documentDir, "index.html")),
         hardenPrivateFile(path.join(documentDir, "metadata.json")),
-      ]);
+      ];
+      await Promise.all(hardening).catch(async (error: unknown) => {
+        // A failed sibling must finish before its listing read slot is reused.
+        await Promise.allSettled(hardening);
+        throw error;
+      });
       return "complete";
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
