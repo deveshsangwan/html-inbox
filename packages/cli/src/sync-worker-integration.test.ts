@@ -7,7 +7,9 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import net from "node:net";
 import { test as platformTest, type TestContext } from "node:test";
-import { availablePort, temporaryHome } from "./test-fixtures";
+import { temporaryHome } from "./test-fixtures";
+import { createFixturePortScope } from "./fixture-port-leases";
+import { reportWorkerFailure } from "./sync-worker-fault-fixtures";
 import { parseObject, parseString, parseOriginGrant } from "./sync-model";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
@@ -25,7 +27,18 @@ async function fixture(t: TestContext, name: string) {
   const root = await realpath(await temporaryHome(t));
   const home = path.join(root, name);
   const env = { PATH: process.env.PATH, HOME: root, USERPROFILE: root, HTML_INBOX_CATALOG_HOME: path.join(root, "catalog"), XDG_CONFIG_HOME: root, XDG_STATE_HOME: root, XDG_DATA_HOME: root };
-  const run = (args: string[], expected = 0, extra: NodeJS.ProcessEnv = {}) => runCli([...args, "--json"], { ...env, ...extra }, expected);
+  async function run(args: string[], expected = 0, extra: NodeJS.ProcessEnv = {}) {
+    try {
+      return await runCli([...args, "--json"], { ...env, ...extra }, expected);
+    } catch (error) {
+      if (args[0] === "sync" && args[1] === "worker") {
+        await reportWorkerFailure(t, { name, home });
+      }
+
+      throw error;
+    }
+  }
+
   await run(["inbox", "create", name, "--home", home]);
   return { root, home, env, run, name, diagnostic: (message: string) => t.diagnostic(message) };
 }
@@ -85,17 +98,36 @@ async function stopFixture(value: Awaited<ReturnType<typeof fixture>>) {
   value.diagnostic(`Verified cleanup for ${value.name}: ${Number(Boolean(worker)) + Number(Boolean(viewer))} processes reaped, ${ports.size} exact loopback ports rebound`);
 }
 
+async function stopFixtures(ports: Awaited<ReturnType<typeof createFixturePortScope>>, ...fixtures: Awaited<ReturnType<typeof fixture>>[]) {
+  const failures: unknown[] = [];
+  for (const value of fixtures) {
+    try {
+      await stopFixture(value);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+
+  if (failures.length) {
+    await ports.abandon();
+    throw new AggregateError(failures, "Worker fixture shutdown failed");
+  }
+
+  await ports.release();
+}
+
 test("actual CLI headless enrollment, worker lifecycle and durable local-only publication", async (t) => {
   const a = await fixture(t, "headless");
-  const port = await availablePort();
+  const ports = await createFixturePortScope();
   try {
+    const port = await ports.allocatePort();
     const enrolled = await a.run(["sync", "enroll", "--inbox", a.name, "--yes"]);
     assert.equal(enrolled.enrolled, true);
     assert.equal(enrolled.peerId, parseObject(enrolled.inbox, "inbox").id);
     await assert.rejects(readFile(path.join(a.home, "viewer.json")), { code: "ENOENT" });
     assert.equal((await a.run(["sync", "worker", "startup", "--inbox", a.name])).skipped, true);
     const invalidConfig = path.join(a.root, "invalid-listener.json");
-    await writeFile(invalidConfig, JSON.stringify({ ...defaultRuntimeConfig(), listener: { host: "127.0.0.1", port: await availablePort(), tlsRef: "missing" },
+    await writeFile(invalidConfig, JSON.stringify({ ...defaultRuntimeConfig(), listener: { host: "127.0.0.1", port: await ports.allocatePort(), tlsRef: "missing" },
       tls: { missing: { key: path.join(a.root, "missing.key"), cert: path.join(a.root, "missing.pem") } } }), { mode: 0o600 });
     await a.run(["sync", "configure", "--inbox", a.name, "--config", invalidConfig]);
     const failed = await a.run(["sync", "worker", "enable", "--inbox", a.name], 1);
@@ -129,7 +161,7 @@ test("actual CLI headless enrollment, worker lifecycle and durable local-only pu
     await a.run(["sync", "worker", "start", "--inbox", a.name]);
     assert.notEqual((await readWorkerRecordOffline(a.home))?.processId, first.processId);
   } finally {
-    await stopFixture(a);
+    await stopFixtures(ports, a);
   }
 });
 
@@ -138,13 +170,16 @@ for (const startup of ["normal", "recoverable history gate", "recoverable histor
     const a = await fixture(t, "source");
     const b = await fixture(t, "destination");
     const tls = await createSyncHttpsCredentials(t);
-    const aPort = await availablePort();
-    const bPort = await availablePort();
-    const viewerPort = await availablePort();
     const routeId = randomUUID();
     const tokenFile = path.join(a.root, "token");
     await writeFile(tokenFile, randomBytes(48).toString("base64url"), { mode: 0o600 });
+    const ports = await createFixturePortScope();
     try {
+      // Keep assigned listeners outside automatic allocation while the CLIs
+      // configure both homes and open their own ephemeral control sockets.
+      const aPort = await ports.allocatePort();
+      const bPort = await ports.allocatePort();
+      const viewerPort = await ports.allocatePort();
       const aStatus = await a.run(["sync", "enroll", "--inbox", a.name, "--yes"]);
       const bStatus = await b.run(["sync", "enroll", "--inbox", b.name, "--yes"]);
       const aId = parseString(aStatus.peerId);
@@ -204,7 +239,9 @@ for (const startup of ["normal", "recoverable history gate", "recoverable histor
           assert.equal((await new ManagedSyncStore(b.home).listDocuments()).length, 0);
 
           if (startup === "recoverable history gate") {
+            const blockedAt = Date.now();
             await b.run(["sync", "worker", "enable", "--inbox", b.name]);
+            t.diagnostic(JSON.stringify({ blockedAfterMs: blockedAt - startedAt, receiverEnableMs: Date.now() - blockedAt }));
           }
 
           t.diagnostic("Observed actual history-blocked item and empty destination before receiver startup; source worker verified before publication");
@@ -280,8 +317,7 @@ for (const startup of ["normal", "recoverable history gate", "recoverable histor
       await a.run(["viewer", "stop", "--inbox", a.name]);
       assert.equal(parseObject((await a.run(["sync", "status", "--inbox", a.name])).worker, "worker").running, true);
     } finally {
-      await stopFixture(a);
-      await stopFixture(b);
+      await stopFixtures(ports, a, b);
     }
   });
 }
