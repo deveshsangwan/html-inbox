@@ -22,8 +22,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [20, 24]
-        # Two general shards plus serial groups for tests with live sync deadlines.
-        shard: [1/2, 2/2, delivery, durability]
+        # The two sync shards run serially within each job. General tests share a worker pool.
+        shard: [1/2, 2/2, general]
         exclude:
           # Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
           - os: macos-latest

@@ -65,7 +65,7 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
   const workers = ["sync-worker-faults.test.js", "sync-protocol.test.js"];
   const general = ["alpha.test.js", "beta.test.js", "nested/gamma.test.js", "sync-new.test.js"];
 
-  await assert.rejects(run("--ci-shard=delivery"), /Empty CI shard/);
+  await assert.rejects(run("--ci-shard=1/2"), /Empty CI shard/);
   await assert.rejects(run("--ci-shard=unknown"), /Expected a single valid CI shard/);
   await assert.rejects(run("--ci-shard=1/2", "--test-shard=2/2"), /Expected a single valid CI shard/);
 
@@ -74,7 +74,7 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
   }
 
   const selected = async (shard) => names((await run(`--ci-shard=${shard}`)).stdout).sort();
-  const partitions = { "1/2": general, "2/2": workers, delivery, durability };
+  const partitions = { "1/2": delivery, "2/2": durability, general: [...general, ...workers] };
   const combined = [];
 
   for (const [shard, expected] of Object.entries(partitions)) {
@@ -87,5 +87,22 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
   assert.deepEqual(await selected("1/1"), combined);
 
   await writeFile(path.join(compiled, delivery[0]), 'throw new Error("deliberate CI failure");\n');
-  await assert.rejects(selected("delivery"), { code: 1 });
+  await assert.rejects(selected("1/2"), { code: 1 });
+});
+
+test("CI starts worker faults first and propagates general suite failures", async (t) => {
+  const { compiled, run, names } = await runnerFixture(t);
+  const worker = path.join(compiled, "sync-worker-faults.test.js");
+  await writeFile(worker, 'require("node:test")("worker faults", () => {});\n');
+
+  const result = await run("--ci-shard=general");
+  assert.equal(names(result.stdout)[0], "worker faults");
+
+  await writeFile(worker, 'throw new Error("deliberate worker failure");\n');
+  await assert.rejects(run("--ci-shard=general"), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stdout, /deliberate worker failure/);
+
+    return true;
+  });
 });
