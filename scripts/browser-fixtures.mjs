@@ -6,7 +6,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { LocalDocumentBackend } from "../packages/cli/dist/backend.js";
 import { exportStaticSnapshot } from "../packages/cli/dist/static-export.js";
-import { startViewer } from "../packages/cli/dist/viewer-server.js";
+import { startViewerLifecycle } from "../packages/cli/dist/viewer-server.js";
 import { validateHtml } from "../packages/cli/dist/html-validation.js";
 import { readPreferences, setAppearancePreference } from "../packages/cli/dist/preferences.js";
 
@@ -58,62 +58,189 @@ export async function publishLibraryFixtures(backend) {
 }
 
 export async function createBrowserFixture(t, mode, publishDocuments, options = {}) {
-  const root = await mkdtemp(path.join(tmpdir(), "html-inbox-browser-"));
-  let server;
-  let browser;
-  t.after(async () => {
-    try {
-      await browser?.close();
-    } finally {
-      try {
-        if (server) {
-          await closeServer(server);
-        }
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
+  const { browser, checkOpen, ...fixture } = await prepareBrowserFixture(t, "html-inbox-browser-", async (root, owner) => {
+    const home = path.join(root, "home");
+    if (options.appearance !== undefined) {
+      await setAppearancePreference(home, options.appearance);
     }
+
+    owner.checkOpen();
+    const backend = new LocalDocumentBackend(home);
+    const documents = await publishDocuments(backend);
+    const requests = [];
+    let inboxPath = "";
+    let server;
+
+    owner.checkOpen();
+    if (mode === "static") {
+      const appearance = (await readPreferences(home)).appearance;
+      owner.checkOpen();
+      const snapshot = await exportStaticSnapshot(backend, { outputDir: path.join(root, "snapshot"), appearance });
+      assert.equal(snapshot.manifest.documentCount, documents.length);
+      inboxPath = snapshot.inboxPath;
+      server = await owner.listen(await createStaticServer(snapshot, requests));
+    } else {
+      assert.equal(mode, "local");
+      server = await owner.startViewer(backend, home);
+    }
+
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const browser = await owner.launch(options.browserType ?? chromium);
+
+    return { browser, checkOpen: owner.checkOpen, documents, requests, origin, home, inboxUrl: `${origin}${inboxPath}/` };
   });
 
-  const home = path.join(root, "home");
-  if (options.appearance !== undefined) {
-    await setAppearancePreference(home, options.appearance);
-  }
-
-  const backend = new LocalDocumentBackend(home);
-  const documents = await publishDocuments(backend);
-  const requests = [];
-  let inboxPath = "";
-
-  if (mode === "static") {
-    const snapshot = await exportStaticSnapshot(backend, {
-      outputDir: path.join(root, "snapshot"),
-      appearance: (await readPreferences(home)).appearance,
-    });
-    assert.equal(snapshot.manifest.documentCount, documents.length);
-    inboxPath = snapshot.inboxPath;
-    server = await startStaticServer(snapshot, requests);
-  } else {
-    assert.equal(mode, "local");
-    server = await startViewer(backend, home, 0);
-  }
-
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  const origin = `http://127.0.0.1:${address.port}`;
-  browser = await (options.browserType ?? chromium).launch(
-    process.env.HTML_INBOX_BROWSER_EXECUTABLE
-      ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE }
-      : {},
-  );
+  // Closing the acquired browser can unblock pending Playwright page operations.
+  checkOpen();
   const context = await browser.newContext({ colorScheme: "dark" });
+  checkOpen();
   const page = await context.newPage();
+  checkOpen();
   page.setDefaultTimeout(10_000);
 
-  return { page, context, documents, requests, origin, home, inboxUrl: `${origin}${inboxPath}/` };
+  return { page, context, ...fixture };
 }
 
-async function startStaticServer(snapshot, requests) {
+export function prepareBrowserFixture(t, prefix, prepare) {
+  const resources = { servers: [] };
+  let root;
+  let closing;
+
+  function checkOpen() {
+    t.signal?.throwIfAborted();
+    if (closing) {
+      throw new Error("Browser fixture teardown has started");
+    }
+  }
+
+  async function acquire(start) {
+    checkOpen();
+
+    try {
+      return await start();
+    } catch (error) {
+      // A rejected acquisition may never return a close handle. Preserve its evidence.
+      resources.failedStartup = { error };
+      throw error;
+    }
+  }
+
+  const owner = {
+    checkOpen,
+    async startViewer(backend, home) {
+      resources.viewer = await acquire(() => startViewerLifecycle(backend, home, 0));
+      checkOpen();
+
+      return resources.viewer.server;
+    },
+    async listen(server) {
+      try {
+        await acquire(() => new Promise((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", () => {
+            server.off("error", reject);
+            resolve();
+          });
+        }));
+      } finally {
+        if (server.listening) resources.servers.push(server);
+      }
+
+      checkOpen();
+
+      return server;
+    },
+    async launch(browserType) {
+      resources.browser = await acquire(() => browserType.launch(
+        process.env.HTML_INBOX_BROWSER_EXECUTABLE
+          ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE }
+          : {},
+      ));
+      checkOpen();
+
+      return resources.browser;
+    },
+  };
+
+  // Register the entire sequential acquisition before the first operation starts.
+  // Teardown joins it before inspecting handles, including ones returned after abort.
+  const setup = Promise.resolve().then(async () => {
+    checkOpen();
+    root = await mkdtemp(path.join(tmpdir(), prefix));
+    checkOpen();
+
+    const fixture = await prepare(root, owner);
+    checkOpen();
+
+    return fixture;
+  });
+
+  t.after(() => {
+    closing ??= setup.catch(() => {}).then(() => root && closeFixtureResources(root, resources));
+    return closing;
+  });
+
+  return setup;
+}
+
+/**
+ * Releases fixture resources in dependency order: browser, plain servers, then the owned viewer.
+ * The root is removed only after the viewer proves its record cleanup, so failures keep evidence.
+ */
+export async function closeFixtureResources(root, { browser, servers = [], viewer, failedStartup }) {
+  const failures = [];
+  try {
+    await browser?.close();
+  } catch (error) {
+    failures.push(error);
+  }
+
+  const browserFailureCount = failures.length;
+  for (const server of servers) {
+    try {
+      await closeServer(server);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+
+  try {
+    await viewer?.close();
+  } catch (error) {
+    failures.push(error);
+  }
+
+  if (failures.length > browserFailureCount) {
+    if (failedStartup) {
+      failures.push(failedStartup.error);
+    }
+
+    throw new AggregateError(failures, `Browser fixture shutdown failed; evidence retained at ${root}`);
+  }
+
+  if (failedStartup) {
+    failures.push(failedStartup.error);
+    throw new AggregateError(failures, `Browser fixture startup failed; evidence retained at ${root}`);
+  }
+
+  try {
+    await rm(root, { recursive: true, force: true });
+  } catch (error) {
+    failures.push(error);
+  }
+
+  if (failures.length > 1) {
+    throw new AggregateError(failures, `Browser fixture cleanup failed at ${root}`);
+  }
+
+  if (failures.length) {
+    throw failures[0];
+  }
+}
+
+async function createStaticServer(snapshot, requests) {
   const headers = JSON.parse(await readFile(
     path.join(snapshot.outputDir, snapshot.inboxPath.slice(1), "security-headers.json"),
     "utf8",
@@ -171,11 +298,6 @@ async function startStaticServer(snapshot, requests) {
       response.writeHead(500);
       response.end(String(error));
     });
-  });
-
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
   });
 
   return server;

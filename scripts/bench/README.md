@@ -4,10 +4,10 @@ This prerequisite for #89 changes no production behavior and claims no speedup. 
 
 The [qualification index](evidence/README.md) links the [complete Node 20 and 24 reports](evidence/bc5ffe0/README.md) and their reproduction commands.
 
-One command builds the release bundle and runs the ordinary baseline:
+Build the release bundle and run the two-sample baseline used by the manual Resource report workflow. This sets the timeout to 1,800 seconds per child.
 
 ```sh
-pnpm build && pnpm --filter html-inbox bundle && pnpm bench baseline --out artifacts/bench/baseline
+pnpm build && pnpm --filter html-inbox bundle && pnpm bench baseline --samples 2 --timeout 1800 --out artifacts/bench/baseline
 ```
 
 Defaults are three samples, 0/100 records and 10 KiB/1 MiB/9 MiB parser inputs. The output directory must be new. The runner checks each TypeScript source against its emitted JavaScript, reports missing or orphaned outputs, compares shared build inputs with the oldest compiled output, and checks each bundle JavaScript file against the newest compiled output. These checks use modification times, so they catch edits, checkouts and a bundle rebuilt over old output, but not every possible mismatch; the recorded fingerprints identify the measured bytes. `--allow-stale-build` overrides the check and is recorded with the stale paths; such runs are not comparison evidence.
@@ -50,7 +50,7 @@ Each run checks the exact version and every seeded list entry. Each export goes 
 
 ### Managed storage and peer sync
 
-Managed storage measures enrollment, serial durable publications and status reads, then checks every document’s title and bytes without starting a receiver. Both storage workloads check each input buffer’s byte length and sum the actual publication bytes before timing. Each repetition gets new stores that are deleted after verification.
+Managed storage measures enrollment, serial durable publications and status reads, then checks every document’s title and bytes without starting a receiver. Both storage workloads check each input buffer’s byte length before timing. Their `bodyBytes` field sums those input bytes. Storage writes can differ. The runner checks phase order for each repetition, which uses fresh stores deleted after verification.
 
 Peer sync runs production reconciliation and ingestion over authenticated loopback TLS. Sender setup uses `peer/source-*` labels. Each repetition measures initial transfer, no-op reconciliation and repair of a body removed after verifying the no-op.
 
@@ -80,6 +80,8 @@ OS block counters and `/proc/self/io` have different scopes. The latter records 
 
 `cleanup.json` records fixture removal, direct-child reaping and the result of verifying each process group. Each command has its own group and deadline. The runner sends TERM, waits up to two seconds, sends KILL and verifies the group through `/proc` before reaping its leader. The unreaped leader reserves the group ID. An unreadable process table leaves verification incomplete with a null survivor list. The runner still attempts KILL and reaping. A descendant outliving a successful leader fails the run. Processes that leave the group with `setsid` or `setpgid` escape this guarantee.
 
+Before launching any children, the runner restores the default SIGCHLD disposition. Inheriting an explicitly ignored SIGCHLD would let Linux automatically reap the leader and discard its exit status and resource usage. Embedded callers should close `Interrupts` after joining their children to restore their handlers and wakeup descriptor.
+
 For a timeout or interruption with successful group cleanup and reap, `failures.jsonl` includes a `reaped` diagnostic. Elapsed time stops when the wait aborts. CPU, peak RSS and block counts include the child’s lifetime through termination. A zero exit after TERM still fails the run. These diagnostics never enter the timing summary.
 
 SIGINT, SIGTERM and SIGHUP set a flag and wake the runner. A pending signal takes precedence over a simultaneous exit. Repeated signals allow cleanup to finish. After cleanup the runner decides the outcome once, before writing the receipts. A signal received by then means exit 128 plus the signal number, including when a workload also failed. Any workload or cleanup failure yields a nonzero exit. SIGKILL of the runner or host failure prevents cleanup. In that case remove the recorded fixture directory, including its temporary TLS credentials.
@@ -96,7 +98,8 @@ SIGINT, SIGTERM and SIGHUP set a flag and wake the runner. A pending signal take
 
 Both live and offline checks validate per-operation counters. The report verifier checks revision, runtime, sample counts, behavior, resource counters, summary and cleanup. It rejects parser candidates and pairs each export with its exact logical disk total, including the manifest. Allocated size varies by filesystem.
 
-- `--workspace` checks the CLI and parse5 versions, runtime, lockfile, harness, dist and bundle fingerprints, and every command against the current workspace and fixture selection.
+- Choose `pull_request` for the 0/100 CLI report, `workflow_dispatch` for the two-sample full report or `peer-smoke` for one-document sync. Other targeted profiles rely on the runner’s live checks.
+- `--workspace` checks the exact Node, CLI and parse5 versions, runtime, lockfile, harness, dist and bundle fingerprints, and every command against the current workspace and fixture selection.
 - Omit the flag to read a historical report. Offline checks require one recorded runtime and checkout prefix without accessing those paths. They cannot establish the original executables’ identities.
 - Version 2 requires peer deadlines and history readiness. Only CLI and full reports with the 9394bb0 runner fingerprint can be unversioned. For transitional unversioned reports with a framed digest, use the verifier at the measured revision.
 

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
 import { ManagedSyncStore } from "./sync-store";
 import * as workerClient from "./sync-worker-client";
 import * as viewerServer from "./viewer-server";
 import { main } from "./index";
 import { mock } from "node:test";
-import { access, rename, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseObject, parseString } from "./sync-model";
 
@@ -17,23 +17,34 @@ const shouldSignal = action !== "continue";
 const stats = { lookupFaults: 0, staleObservations: 0, confirmations: 0, redundantLookups: 0, holds: 0, signals: 0, finalStatus: 0 };
 const cancellation: { submitted: string[]; requests: { ticketId: string; budgetMs: number }[]; failures: number } = { submitted: [], requests: [], failures: 0 };
 const attemptedTickets: string[] = [];
-let releaseViewer = () => {};
-const viewerGate = new Promise<void>((resolve) => { releaseViewer = resolve; });
-let viewerHeld = false;
+let confirmDelivery = () => {};
+const confirmed = new Promise<void>((resolve) => { confirmDelivery = resolve; });
+let viewerDeadline: number | undefined;
+
+function recordPhase(phase: string) {
+  if ((boundary === "viewer" || boundary === "status") && viewerDeadline !== undefined) {
+    console.error(`finalization-phase ${phase} ${Date.now()} ${viewerDeadline}`);
+  }
+}
 
 async function holdFinalization() {
   stats.holds += 1;
-  const marker = path.join(process.cwd(), "finalization-marker.json");
-  await writeFile(`${marker}.tmp`, JSON.stringify({ boundary, stats }), { mode: 0o600 });
-  await rename(`${marker}.tmp`, marker);
-  while (true) {
-    const released = await access(path.join(process.cwd(), "finalization-release")).then(() => true, () => false);
-    if (released && (!shouldSignal || stats.signals === 1)) break;
-    await delay(5);
-  }
-  if (shouldSignal) {
-    // Parent sends SIGINT to this retained child while this await is held.
-    assert.equal(stats.signals, 1);
+  const channel = process.channel;
+  assert.ok(process.send && channel);
+
+  // A signal listener alone does not keep Node alive. Keep the IPC handle
+  // referenced until the parent releases the hold with SIGINT or a message.
+  channel.ref();
+  try {
+    const released = once(process, shouldSignal ? "SIGINT" : "message");
+    recordPhase("held");
+    process.send({ boundary, stats });
+
+    const [command] = await released;
+    if (!shouldSignal) assert.equal(command, "continue");
+    assert.equal(stats.signals, shouldSignal ? 1 : 0);
+  } finally {
+    channel.unref();
   }
 }
 
@@ -45,26 +56,51 @@ mock.method(workerClient, "contactWorker", async (...parameters: Parameters<type
   }
 
   if (parameters[1] === "cancel") {
-    cancellation.requests.push({ ticketId: parseString(parameters[2]), budgetMs: (parameters[3] ?? 0) - Date.now() });
+    const deadline = parameters[3] ?? 0;
+    cancellation.requests.push({ ticketId: parseString(parameters[2]), budgetMs: deadline - Date.now() });
     if (action === "signal-cancel-fails") {
       cancellation.failures += 1;
       throw new Error("Controlled best-effort cancellation unavailable");
     }
+
+    // Production deliberately tolerates cancellation failures. Keep the outcome
+    // observable without printing the control response or any ticket IDs.
+    recordPhase("cancelling");
+    try {
+      const result = await contact(...parameters);
+      const accepted = typeof result === "object" && result !== null && "cancelled" in result && result.cancelled === true;
+      recordPhase(accepted ? "cancelled" : "cancel-inactive");
+      return result;
+    } catch (error) {
+      recordPhase(Date.now() >= deadline ? "cancel-expired" : "cancel-failed");
+      throw error;
+    }
   }
+
   const result = await contact(...parameters);
   if (parameters[1] === "run") {
     cancellation.submitted.push(parseString(parseObject(parameters[2], "submitted run").ticketId));
+    recordPhase("submitted");
     if (boundary === "early") await holdFinalization();
   }
   return result;
 });
 const ensureViewer = viewerServer.ensureViewer;
 mock.method(viewerServer, "ensureViewer", async (...parameters: Parameters<typeof ensureViewer>) => {
-  const ready = await ensureViewer(...parameters);
+  viewerDeadline = parameters[3]?.deadlineAt;
+  recordPhase("starting");
+  const ready = await ensureViewer(...parameters).catch((error: unknown) => {
+    recordPhase("rejected");
+    throw error;
+  });
+  recordPhase("ready");
+
   if (boundary === "viewer") {
-    viewerHeld = true;
-    await viewerGate;
+    // Keep the hold inside the actual viewer await. A rejected startup has no polling task to drain.
+    await confirmed;
+    await holdFinalization();
   }
+
   return ready;
 });
 
@@ -86,15 +122,10 @@ ManagedSyncStore.prototype.deliveryStatus = async function (...parameters: Param
   }
   if (result.isCommitted) {
     stats.confirmations += 1;
+    recordPhase("confirmed");
     if (boundary === "viewer") {
-      // Run only after inspectDelivery has returned and publication awaits viewer.
-      setImmediate(() => {
-        void (async () => {
-          while (!viewerHeld) await delay(5);
-          await holdFinalization();
-          releaseViewer();
-        })().catch((error: unknown) => { console.error(error); process.exitCode = 1; releaseViewer(); });
-      });
+      // Let inspectDelivery return before making the viewer hold observable.
+      setImmediate(confirmDelivery);
     }
   }
   return result;

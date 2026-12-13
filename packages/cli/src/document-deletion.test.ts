@@ -385,6 +385,7 @@ test("overlapping Windows rename handles cannot move one document through two qu
   const originalOpen = fs.open;
   let firstDestination: string | undefined;
   let renameCount = 0;
+  let contenderMetadataOpens = 0;
   t.mock.method(fs, "rename", async (...args: Parameters<typeof originalRename>) => {
     if (args[0] !== fixture.documentDirectory) {
       return originalRename(...args);
@@ -409,6 +410,10 @@ test("overlapping Windows rename handles cannot move one document through two qu
     releaseFirstRename?.(true);
   });
   t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+    if (firstDestination && args[0] === path.join(fixture.documentDirectory, "metadata.json")) {
+      contenderMetadataOpens += 1;
+    }
+
     try {
       return await originalOpen(...args);
     } catch (error) {
@@ -423,8 +428,15 @@ test("overlapping Windows rename handles cannot move one document through two qu
 
   const first = firstDeleter(fixture.metadata.id);
   await firstRenameEntered;
+  const scans = t.mock.method(fs, "readdir");
   const second = secondDeleter(fixture.metadata.id);
   const results = await Promise.all([first, second]);
+
+  if (process.platform === "win32") {
+    const contenderScans = scans.mock.calls.filter((call) => call.arguments[0] === fixture.documentDirectory);
+    assert.deepEqual({ scans: contenderScans.length, opens: contenderMetadataOpens }, { scans: 0, opens: 0 },
+      "A contender read the document while its rename was pending");
+  }
 
   assert.equal(renameCount, 1);
   assert.equal(results.filter((result) => result !== null).length, 1);
@@ -543,6 +555,82 @@ test("mutation locks coordinate deleters in separate processes", { timeout: 5000
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
 });
 
+test("a directory replacement while waiting for the deletion lock is preserved", async (t) => {
+  await checkDirectoryReplacement(t);
+});
+
+for (const timing of ["during lock acquisition", "before the initial snapshot"] as const) {
+  test(`Windows preserves a replacement whose file ID rounds to the selected ID ${timing}`, { skip: process.platform !== "win32" }, async (t) => {
+    await checkDirectoryReplacement(t, timing);
+  });
+}
+
+async function checkDirectoryReplacement(t: TestContext, collision?: "during lock acquisition" | "before the initial snapshot") {
+  const fixture = await deletionFixture(t);
+  const deleter = await createDocumentDeleter(fixture);
+  const saved = path.join(await temporaryHome(t), "saved");
+  const lockPath = documentLockPath(fixture);
+  const originalOpen = fs.open;
+  let replaced = false;
+  let replaceOnInspection = false;
+
+  async function replaceDirectory() {
+    await fs.rename(fixture.documentDirectory, saved);
+    await fs.cp(saved, fixture.documentDirectory, { recursive: true });
+    replaced = true;
+  }
+
+  if (collision) {
+    // Keep the real replacement and change only the IDs reported for these two directories.
+    const selectedId = 2n ** 53n;
+    const replacementId = selectedId + 1n;
+    assert.equal(Number(selectedId), Number(replacementId));
+    const originalLstat = fs.lstat;
+
+    t.mock.method(fs, "lstat", async (...args: Parameters<typeof originalLstat>) => {
+      // The post-lock bigint check sees the original. All ordinary snapshots see the copy.
+      if (replaceOnInspection && args[0] === fixture.documentDirectory && !args[1]?.bigint) {
+        replaceOnInspection = false;
+        await replaceDirectory();
+      }
+
+      const info = await originalLstat(...args);
+      const inQuarantine = replaced && info.isDirectory() && path.dirname(String(args[0])) === fixture.trashDirectory;
+
+      if (args[0] === fixture.documentDirectory || inQuarantine) {
+        const id = replaced ? replacementId : selectedId;
+        info.ino = typeof info.ino === "bigint" ? id : Number(id);
+      }
+
+      return info;
+    });
+  }
+
+  t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+    if (args[0] === lockPath && args[1] === "wx") {
+      if (collision === "before the initial snapshot") {
+        replaceOnInspection = true;
+      } else {
+        await replaceDirectory();
+      }
+    }
+
+    return originalOpen(...args);
+  });
+
+  const scans = t.mock.method(fs, "readdir");
+  await assert.rejects(deleter(fixture.metadata.id), /Document (directory|files) changed during deletion/);
+  assert.equal(replaced, true);
+
+  if (collision) {
+    const inspectedCopy = scans.mock.calls.some((call) => call.arguments[0] === fixture.documentDirectory);
+    assert.equal(inspectedCopy, collision === "before the initial snapshot", "Unexpected replacement inspection");
+  }
+
+  assert.deepEqual(await fs.readFile(path.join(fixture.documentDirectory, "metadata.json")), await fs.readFile(path.join(saved, "metadata.json")));
+  assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
+}
+
 test("an abandoned lock is preserved for explicit offline recovery", async (t) => {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);
@@ -586,14 +674,85 @@ for (const contents of ["", "{", JSON.stringify({ pid: -1, token: "invalid" })])
 test("rename failure preserves the library and never reports a cleanup error", async (t) => {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);
-  const failure = new Error("rename denied");
+  const failure = Object.assign(new Error("rename denied"), { code: "EPERM" });
   const before = await treeSnapshot(fixture.documentDirectory);
-  t.mock.method(fs, "rename", async () => { throw failure; });
+  const rename = t.mock.method(fs, "rename", async () => { throw failure; });
 
   await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => error === failure);
+  assert.equal(rename.mock.callCount(), 1);
   assert.deepEqual(await treeSnapshot(fixture.documentDirectory), before);
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
 });
+
+async function commitAfterFirstUnlock(t: TestContext, fixture: Awaited<ReturnType<typeof deletionFixture>>) {
+  const sibling = await createDocumentDeleter(fixture);
+  const unlink = fs.unlink;
+  const releases = t.mock.method(fs, "unlink");
+
+  // Run the sibling after unlink but before the first deleter resumes its error handling.
+  releases.mock.mockImplementationOnce(async (file) => {
+    assert.equal(file, documentLockPath(fixture));
+    await unlink(file);
+    assert.deepEqual((await sibling(fixture.metadata.id))?.metadata, fixture.metadata);
+  });
+
+  return releases;
+}
+
+for (const code of ["EIO", "EEXIST"]) {
+  test(`lock payload ${code} survives a sibling committing during failed acquisition`, async (t) => {
+    const fixture = await deletionFixture(t);
+    const first = await createDocumentDeleter(fixture);
+    const releases = await commitAfterFirstUnlock(t, fixture);
+    const lockPath = documentLockPath(fixture);
+    const failure = Object.assign(new Error("lock payload failed"), { code });
+    const open = fs.open;
+    let attempts = 0;
+
+    t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+      const file = await open(...args);
+
+      if (args[0] === lockPath && args[1] === "wx") {
+        attempts += 1;
+        if (attempts === 1) {
+          t.mock.method(file, "writeFile", async () => { throw failure; });
+        }
+      }
+
+      return file;
+    });
+
+    await assert.rejects(first(fixture.metadata.id), (error: unknown) => error === failure);
+    assert.equal(attempts, 2);
+    assert.equal(releases.mock.callCount(), 2);
+    assert.equal(await first(fixture.metadata.id), null);
+    assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
+  });
+}
+
+for (const code of ["EPERM", "EACCES", "EBUSY", "ENOENT"]) {
+  const outcome = code === "ENOENT" ? "reports absence" : "preserves the denial";
+
+  test(`rename ${code} ${outcome} after a sibling commits during unlock`, async (t) => {
+    const fixture = await deletionFixture(t);
+    const first = await createDocumentDeleter(fixture);
+    const releases = await commitAfterFirstUnlock(t, fixture);
+    const denied = Object.assign(new Error("first rename denied"), { code });
+    const rename = t.mock.method(fs, "rename");
+    rename.mock.mockImplementationOnce(async () => { throw denied; });
+
+    if (code === "ENOENT") {
+      assert.equal(await first(fixture.metadata.id), null);
+    } else {
+      await assert.rejects(first(fixture.metadata.id), (error: unknown) => error === denied);
+    }
+
+    assert.equal(rename.mock.callCount(), 2);
+    assert.equal(releases.mock.callCount(), 2);
+    assert.equal(await first(fixture.metadata.id), null);
+    assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
+  });
+}
 
 test("partial purge failure reports committed metadata and cause without resurrecting the document", async (t) => {
   const fixture = await deletionFixture(t);

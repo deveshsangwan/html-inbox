@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { LocalDocumentBackend } from "./backend";
-import { createDocumentDeleter, DocumentCleanupError, DocumentIdentityError } from "./document-deletion";
+import { createDocumentDeleter, DocumentCleanupError, type DocumentDeleter, DocumentIdentityError } from "./document-deletion";
 import { parseDocumentDeletionRequest, parseDocumentDeletionResponse, serializeDeletionError } from "./document-deletion-protocol";
 import { captureStorageIdentity } from "./document-deletion-worker";
 import { temporaryHome } from "./test-fixtures";
@@ -41,10 +41,182 @@ test("public deletion uses the fixed internal entry and waits for child close wi
 test("independent public deleters coordinate real child processes", async (t) => {
   const fixture = await workerFixture(t);
   const deleters = await Promise.all(Array.from({ length: 4 }, () => createDocumentDeleter(fixture)));
-  const results = await Promise.all(deleters.map((deleter) => deleter(fixture.metadata.id)));
+  const results = await joinDeletions(deleters.map((deleter) => deleter(fixture.metadata.id)));
 
   assert.equal(results.filter((result) => result !== null).length, 1);
   assert.equal(results.filter((result) => result === null).length, 3);
+  assert.deepEqual(await fs.readdir(path.join(fixture.home, "documents", ".trash")), []);
+});
+
+async function joinDeletions(deletions: ReturnType<DocumentDeleter>[]) {
+  // Each deletion settles on child close. Keep the fixture until even the last sibling has exited.
+  const outcomes = await Promise.allSettled(deletions);
+  const failures = outcomes.filter((outcome) => outcome.status === "rejected");
+
+  if (failures.length === 1) {
+    throw failures[0].reason;
+  }
+
+  if (failures.length > 1) {
+    throw new AggregateError(failures.map((failure) => failure.reason), "Multiple deletion workers failed");
+  }
+
+  return outcomes.filter((outcome) => outcome.status === "fulfilled").map((outcome) => outcome.value);
+}
+
+test("a failed deletion waits for a held sibling to close before fixture teardown", async () => {
+  const sibling = childProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  const closed = once(sibling, "close").then(() => null);
+  const failure = new Error("first worker failed");
+  let hasSettled = false;
+  const outcome = joinDeletions([Promise.reject(failure), closed])
+    .catch((error: unknown) => error)
+    .finally(() => { hasSettled = true; });
+
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(hasSettled, false);
+  } finally {
+    sibling.stdin.end();
+    await closed;
+    assert.equal(await outcome, failure);
+  }
+});
+
+for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and-unlock", "lock-write-and-unlock", "nested-identity-and-unlock"]) {
+  const skip = phase === "inspection-and-unlock" && process.platform !== "win32";
+  test(`public deletion preserves both failures across IPC during ${phase}`, { skip }, async (t) => {
+    const fixture = await workerFixture(t);
+    const deleter = await createDocumentDeleter(fixture);
+    const directory = path.join(fixture.home, "documents", fixture.metadata.id);
+    const before = await storageSnapshot(directory);
+    interceptWorker(t, fixture, phase);
+
+    await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error instanceof DocumentIdentityError, phase.endsWith("identity-and-unlock"));
+      assert.equal(error instanceof DocumentCleanupError, false);
+      assert.equal("code" in error && error.code, "EPERM");
+      assert.match(error.message, /^injected pre-rename failure/);
+      if (phase === "nested-identity-and-unlock") {
+        assert.match(error.message, /underlying identity check/);
+      } else {
+        assert.equal(error.message.length, 2048);
+      }
+
+      assert.ok(error.cause instanceof Error);
+      assert.equal(error.cause.message, "injected lock release failure");
+      assert.equal("code" in error.cause && error.cause.code, "EIO");
+
+      return true;
+    });
+
+    assert.deepEqual(await storageSnapshot(directory), before);
+    const remaining = await fs.readdir(path.join(fixture.home, "documents", ".trash"));
+    assert.equal(remaining.length, 1);
+    assert.match(remaining[0], /^\.delete-.*\.lock$/);
+  });
+}
+
+for (const phase of ["lock-write-and-recheck", "rename-before-unlock", "rename-and-recheck", "rename-denied"]) {
+  test(`public deletion preserves the denial across storage revalidation during ${phase}`, async (t) => {
+    const fixture = await workerFixture(t);
+    const deleter = await createDocumentDeleter(fixture);
+    const directory = path.join(fixture.home, "documents", fixture.metadata.id);
+    const before = await storageSnapshot(directory);
+    const hasFailedUnlock = phase === "lock-write-and-recheck" || phase === "rename-before-unlock";
+    interceptWorker(t, fixture, phase);
+
+    await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error instanceof DocumentCleanupError, false);
+
+      // Only a failed recheck maps this denial to an HTTP identity conflict.
+      const hasConflict = phase !== "rename-denied";
+      assert.equal(error instanceof DocumentIdentityError, hasConflict);
+      const denial = hasConflict ? error.cause : error;
+      assert.ok(denial instanceof Error);
+      assert.equal("code" in denial && denial.code, "EPERM");
+      assert.match(denial.message, /^injected pre-rename failure/);
+      assert.equal(denial.message.length, 2048);
+
+      if (hasConflict) {
+        assert.match(error.message, /injected persistent identity failure/);
+      }
+
+      if (hasFailedUnlock) {
+        assert.ok(denial.cause instanceof DocumentIdentityError);
+      } else {
+        assert.equal(denial.cause, undefined);
+      }
+
+      return true;
+    });
+
+    assert.deepEqual(await storageSnapshot(directory), before);
+    const remaining = await fs.readdir(path.join(fixture.home, "documents", ".trash"));
+
+    if (hasFailedUnlock) {
+      assert.equal(remaining.length, 1);
+      assert.match(remaining[0], /^\.delete-.*\.lock$/);
+    } else {
+      assert.deepEqual(remaining, []);
+    }
+  });
+}
+
+for (const phase of ["before-commit", "missing-before-unlock", "after-commit"]) {
+  test(`an unverifiable unlock retains the lock and reports failure ${phase}`, async (t) => {
+    const fixture = await workerFixture(t);
+    const deleter = await createDocumentDeleter(fixture);
+    const committed = phase === "after-commit";
+    interceptWorker(t, fixture, phase);
+
+    await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+      assert.ok(error instanceof Error);
+
+      if (committed) {
+        assert.ok(error instanceof DocumentCleanupError);
+        assert.deepEqual(error.metadata, fixture.metadata);
+      } else {
+        assert.equal(error instanceof DocumentCleanupError, false);
+        assert.equal("code" in error && error.code, phase === "missing-before-unlock" ? "ENOENT" : "EPERM");
+      }
+
+      assert.ok(error.cause instanceof DocumentIdentityError);
+      const fault = error.cause.cause;
+      assert.ok(fault instanceof Error);
+      assert.equal(fault.message, "injected unlock identity failure");
+      assert.equal("code" in fault && fault.code, "EIO");
+
+      return true;
+    });
+
+    const documents = path.join(fixture.home, "documents");
+    assert.equal(await exists(path.join(documents, fixture.metadata.id)), phase === "before-commit");
+    assert.equal(await exists(fixture.movedHome), phase === "missing-before-unlock");
+    const remaining = await fs.readdir(path.join(documents, ".trash"));
+    assert.equal(remaining.length, 1);
+    assert.match(remaining[0], /^\.delete-.*\.lock$/);
+  });
+}
+
+test("a lock write failure survives descriptor close failure across IPC", async (t) => {
+  const fixture = await workerFixture(t);
+  const deleter = await createDocumentDeleter(fixture);
+  interceptWorker(t, fixture, "lock-write-and-close");
+
+  await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal("code" in error && error.code, "EPERM");
+    assert.ok(error.cause instanceof Error);
+    assert.equal(error.cause.message, "injected close failure");
+    assert.equal("code" in error.cause && error.cause.code, "EIO");
+
+    return true;
+  });
+
+  assert.ok(await exists(path.join(fixture.home, "documents", fixture.metadata.id)));
   assert.deepEqual(await fs.readdir(path.join(fixture.home, "documents", ".trash")), []);
 });
 
@@ -108,6 +280,34 @@ test("partial purge errors survive IPC with metadata, cause, and the committed l
   });
   const trash = path.join(fixture.home, "documents", ".trash");
   const quarantines = await fs.readdir(trash);
+  assert.equal(quarantines.length, 1);
+  assert.deepEqual(await fs.readdir(path.join(trash, quarantines[0])), ["metadata.json"]);
+  assert.equal(await exists(path.join(fixture.home, "documents", fixture.metadata.id)), false);
+});
+
+test("a failed purge and unlock retain both causes and committed metadata across IPC", async (t) => {
+  const fixture = await workerFixture(t);
+  const deleter = await createDocumentDeleter(fixture);
+  interceptWorker(t, fixture, "purge-and-unlock");
+
+  await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+    assert.ok(error instanceof DocumentCleanupError);
+    assert.deepEqual(error.metadata, fixture.metadata);
+    const purge = error.cause;
+    assert.ok(purge instanceof Error);
+    assert.equal(purge.message, "injected purge failure");
+    assert.equal("code" in purge && purge.code, "EIO");
+    assert.ok(purge.cause instanceof Error);
+    assert.equal(purge.cause.message, "injected lock release failure");
+    assert.equal("code" in purge.cause && purge.cause.code, "EACCES");
+
+    return true;
+  });
+
+  const trash = path.join(fixture.home, "documents", ".trash");
+  const remaining = await fs.readdir(trash);
+  const quarantines = remaining.filter((name) => !name.startsWith(".delete-"));
+  assert.equal(remaining.length, 2);
   assert.equal(quarantines.length, 1);
   assert.deepEqual(await fs.readdir(path.join(trash, quarantines[0])), ["metadata.json"]);
   assert.equal(await exists(path.join(fixture.home, "documents", fixture.metadata.id)), false);
@@ -210,28 +410,84 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
       observation.moved = true;
       observation.before = await snapshot(config.home);
     };
+    const failBeforeRename = () => {
+      const { DocumentIdentityError } = require(path.join(path.dirname(process.argv[1]), "document-deletion-protocol.js"));
+      const Failure = config.phase.endsWith("identity-and-unlock") ? DocumentIdentityError : Error;
+      const failure = config.phase === "nested-identity-and-unlock"
+        ? new Failure("injected pre-rename failure", { cause: new Error("underlying identity check") })
+        : new Failure("injected pre-rename failure" + ".".repeat(3000));
+      throw Object.assign(failure, { code: "EPERM" });
+    };
+    let identityReadsUntilFault = 0;
+    let hasPersistentIdentityFailure = false;
     fs.open = async (...args) => {
       if (args[1] === "wx") checkRelative(args[0]);
-      return originalOpen(...args);
+      if (hasPersistentIdentityFailure && path.basename(args[0]) === "instance-id") {
+        throw Object.assign(new Error("injected persistent identity failure"), { code: "EIO" });
+      }
+      if (identityReadsUntilFault > 0 && path.basename(args[0]) === "instance-id" && --identityReadsUntilFault === 0) {
+        throw Object.assign(new Error("injected unlock identity failure"), { code: "EIO" });
+      }
+      if (config.phase === "inspection-and-unlock" && path.basename(args[0]) === "metadata.json") failBeforeRename();
+      const file = await originalOpen(...args);
+      if (config.phase === "lock-write-and-recheck" && args[1] === "wx") {
+        file.writeFile = () => {
+          hasPersistentIdentityFailure = true;
+          failBeforeRename();
+        };
+      }
+      if (config.phase === "lock-write-and-unlock" && args[1] === "wx") file.writeFile = failBeforeRename;
+      if (config.phase === "lock-write-and-close" && args[1] === "wx") {
+        file.writeFile = failBeforeRename;
+        const close = file.close.bind(file);
+        file.close = async () => {
+          await close();
+          throw Object.assign(new Error("injected close failure"), { code: "EIO" });
+        };
+      }
+      return file;
     };
     fs.rename = async (...args) => {
       checkRelative(args[0]); checkRelative(args[1]);
+      if (config.phase === "rename-before-unlock") {
+        hasPersistentIdentityFailure = true;
+        failBeforeRename();
+      }
+      if (config.phase === "missing-before-unlock") {
+        // A missing source can be reconciled only if the lock was released.
+        await originalRename(args[0], config.movedHome);
+        identityReadsUntilFault = 1;
+        throw Object.assign(new Error("injected missing document"), { code: "ENOENT" });
+      }
+      if (config.phase === "before-commit") {
+        identityReadsUntilFault = 1;
+        failBeforeRename();
+      }
+      if (config.phase === "rename-and-recheck" || config.phase === "rename-denied") failBeforeRename();
+      if (config.phase === "rename-and-unlock" || config.phase.endsWith("identity-and-unlock")) failBeforeRename();
       if (config.phase === "rename") await moveRoot();
       return originalRename(...args);
     };
     fs.rm = async (...args) => {
       checkRelative(args[0]);
       if (config.phase === "purge") await moveRoot();
-      if (config.phase === "purge-failure") {
+      if (config.phase === "purge-failure" || config.phase === "purge-and-unlock") {
         await originalRm(path.join(String(args[0]), "index.html"));
         throw Object.assign(new Error("injected purge failure"), { code: "EIO" });
       }
-      return originalRm(...args);
+      await originalRm(...args);
+      // The post-purge check must succeed before the unlock check fails once.
+      if (config.phase === "after-commit") identityReadsUntilFault = 2;
     };
     fs.unlink = async (...args) => {
       checkRelative(args[0]);
+      if (config.phase.endsWith("-and-unlock")) {
+        const code = config.phase === "purge-and-unlock" ? "EACCES" : "EIO";
+        throw Object.assign(new Error("injected lock release failure"), { code });
+      }
       if (config.phase === "unlink") await moveRoot();
-      return originalUnlink(...args);
+      await originalUnlink(...args);
+      if (config.phase === "rename-and-recheck") hasPersistentIdentityFailure = true;
     };
     process.send = (message, callback) => originalSend({ ...message, fixture: observation }, callback);
     runDocumentDeletionWorker().catch(error => { console.error(error); process.exitCode = 1; });
