@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "interrupted_by": null,
+  "failure": null,
+  "load_average_after": [
+    2.94,
+    3.15,
+    2.0
+  ],
+  "runner_peak_rss_kib_after": 22660,
+  "groups": {
+    "control/spawn-floor": {
+      "n": 2,
+      "min_ms": 0.7403109921142459,
+      "median_ms": 1.8787200096994638,
+      "max_ms": 3.017129027284682
+    },
+    "worker/0": {
+      "n": 1,
+      "min_ms": 2249.304619967006,
+      "median_ms": 2249.304619967006,
+      "max_ms": 2249.304619967006
+    },
+    "operation/worker/idle/0": {
+      "n": 2,
+      "min_ms": 1000.230438,
+      "median_ms": 1000.6412905,
+      "max_ms": 1001.0521429999999
+    },
+    "worker/100": {
+      "n": 1,
+      "min_ms": 4773.566359071992,
+      "median_ms": 4773.566359071992,
+      "max_ms": 4773.566359071992
+    },
+    "operation/worker/idle/100": {
+      "n": 2,
+      "min_ms": 1000.9519140000002,
+      "median_ms": 1001.4588515,
+      "max_ms": 1001.9657889999999
+    }
+  }
+}
