@@ -73,12 +73,71 @@ test("hub dropdown applies filters immediately and preserves query, history and 
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
 });
 
+test("hub Appearance closes when keyboard focus leaves in either direction", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  const appearance = page.locator(".library__bar details");
+  const summary = appearance.locator("summary");
+  await page.goto(`${origin}/?inbox=home&q=report`);
+
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    await summary.press("Enter");
+    assert(await appearance.evaluate((menu) => menu.open));
+
+    for (const selector of [".search__clear", ".search__button"]) {
+      await page.keyboard.press("Shift+Tab");
+      const visibleFocus = await page.locator(selector).evaluate((control) => {
+        const bounds = control.getBoundingClientRect();
+        const center = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+
+        return document.activeElement === control && control.contains(center);
+      });
+      assert(visibleFocus, `Appearance obscured ${selector} at ${width}px`);
+      assert.equal(await appearance.evaluate((menu) => menu.open), false);
+    }
+
+    await summary.press("Enter");
+    await page.keyboard.press("Tab");
+    assert(await appearance.locator("input:checked").evaluate((radio) => radio === document.activeElement));
+    await page.keyboard.press("Tab");
+    assert(await page.locator(".doc__title").evaluate((link) => link === document.activeElement));
+    assert.equal(await appearance.evaluate((menu) => menu.open), false);
+  }
+});
+
+test("hub filter submission leaves no stale focus target on the search form", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  await page.goto(origin);
+  const form = page.getByRole("search");
+  const originalAction = await form.evaluate((element) => element.action);
+
+  // Keep the document alive as it would be when restored from the back/forward cache.
+  await form.evaluate((element) => element.addEventListener("submit", (event) => event.preventDefault(), { once: true }));
+  await page.locator("#inbox-filter").selectOption("home");
+  assert.equal(await form.evaluate((element) => element.action), originalAction);
+
+  const search = page.getByRole("searchbox");
+  await search.fill("report");
+  await waitForReload(page, () => search.press("Enter"));
+  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+  assert.equal(new URL(page.url()).hash, "");
+
+  // Playwright disables the back/forward cache by default. Exercise its restore event too.
+  await search.fill("draft");
+  await page.locator("#inbox-filter").evaluate((select) => {
+    select.value = "office";
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+});
+
 test("hub GET search works with JavaScript disabled through Search and Enter", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
   const inbox = page.getByRole("combobox", { name: "Inbox", exact: true });
   const search = page.getByRole("searchbox", { name: "Search documents" });
 
   await page.goto(origin);
+  assert.equal(await search.getAttribute("aria-keyshortcuts"), null);
   await inbox.selectOption("home");
   await search.fill("report");
   assert.equal(await page.locator("[data-search-text]").count(), 3);
@@ -91,6 +150,153 @@ test("hub GET search works with JavaScript disabled through Search and Enter", {
   await inbox.selectOption("");
   await waitForReload(page, () => search.press("Enter"));
   await assertFilterResults(page, "", "report", ["home report", "office report"], "2 of 3 documents");
+});
+
+test("hub keyboard focus clears the wrapped header without JavaScript", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
+  const links = page.locator(".doc__title");
+
+  for (const width of [320, 390, 685]) {
+    await page.setViewportSize({ width, height: 420 });
+    await page.goto(origin);
+    assert.equal(await page.locator(".appearance-control").isVisible(), false);
+    await links.last().focus();
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+
+    const layout = await page.evaluate(() => ({
+      scrollY,
+      padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop),
+      header: document.querySelector(".library__bar").getBoundingClientRect().height,
+    }));
+    assert(layout.scrollY > 0, "The fixture must scroll beneath the sticky bar");
+    assert(layout.padding >= layout.header, `Sticky header exceeds scroll padding at ${width}px`);
+
+    for (let index = 0; index < 4; index += 1) {
+      await page.keyboard.press("Shift+Tab");
+      const visible = await page.evaluate(() => {
+        const focused = document.activeElement.getBoundingClientRect();
+        const bar = document.querySelector(".library__bar").getBoundingClientRect();
+
+        return focused.top >= bar.bottom && focused.bottom <= innerHeight;
+      });
+      assert(visible, `Sticky header obscured reverse keyboard navigation at ${width}px`);
+    }
+
+    assert(await links.first().evaluate((link) => link === document.activeElement));
+  }
+});
+
+test("short hub viewports let the wrapped search bar scroll away", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  await page.goto(origin);
+
+  for (const width of [390, 685]) {
+    await page.setViewportSize({ width, height: 360 });
+    await page.locator(".doc__title").last().focus();
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    const layout = await page.evaluate(() => ({
+      top: document.querySelector(".library__bar").getBoundingClientRect().top,
+      padding: getComputedStyle(document.documentElement).scrollPaddingTop,
+    }));
+    assert(layout.top < 0, `The wrapped header stayed pinned at ${width}px`);
+    assert.equal(layout.padding, "0px");
+
+    await page.keyboard.press("/");
+    assert(await page.getByRole("searchbox").evaluate((input) =>
+      input === document.activeElement && input.getBoundingClientRect().top >= 0,
+    ));
+  }
+});
+
+test("the hub publish command fits a maximum-length inbox without automatic sizing", { timeout: 30_000 }, async (t) => {
+  const name = "a".repeat(63);
+  const { page, origin } = await createFilterFixture(t, {}, name);
+  await page.goto(`${origin}/?inbox=${name}`);
+  const command = page.getByRole("textbox", { name: "Publish command" });
+  const expected = `html-inbox publish ./document.html --inbox ${name} --title "My document" --type report`;
+
+  // Exercise the rows fallback on browsers that support field-sizing too.
+  await command.evaluate((element) => element.style.setProperty("field-sizing", "fixed"));
+
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    const fits = await command.evaluate((element) =>
+      element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight);
+    assert(fits, `Publish command is clipped at ${width}px`);
+
+    await page.locator(".library__bar summary").focus();
+    await page.keyboard.press("Tab");
+    assert(await command.evaluate((element) => element === document.activeElement));
+    assert.equal(await command.evaluate((element) => element.value.slice(element.selectionStart, element.selectionEnd)), expected);
+  }
+});
+
+test("hub keyboard search and clear preserve the selected inbox on a narrow screen", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t, { viewport: { width: 390, height: 700 } });
+  const inbox = page.getByRole("combobox", { name: "Inbox", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search documents" });
+  await page.goto(`${origin}/?inbox=home&q=report`);
+  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+  const clearUrl = await page.locator(".search__clear").evaluate((link) => link.href);
+  assert.equal(await search.getAttribute("aria-keyshortcuts"), "/");
+
+  for (const width of [320, 513, 685, 768, 930, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    const inputWidth = await search.evaluate((element) => element.getBoundingClientRect().width);
+    assert(inputWidth >= 120, `Search field is only ${inputWidth}px wide at ${width}px`);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+
+  await page.keyboard.press("/");
+  assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+  assert.deepEqual(await search.evaluate((element) => [element.selectionStart, element.selectionEnd]), [0, 6]);
+  const result = page.getByRole("link", { name: /^home report/ });
+  await search.press("ArrowDown");
+  assert.equal(await result.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await result.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+
+  await waitForReload(page, () => search.press("Escape"));
+  await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
+  assert.equal(page.url(), clearUrl);
+  assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+  await inbox.focus();
+  await inbox.press("/");
+  assert.equal(await inbox.evaluate((element) => element === document.activeElement), true, "search shortcuts must not steal combobox focus");
+
+  const query = "x".repeat(200);
+  await search.fill(query);
+  await waitForReload(page, () => search.press("Enter"));
+  await assertFilterResults(page, "home", query, [], "0 of 2 documents");
+  const empty = page.locator(".empty-state");
+  assert.match(await empty.innerText(), /Nothing matches/);
+  const description = await inbox.evaluate((element) => element.getAttribute("aria-describedby")
+    .split(/\s+/).map((id) => document.getElementById(id).textContent).join(" "));
+  assert.match(description, /0 of 2 documents/);
+  assert.match(description, /No matching documents in home\./);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert(await empty.evaluate((element) => element.getBoundingClientRect().right <= innerWidth));
+  await search.press("ArrowDown");
+  assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+
+  const clear = page.getByRole("link", { name: "Clear search", exact: true });
+  assert.equal(await clear.getAttribute("href"), "/?inbox=home#document-search");
+  await waitForReload(page, () => clear.click());
+  await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
+  assert(await search.evaluate((element) => element === document.activeElement));
+
+  const row = page.locator(".doc").filter({ has: page.getByRole("link", { name: /^home report/ }) });
+  await row.locator(".doc__actions > summary").click();
+  await row.getByRole("button", { name: "Delete home report", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete document?", exact: true });
+  await dialog.waitFor();
+  await page.keyboard.press("/");
+  assert.equal(await dialog.evaluate((element) => element.contains(document.activeElement)), true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
 });
 
 async function waitForReload(page, change) {
@@ -112,7 +318,7 @@ async function assertFilterResults(page, inbox, query, titles, count) {
   assert.equal(await page.locator("[data-document-count]").textContent(), count);
 }
 
-async function createFilterFixture(t, contextOptions = {}) {
+async function createFilterFixture(t, contextOptions = {}, emptyInbox = "scratch") {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-filter-browser-")));
   let browser;
   let hub;
@@ -123,7 +329,7 @@ async function createFilterFixture(t, contextOptions = {}) {
   });
 
   const sources = [];
-  for (const name of ["home", "office", "scratch"]) {
+  for (const name of ["home", "office", emptyInbox]) {
     const home = path.join(root, name);
     const instanceId = await getInboxInstanceId(home);
     const backend = new LocalDocumentBackend(home);

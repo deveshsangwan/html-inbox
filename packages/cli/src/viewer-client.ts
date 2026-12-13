@@ -122,7 +122,7 @@ export function initializeViewer(): void {
       });
     }
 
-    document.addEventListener("click", (event) => {
+    const closeOutsideMenus = (event: Event) => {
       const target = event.target;
 
       if (!(target instanceof Node)) {
@@ -130,11 +130,13 @@ export function initializeViewer(): void {
       }
 
       menus.forEach((menu) => {
-        if (!menu.contains(target)) {
+        if (menu.open && !menu.contains(target)) {
           menu.open = false;
         }
       });
-    });
+    };
+
+    document.addEventListener("click", closeOutsideMenus);
 
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || document.querySelector("[data-copy-dialog][open]")) {
@@ -164,23 +166,166 @@ export function initializeViewer(): void {
         }
       });
 
-    const inboxFilter = document.querySelector("#inbox-filter");
+    const input = document.querySelector<HTMLInputElement>("#document-search");
 
-    if (inboxFilter instanceof HTMLSelectElement && inboxFilter.form) {
-      const form = inboxFilter.form;
+    if (!input?.form) {
+      return;
+    }
 
-      inboxFilter.addEventListener("change", () => {
-        // Native fragment navigation keeps keyboard focus on the filter after the GET.
-        const action = new URL(form.action);
-        action.hash = inboxFilter.id;
-        form.action = action.href;
-        form.requestSubmit();
+    document.addEventListener("focusin", closeOutsideMenus);
+    initializeLibrary(input, input.form);
+  };
+
+  function initializeLibrary(input: HTMLInputElement, searchForm: HTMLFormElement) {
+    const libraryBar = document.querySelector(".library__bar");
+    const appearance = libraryBar?.querySelector<HTMLDetailsElement>("[data-viewer-menu]");
+
+    if (appearance) {
+      appearance.hidden = false;
+    }
+
+    if (libraryBar && typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => {
+        const padding = libraryBar.getBoundingClientRect().height + 8;
+        root.style.setProperty("--library-bar-height", `${padding}px`);
+      }).observe(libraryBar);
+    }
+
+    const publishCommand = document.querySelector<HTMLTextAreaElement>(".publish-command");
+
+    if (publishCommand) {
+      publishCommand.addEventListener("mousedown", (event) => {
+        // A click inside an existing selection otherwise collapses it on mouseup.
+        if (event.button === 0) {
+          event.preventDefault();
+        }
+      });
+      publishCommand.addEventListener("focus", () => publishCommand.select());
+      publishCommand.addEventListener("keyup", (event) => {
+        // WebKit collapses the selection after focus during Tab navigation.
+        if (event.key === "Tab" && publishCommand.selectionStart === publishCommand.selectionEnd) {
+          publishCommand.select();
+        }
+      });
+      publishCommand.addEventListener("click", () => {
+        publishCommand.focus({ preventScroll: true });
+        publishCommand.select();
       });
     }
 
-    const searchForm = document.querySelector("[data-client-search]");
-    if (searchForm instanceof HTMLFormElement) {
-      const input = searchForm.querySelector('input[name="q"]');
+    initializeKeyboardNavigation(input);
+    initializeSearch(input, searchForm, publishCommand);
+  }
+
+  function initializeKeyboardNavigation(input: HTMLInputElement) {
+    input.setAttribute("aria-keyshortcuts", "/");
+
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+
+      const target = event.target;
+
+      if (event.key === "/") {
+        if (
+          !(target instanceof HTMLElement) || target.isContentEditable ||
+          target.matches("input, textarea, select") || document.querySelector("dialog[open]")
+        ) {
+          return;
+        }
+
+        event.preventDefault();
+        input.focus();
+        input.select();
+
+        return;
+      }
+
+      if (event.shiftKey || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) {
+        return;
+      }
+
+      if (target === input && event.key === "ArrowUp") {
+        return;
+      }
+
+      if (target !== input && !(target instanceof HTMLAnchorElement && target.matches(".doc__title"))) {
+        return;
+      }
+
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".doc:not([hidden]) > .doc__title"));
+
+      if (links.length === 0) {
+        return;
+      }
+
+      const index = target instanceof HTMLAnchorElement ? links.indexOf(target) : -1;
+      const next = event.key === "ArrowDown" ? links[index + 1] : links[index - 1] ?? input;
+
+      if (!next) {
+        return;
+      }
+
+      event.preventDefault();
+      next.focus();
+    });
+  }
+
+  function initializeSearch(
+    input: HTMLInputElement,
+    searchForm: HTMLFormElement,
+    publishCommand: HTMLTextAreaElement | null,
+  ) {
+    const isStatic = searchForm.hasAttribute("data-client-search");
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
+        return;
+      }
+
+      if (!input.value && !input.defaultValue) {
+        return;
+      }
+
+      event.preventDefault();
+      input.value = "";
+
+      if (isStatic) {
+        searchForm.requestSubmit();
+      } else if (input.defaultValue) {
+        // Use the same inbox and focus destination as the visible Clear link.
+        searchForm.querySelector<HTMLAnchorElement>(".search__clear")?.click();
+      }
+    });
+
+    const inboxFilter = document.querySelector("#inbox-filter");
+
+    if (inboxFilter instanceof HTMLSelectElement) {
+      inboxFilter.addEventListener("change", () => {
+        const originalAction = searchForm.action;
+        const action = new URL(originalAction);
+        action.hash = inboxFilter.id;
+        searchForm.action = action.href;
+
+        try {
+          searchForm.requestSubmit();
+        } finally {
+          // History navigation can restore this same form for the next search.
+          searchForm.action = originalAction;
+        }
+      });
+    }
+
+    if (!isStatic) {
+      window.addEventListener("pageshow", (event) => {
+        // A cached form can still contain the choices that led to the next page.
+        if (event.persisted) {
+          searchForm.reset();
+        }
+      });
+    } else {
+      const publishState = publishCommand?.closest<HTMLElement>(".empty-state");
       const rows = Array.from(
         document.querySelectorAll<HTMLElement>("[data-search-text]"),
       );
@@ -189,6 +334,8 @@ export function initializeViewer(): void {
       const clear = searchForm.querySelector<HTMLElement>(
         "[data-search-clear]",
       );
+      const emptyQuery = document.querySelector("[data-client-empty-query]");
+      const emptyClear = document.querySelector("[data-empty-clear]");
       const submit = searchForm.querySelector<HTMLElement>(
         "[data-search-submit]",
       );
@@ -209,14 +356,24 @@ export function initializeViewer(): void {
             ? visible + " of " + total + " documents"
             : total + (total === 1 ? " document" : " documents");
         }
+        if (publishState) publishState.hidden = Boolean(query);
         if (empty) empty.hidden = !query || visible > 0;
+        if (emptyQuery) emptyQuery.textContent = value.trim().slice(0, 200);
         if (clear) clear.hidden = !query;
       };
 
-      const initialQuery =
-        new URL(window.location.href).searchParams.get("q") || "";
-      if (input instanceof HTMLInputElement) input.value = initialQuery;
-      applySearch(initialQuery);
+      const restoreSearch = () => {
+        input.value = new URL(window.location.href).searchParams.get("q") ?? "";
+        applySearch(input.value);
+      };
+
+      restoreSearch();
+      window.addEventListener("popstate", restoreSearch);
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+          restoreSearch();
+        }
+      });
 
       const commit = (value: string) => {
         const url = new URL(window.location.href);
@@ -225,25 +382,26 @@ export function initializeViewer(): void {
         else url.searchParams.delete("q");
         window.history.replaceState(null, "", url);
         applySearch(value);
+        window.scrollTo(0, 0);
       };
 
       searchForm.addEventListener("submit", (event) => {
         event.preventDefault();
-        commit(input instanceof HTMLInputElement ? input.value : "");
+        commit(input.value);
       });
-      if (input instanceof HTMLInputElement) {
-        input.addEventListener("input", () => commit(input.value));
-      }
-      if (clear) {
-        clear.addEventListener("click", (event) => {
-          event.preventDefault();
-          if (input instanceof HTMLInputElement) input.value = "";
-          commit("");
-          if (input instanceof HTMLInputElement) input.focus();
-        });
-      }
+      input.addEventListener("input", () => commit(input.value));
+
+      const clearSearch = (event: Event) => {
+        event.preventDefault();
+        input.value = "";
+        input.focus();
+        commit("");
+      };
+
+      clear?.addEventListener("click", clearSearch);
+      emptyClear?.addEventListener("click", clearSearch);
     }
-  };
+  }
 
   media.addEventListener("change", () => {
     if (mode === "system") applyMode(mode);

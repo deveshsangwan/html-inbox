@@ -63,6 +63,9 @@ function renderLibrary(
 ): string {
   const basePath = options.basePath ?? "";
   const homePath = options.homePath ?? (basePath ? `${basePath}/` : "/");
+  const inboxPath = hub?.inbox ? `/?inbox=${encodeURIComponent(hub.inbox)}` : homePath;
+  const clearPath = `${inboxPath}#document-search`;
+
   query = query.trim().slice(0, 200);
   const normalizedQuery = query.toLowerCase();
   const documents = normalizedQuery
@@ -76,7 +79,27 @@ function renderLibrary(
   const selectedInbox = hub?.sources.find((source) => source.name === hub.inbox);
   const hasUnavailableInboxes = hub?.sources.some((source) =>
     !source.available && (!hub.inbox || source.name === hub.inbox)) ?? false;
+  const hasNoReadableDocuments = hasUnavailableInboxes && allDocuments.length === 0;
   const publishInbox = selectedInbox ?? hub?.sources[0];
+
+  const renderEmptyDescription = () => {
+    if (hasNoReadableDocuments) {
+      return "Retry when the selected inboxes are available.";
+    }
+
+    if (hasUnavailableInboxes) {
+      return `Nothing matches "${escapeHtml(query)}" in the available inboxes. Try another search or retry when all inboxes are available.`;
+    }
+
+    if (query) {
+      return `Nothing matches "${escapeHtml(query)}". Try another title, type, or source file name.`;
+    }
+
+    return hub
+      ? "Publish an HTML file to a selected inbox. It will appear here with its title, type, and source file."
+      : "Publish an HTML file from the CLI. It will appear here with its title, type, and source file.";
+  };
+
   let emptyTitle = query ? "No matching documents" : "No documents yet";
 
   if (selectedInbox) {
@@ -85,7 +108,7 @@ function renderLibrary(
       : `No documents in ${selectedInbox.name}.`;
   }
 
-  if (hasUnavailableInboxes) {
+  if (hasNoReadableDocuments) {
     emptyTitle = "No readable documents";
   }
 
@@ -93,19 +116,13 @@ function renderLibrary(
     documents.length === 0
       ? `<section class="empty-state" aria-labelledby="empty-title">
           <h2 id="empty-title">${escapeHtml(emptyTitle)}</h2>
-          <p>${
-            query
-              ? "Try another title, type, or source file name."
-              : hasUnavailableInboxes
-                ? "Retry when the selected inboxes are available."
-                : hub
-                  ? "Publish an HTML file to a selected inbox. It will appear here with its title, type, and source file."
-                  : "Publish an HTML file from the CLI. It will appear here with its title, type, and source file."
-          }</p>
+          <p>${renderEmptyDescription()}</p>
           ${
-            query || hasUnavailableInboxes
-              ? ""
-              : `<code>html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</code>`
+            query
+              ? `<a class="empty-state__action" href="${clearPath}">Clear search</a>`
+              : hasUnavailableInboxes
+                ? ""
+                : `<textarea class="publish-command" aria-label="Publish command" readonly rows="${publishInbox ? 7 : 4}" spellcheck="false">html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</textarea>`
           }
         </section>`
       : `<ol class="document-list" aria-label="Published documents">${documents
@@ -135,7 +152,7 @@ function renderLibrary(
       <header class="library__bar">
         ${renderBrand(homePath)}
         <h1 class="library__title">${escapeHtml(options.inboxName ?? "Inbox")}</h1>
-        <form class="search" role="search" method="get" action="${homePath}" ${options.clientSearch ? "data-client-search" : ""}>
+        <form class="search" role="search" method="get" action="${homePath}" autocomplete="off" ${options.clientSearch ? "data-client-search" : ""}>
           <label class="visually-hidden" for="document-search">Search documents</label>
           <div class="search__control">
             ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200">
@@ -146,17 +163,17 @@ function renderLibrary(
                     query ? "" : " hidden"
                   }>Clear</a>`
                 : query
-                  ? `<a class="search__clear" href="${hub?.inbox ? `/?inbox=${encodeURIComponent(hub.inbox)}` : homePath}">Clear</a>`
+                  ? `<a class="search__clear" href="${clearPath}">Clear</a>`
                   : ""
             }
           </div>
         </form>
         ${renderAppearanceMenu()}
       </header>
-      ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<p id="document-count" class="document-count" aria-live="polite" data-document-count>${countLabel}</p>
+      ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count>${countLabel}</p>
       ${
-        options.clientSearch && allDocuments.length > 0
-          ? '<section class="empty-state" aria-labelledby="client-empty-title" data-client-empty hidden><h2 id="client-empty-title">No matching documents</h2><p>Try another title, type, or source file name.</p></section>'
+        options.clientSearch
+          ? '<section class="empty-state" aria-labelledby="client-empty-title" data-client-empty hidden><h2 id="client-empty-title">No matching documents</h2><p>Nothing matches "<span data-client-empty-query></span>". Try another title, type, or source file name.</p><button class="empty-state__action" type="button" data-empty-clear>Clear search</button></section>'
           : ""
       }
       ${documentContent}
@@ -186,7 +203,10 @@ export function renderDocumentShell(
     `<main class="document-view" id="main-content">
       <header class="reader__bar">
         <a class="back-link toolbar-control" href="${homePath}" aria-label="Back to inbox" title="Back to inbox"><span aria-hidden="true">&#8592;</span><span class="back-link__text">Back to inbox</span></a>
-        <h1 class="document-title" title="${escapeHtml(metadata.title)}">${escapeHtml(metadata.title)}${renderOriginBadge(metadata)}</h1>
+        <div class="reader__heading">
+          <h1 class="document-title" title="${escapeHtml(metadata.title)}">${escapeHtml(metadata.title)}${renderOriginBadge(metadata)}</h1>
+          <span class="document-type">${escapeHtml(metadata.type)}</span>
+        </div>
         <button class="toolbar-control hide-frame" type="button" data-hide-frame>Hide frame</button>
         <details class="viewer-menu" data-viewer-menu>
           <summary class="toolbar-control" aria-label="Viewer options" title="Viewer options"><span aria-hidden="true">&#8943;</span></summary>
@@ -345,7 +365,7 @@ function renderBrand(homePath: string): string {
 }
 
 function renderAppearanceMenu(): string {
-  return `<details class="viewer-menu" data-viewer-menu>
+  return `<details class="viewer-menu" data-viewer-menu hidden>
     <summary class="toolbar-control appearance-control">Appearance</summary>
     <div class="viewer-menu__panel">${renderAppearanceOptions()}</div>
   </details>`;

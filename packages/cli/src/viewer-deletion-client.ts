@@ -126,6 +126,8 @@ export function initializeDocumentDeletion(): void {
         const restorePosition = () => window.requestAnimationFrame(() => {
           focus?.focus({ preventScroll: true });
           window.scrollTo(0, scrollPosition(receipt.scrollY));
+          // Row heights can change while the confirmation dialog is open.
+          next?.scrollIntoView({ block: "nearest" });
         });
 
         if (document.readyState === "complete") {
@@ -152,7 +154,13 @@ export function initializeDocumentDeletion(): void {
       event.preventDefault();
       closeDialog();
     });
-    dialog.addEventListener("close", () => restoreFocus?.focus({ preventScroll: true }));
+    dialog.addEventListener("close", () => {
+      restoreFocus?.focus({ preventScroll: true });
+
+      if (!isReader) {
+        restoreFocus?.scrollIntoView({ block: "nearest" });
+      }
+    });
     cancel.addEventListener("click", closeDialog);
 
     document.querySelectorAll<HTMLButtonElement>("[data-delete-document]").forEach((button) => {

@@ -234,14 +234,18 @@ test("list removal waits for the response, blocks dismissal and submits only onc
   await assertFocused(page.getByRole("link", { name: "Keep this note", exact: true }));
 });
 
+async function publishLongList(backend) {
+  const documents = [];
+
+  for (let index = 0; index < 26; index += 1) {
+    documents.push(await publishBrowserDocument(backend, `Report ${index}`, `report-${index}.html`, "<!doctype html><html><body>Report</body></html>"));
+  }
+
+  return documents;
+}
+
 test("list deletion restores the next document and scroll position after reloading", { timeout: 30_000 }, async (t) => {
-  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {
-    const documents = [];
-    for (let index = 0; index < 26; index += 1) {
-      documents.push(await publishBrowserDocument(backend, `Report ${index}`, `report-${index}.html`, "<!doctype html><html><body>Report</body></html>"));
-    }
-    return documents;
-  });
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", publishLongList);
   await page.setViewportSize({ width: 900, height: 500 });
   await page.goto(inboxUrl);
   const row = page.locator(".doc").nth(15);
@@ -253,6 +257,35 @@ test("list deletion restores the next document and scroll position after reloadi
   await assertFocused(page.locator(`.doc__title[href="${nextPath}"]`));
   await page.waitForFunction((expected) => scrollY === expected, initialScroll);
 });
+
+for (const action of ["confirm", "cancel"]) {
+  test(`list deletion keeps restored focus visible after a layout change on ${action}`, { timeout: 30_000 }, async (t) => {
+    const { page, inboxUrl } = await createBrowserFixture(t, "local", publishLongList);
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.goto(inboxUrl);
+    const row = page.locator(".doc").nth(10);
+    const nextPath = await page.locator(".doc__title").nth(11).getAttribute("href");
+    await row.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await openRowDeletion(row);
+    await page.setViewportSize({ width: 1280, height: 500 });
+
+    if (action === "confirm") {
+      await confirmDeletion(page, inboxUrl);
+    } else {
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    }
+
+    const target = action === "confirm" ? page.locator(`.doc__title[href="${nextPath}"]`) : row.locator("summary");
+    await assertFocused(target);
+    assert(await target.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const header = document.querySelector(".library__bar").getBoundingClientRect();
+
+      return bounds.top >= header.bottom && bounds.bottom <= innerHeight;
+    }), "Restored focus must stay below the header and inside the viewport");
+  });
+}
 
 for (const outcome of ["absent", "cleanup", "expired", "changed", "unknown", "lost"]) {
   test(`reader deletion reports ${outcome} without inventing the document state`, { timeout: 30_000 }, async (t) => {
