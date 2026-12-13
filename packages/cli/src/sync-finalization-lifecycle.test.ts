@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import platformTest, { type TestContext } from "node:test";
 import { createSyncIngestionServer } from "./sync-http-server";
+import { latch } from "./sync-attempt-lifetime-fixtures";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 import { acquireSyncOwnership, readSyncOwnership } from "./sync-files";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
@@ -334,7 +335,14 @@ for (const mode of ["calibration", "viewer", "status"] as const) {
     const viewer = await f.rememberViewer(source);
     assert.equal(viewer.state, "running");
     assert.equal(viewer.pid, preparedViewer.pid);
-    t.diagnostic(JSON.stringify({ mode, actionAt, responseClosedAt, signalAbortedAt, deadlineAt, remainingAfterCli: deadlineAt - Date.now() }));
+    const cancellation = Array.from(
+      completed.stderr.matchAll(/^finalization-phase (cancelling|cancelled|cancel-inactive|cancel-expired|cancel-failed) (\d+) \d+$/gm),
+      ([, phase, at]) => ({ phase, sinceActionMs: Number(at) - actionAt }),
+    );
+    t.diagnostic(JSON.stringify({
+      mode, actionAt, responseClosedAt, signalAbortedAt, deadlineAt, remainingAfterCli: deadlineAt - Date.now(),
+      cliExit: completed.code, cliSignal: completed.signal, cancellation, tickets: sourceWorker.status().tickets.map((ticket) => ticket.state),
+    }));
     await waitUntil("held response closes from cancellation", async () => responseClosed, Boolean, 500);
     assert.equal(signal.aborted, true);
     assert.equal(starts, 1);
@@ -404,6 +412,8 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       if (String(args[0]).startsWith(`${f.root}/`)) handles.push(file);
       return file;
     });
+    const completionHeld = latch();
+    const acknowledgementHeld = latch();
     let completion: SyncRequestOptions | undefined;
     let starts = 0;
     let holds = 0;
@@ -426,6 +436,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
           holds += 1;
           response.once("close", () => { responseClosed = true; });
           releaseResponse = () => { releaseResponse = () => {}; end(...values); };
+          completionHeld.release();
           return response;
         }
         return end(...values);
@@ -451,6 +462,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
           acknowledgementHolds += 1;
           response.once("close", () => { acknowledgementClosed = true; });
           releaseAcknowledgement = () => { releaseAcknowledgement = () => {}; if (!response.destroyed) end(...values); };
+          acknowledgementHeld.release();
           return response;
         }
         return end(...values);
@@ -477,8 +489,14 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     const args = await f.publicationArgs(source, ["--wait-ms", "5000", "--json"]);
     const cli = f.launch(["ack", mode === "signal" ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
     try {
-      await waitUntil("actual run acknowledgement and HTTPS completion held", async () => [acknowledgementHolds, holds],
-        (value) => value[0] === 1 && value[1] === 1, 4000);
+      // Child startup precedes the delivery budget. The fixture's child timeout
+      // bounds this wait even if one of the two responses never arrives.
+      await Promise.race([
+        Promise.all([acknowledgementHeld.promise, completionHeld.promise]),
+        cli.completion.then(({ code, signal }) => {
+          throw new Error(`CLI exited before both responses were held: ${JSON.stringify({ code, signal })}`);
+        }),
+      ]);
     } catch (error) {
       const sourceStatus = sourceWorker.status();
       const destinationStatus = destinationWorker.status();
@@ -496,6 +514,8 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       throw error;
     }
 
+    assert.equal(acknowledgementHolds, 1);
+    assert.equal(holds, 1);
     assert.ok(acknowledgement);
     assert.equal(starts, 1);
     assert.ok(completion?.signal);
