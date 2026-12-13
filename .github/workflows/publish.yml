@@ -8,6 +8,17 @@ on:
         required: true
         type: string
 
+      # The neutral default fails the policy, so the operator must choose the tag deliberately.
+      tag:
+        description: "npm tag: latest before 1.0; node20 for 0.7 maintenance after 1.0"
+        required: true
+        default: choose
+        type: choice
+        options:
+          - choose
+          - latest
+          - node20
+
 permissions:
   contents: read
 
@@ -16,45 +27,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 30
+    outputs:
+      sha512: ${{ steps.smoke.outputs.sha512 }}
 
     steps:
       - name: Check out release
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org/
 
-      - name: Verify release version
+      # The policy reads npm latest itself and validates it before anything reaches GITHUB_OUTPUT.
+      - name: Verify release policy against npm latest
         id: release
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync, readFileSync } from "node:fs";
-          if (process.env.GITHUB_REF !== "refs/heads/main") {
-            throw new Error("Publish reviewed releases from the main branch");
-          }
-
-          const { version } = JSON.parse(readFileSync("packages/cli/package.json", "utf8"));
-          if (!/^\d+\.\d+\.\d+$/.test(version)) {
-            throw new Error("This workflow publishes stable semantic versions only");
-          }
-
-          if (process.env.EXPECTED_VERSION !== version) {
-            throw new Error(`Requested ${process.env.EXPECTED_VERSION} does not match package ${version}`);
-          }
-
-          appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
-          JS
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/release-policy.mjs
 
       - name: Enable Corepack
         run: corepack enable
@@ -73,50 +69,104 @@ jobs:
         run: npm pack --pack-destination ../..
 
       - name: Verify exact release artifact
+        id: smoke
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
-        run: node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"
+        run: |
+          archive="html-inbox-${RELEASE_VERSION}.tgz"
+          sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"
+          read -r digest _ < "$RUNNER_TEMP/release.sha512"
+          echo "sha512=$digest" >> "$GITHUB_OUTPUT"
+          node scripts/package-smoke.mjs "$archive"
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+
+      - name: Select the compatibility runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Smoke the same archive on Node 20
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
 
       - name: Upload verified artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: html-inbox-v${{ steps.release.outputs.version }}
           path: html-inbox-${{ steps.release.outputs.version }}.tgz
           if-no-files-found: error
 
+  # Only this fresh runner can request a publishing token. It installs no project dependencies.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check out the dispatched commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+
+      - name: Download the tested archive outside the checkout
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: html-inbox-v${{ inputs.version }}
+          path: ${{ runner.temp }}/download
+
+      - name: Recheck release policy against current npm latest
+        id: release
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/release-policy.mjs
+
       - name: Publish verified artifact with npm trusted publishing
+        id: upload
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
-        run: npm publish "./html-inbox-${RELEASE_VERSION}.tgz" --access public --registry=https://registry.npmjs.org/
-
-      - name: Verify published version
-        env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          EXPECTED_SHA512: ${{ needs.build.outputs.sha512 }}
         run: |
-          expected_integrity=$(node --input-type=module <<'JS'
-          import { createHash } from "node:crypto";
-          import { readFileSync } from "node:fs";
-          const archive = readFileSync(`html-inbox-${process.env.RELEASE_VERSION}.tgz`);
-          console.log(`sha512-${createHash("sha512").update(archive).digest("base64")}`);
-          JS
-          )
+          archive="html-inbox-${RELEASE_VERSION}.tgz"
+          if [[ ! "$EXPECTED_SHA512" =~ ^[0-9a-f]{128}$ ]]; then
+            echo "Missing or invalid build SHA-512. Refusing upload." >&2
+            exit 1
+          fi
 
-          for attempt in {1..20}; do
-            if published_integrity=$(npm view "html-inbox@${RELEASE_VERSION}" dist.integrity --prefer-online --registry=https://registry.npmjs.org/); then
-              if [ "$published_integrity" != "$expected_integrity" ]; then
-                echo "Published package integrity differs from the verified archive" >&2
-                exit 1
-              fi
+          cp -- "$RUNNER_TEMP/download/$archive" "$archive"
+          printf '%s  %s\n' "$EXPECTED_SHA512" "$archive" > "$RUNNER_TEMP/release.sha512"
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          tip=$(git rev-parse FETCH_HEAD)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "Branch $GITHUB_REF moved from $GITHUB_SHA to $tip. Refusing upload." >&2
+            exit 1
+          fi
 
-              echo "Verified html-inbox@${RELEASE_VERSION}: ${published_integrity}"
-              exit 0
-            fi
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+          echo "Archive $archive SHA-512 $EXPECTED_SHA512"
+          echo "If upload or verification fails, inspect html-inbox@${RELEASE_VERSION} and ${RELEASE_TAG} on npm before retrying publication."
+          echo "attempted=true" >> "$GITHUB_OUTPUT"
+          npm publish "./$archive" --ignore-scripts --fetch-retries=0 --access public --tag "$RELEASE_TAG" --registry=https://registry.npmjs.org/ --scope=
 
-            if [ "$attempt" -eq 20 ]; then
-              echo "Published version is still unavailable after 20 checks; inspect npm before retrying publication" >&2
-              exit 1
-            fi
-
-            echo "Waiting for npm to process the published package, check ${attempt}/20"
-            sleep 15
-          done
+      - name: Verify published version and tag
+        # A connection error can follow a successful upload. Preserve the failed step.
+        if: ${{ success() || (failure() && steps.upload.outputs.attempted == 'true') }}
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
+          node scripts/verify-published-release.mjs

@@ -3,9 +3,14 @@ import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { isCompatibilityMinorQualified } from "./release-policy.mjs";
 import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
+const compatibilityVersions = ["0.7.0", "0.7.12"];
+const acceptedCompatibilityVersions = isCompatibilityMinorQualified ? compatibilityVersions : [];
+const tooNewVersions = isCompatibilityMinorQualified ? ["0.8.0", "0.8.12"] : compatibilityVersions;
+
 const preservedEnvironmentNames = [
   "HOME", "USERPROFILE", "HTML_INBOX_HOME", "HTML_INBOX_NAME", "HTML_INBOX_CATALOG_HOME",
   "HTML_INBOX_PORT", "HTML_INBOX_TAILSCALE_COMMAND", "CLOUDFLARE_API_TOKEN",
@@ -19,7 +24,7 @@ const shells = process.platform === "win32"
 
 for (const shell of shells) {
   test(`${path.basename(shell)} selects once and reuses its prefix throughout an operation`, async (t) => {
-    for (const version of ["0.2.0", "0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", null]) {
+    for (const version of ["0.2.0", "0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", ...acceptedCompatibilityVersions, null]) {
       const fixture = await createExecutables(t, { version });
       const isPowerShell = /(?:pwsh|powershell)(?:\.exe)?$/.test(shell);
       const commands = "\ninbox publish report.html\ninbox viewer status\ninbox viewer stop\ninbox remote status\ninbox viewer service status\n";
@@ -37,7 +42,10 @@ for (const shell of shells) {
     }
   });
 
-  for (const version of ["0.2.0", "0.2.2", "0.3.0", "0.3.12", "0.4.0", "0.4.12", "0.5.0", "0.5.12", "0.6.0", "0.6.12", " 0.2.12\r\n", " 0.3.12\r\n", " 0.4.12\r\n", " 0.5.12\r\n", " 0.6.12\r\n"]) {
+  for (const version of [
+    "0.2.0", "0.2.2", "0.3.0", "0.3.12", "0.4.0", "0.4.12", "0.5.0", "0.5.12", "0.6.0", "0.6.12",
+    ...acceptedCompatibilityVersions, " 0.2.12\r\n", " 0.3.12\r\n", " 0.4.12\r\n", " 0.5.12\r\n", " 0.6.12\r\n",
+  ]) {
     test(`${path.basename(shell)} accepts installed ${JSON.stringify(version)} and preserves arguments/environment`, async (t) => {
       const fixture = await createExecutables(t, { version });
       const args = ["publish", "report&notes with spaces.html", "--title", 'R&D "results" %PATH% | $growth Résumé δ', "--type", "report", ""];
@@ -109,7 +117,7 @@ for (const shell of shells) {
   }
 
   for (const version of [
-    null, "0.1.9", "0.7.0", "0.7.12", "1.0.0", "0.2.0-beta.1", "0.3.0-beta.1", "0.4.0-beta.1", "0.5.0-beta.1", "0.6.0-beta.1",
+    null, "0.1.9", ...tooNewVersions, "1.0.0", "0.2.0-beta.1", "0.3.0-beta.1", "0.4.0-beta.1", "0.5.0-beta.1", "0.6.0-beta.1",
     "0.2.0+build", "0.3.0+build", "0.4.0+build", "0.5.0+build", "0.6.0+build", "0.2.01", "0.3.01", "0.4.01", "0.5.01", "0.6.01", "0.03.0", "0.04.0", "0.05.0", "0.06.0", "0.3", "0.4", "0.5", "0.6",
     "v0.2.0", "v0.3.0", "v0.4.0", "v0.5.0", "v0.6.0", "0.2.0\nunexpected", "0.3.0\nunexpected", "0.4.0\nunexpected", "0.5.0\nunexpected", "0.6.0\nunexpected", "garbage",
   ]) {
@@ -131,7 +139,7 @@ for (const shell of shells) {
   }
 
   // Keep every version case, and exercise all operations for absent, too-old, and too-new installations.
-  for (const version of [null, "0.1.9", "0.7.0"]) {
+  for (const version of [null, "0.1.9", tooNewVersions[0]]) {
     test(`${path.basename(shell)} routes every operation through fallback for ${version ?? "an absent executable"}`, async (t) => {
       const fixture = await createExecutables(t, { version });
       const operations = [
@@ -177,7 +185,7 @@ for (const shell of shells) {
   });
 
   test(`${path.basename(shell)} rejects an unexpected fallback version before publishing`, async (t) => {
-    for (const fallbackVersion of ["0.2.2", "0.3.0", "0.4.0", "0.5.1", "0.6.0", "0.5.00", "0.5.0-beta.1", "0.5.0+build", "v0.5.0", "0.5.0\nunexpected"]) {
+    for (const fallbackVersion of ["0.2.2", "0.3.0", "0.4.0", "0.5.1", "0.6.0", ...compatibilityVersions, "0.5.00", "0.5.0-beta.1", "0.5.0+build", "v0.5.0", "0.5.0\nunexpected"]) {
       const fixture = await createExecutables(t, { version: null, fallbackVersion });
       const result = await runResolvedCli(resolution, ["publish", "report.html"], { ...fixture, shell });
       assert.notEqual(result.code, 0);
@@ -186,6 +194,32 @@ for (const shell of shells) {
       assert.equal((await fixture.commands()).length, 1);
     }
   });
+
+  for (const skillName of ["html-inbox", "html-inbox-remote"]) {
+    test(`${path.basename(shell)} ${skillName} resolves installed 0.7.0 according to its release gate`, async (t) => {
+      const skill = await readResolution(skillName);
+      const args = ["viewer", "status", "--inbox", "development"];
+      const probes = [["html-inbox", "--version"], ["npx", "--yes", "html-inbox@0.5.0", "--version"]];
+
+      for (const fallbackVersion of ["0.5.0", "0.7.0"]) {
+        const fixture = await createExecutables(t, { version: "0.7.0", fallbackVersion });
+        const result = await runResolvedCli(skill, args, { ...fixture, shell });
+        const commands = (await fixture.commands()).map(({ executable, args }) => [executable, ...args]);
+
+        if (isCompatibilityMinorQualified) {
+          assert.equal(result.code, 0, result.stderr);
+          assert.deepEqual(commands, [["html-inbox", "--version"], ["html-inbox", ...args]]);
+        } else if (fallbackVersion === "0.5.0") {
+          assert.equal(result.code, 0, result.stderr);
+          assert.deepEqual(commands, [...probes, ["npx", "--yes", "html-inbox@0.5.0", ...args]]);
+        } else {
+          assert.notEqual(result.code, 0);
+          assert.match(result.stderr, /Unexpected HTML Inbox fallback version: 0\.7\.0/);
+          assert.deepEqual(commands, probes);
+        }
+      }
+    });
+  }
 
   test(`${path.basename(shell)} stops before CLI checks when Node is absent`, async (t) => {
     const fixture = await createExecutables(t, { version: "0.2.0" });

@@ -1,16 +1,26 @@
 # Resolve the CLI
 
+The planned 0.7.x line keeps Node >=20. Version 0.7.0 is unpublished. Installed 0.7.x development builds currently select the verified 0.5.0 fallback. The planned 1.x line requires Node >=24.19.0 after qualification. Stop before using this resolver on a modern prototype library. Runtime and format detection remain pending. See the [release policy and open gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+
 Resolve once before the first command in an operation. A global CLI installation is optional. Installing or updating this skill changes agent instructions and resources; npm installation changes the executable. Keep those installers independent and run either installer only when the user chooses it.
 
 Check `node --version` first. Use Node.js 20 or newer. The fallback also needs npm and access to its configured registry, or a cached copy of the pinned package. If a prerequisite is missing, report it and stop before publishing. These runtime requirements apply to an already-installed skill. Installing or updating it with the current `npx skills` installer requires Node.js 22.20.0 or newer.
 
 Use an installed `html-inbox` only when `--version` succeeds and its trimmed output matches `^0\.(2|3|4|5|6)\.(0|[1-9][0-9]*)$`. This accepts stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, and 0.6.x releases. Missing executables, failed checks, malformed versions, older versions, prereleases, and other minor or major versions select `npx --yes html-inbox@0.5.0`. Check that fallback's `--version` succeeds and prints exactly `0.5.0` before using it. Keep the version pinned; `latest` and unversioned npx are not this fallback.
 
-The fallback uses the published and independently verified 0.5.0 package. It supports named inboxes, the terminal picker, running-only catalog listing, local hubs, revised human/JSON output, reader copying and always-available live-reader deletion. It has no managed-sync commands. Check help before managed work; an unavailable capability requires an authorized CLI upgrade, never another inbox, target or fallback pin. Installed stable 0.6.x is accepted, but its version does not prove that an existing reader or worker has loaded compatible code. Keep the preparation fallback at public 0.5.0, including while 0.6.0 is being prepared.
+The fallback uses the published and independently verified 0.5.0 package. It supports named inboxes, the terminal picker, running-only catalog listing, local hubs, revised human/JSON output, reader copying and always-available live-reader deletion. It has no managed-sync commands. Check help before managed work; an unavailable capability requires an authorized CLI upgrade, never another inbox, target or fallback pin. Installed stable 0.6.x is accepted, but its version does not prove that an existing reader or worker has loaded compatible code.
 
 Check actual help before dispatching a feature-dependent command. For reader features, inspect the running reader or generated snapshot. A CLI version check does not prove that an existing viewer or snapshot has the copy dialog.
 
 Keep `HTML_INBOX_HOME`, `HTML_INBOX_NAME`, `HTML_INBOX_CATALOG_HOME`, `HTML_INBOX_PORT`, `HTML_INBOX_TAILSCALE_COMMAND`, and inherited authentication/environment settings unchanged for the check and every subsequent command. Preserve the selected library's `viewer-config.json`. Ordinary publish/start calls omit networking flags so the CLI retains saved exposure. A fallback does not authorize a destination or exposure change.
+
+## Before any library operation
+
+Run the resolver block by itself before issuing the first library command. Inspect the selected prefix in that shell. In Bash or zsh, use `printf '%s\n' "${inbox_cli[@]}"` and check for `npx`. In PowerShell, check whether `$inboxPrefix.Count` is nonzero.
+
+Before using the 0.5.0 fallback **or an installed 0.2.x through 0.5.x CLI**, confirm that the selected library is unenrolled. Check every mounted source before using a hub. A genuinely new library or one known to have been used only with the 0.5.0 fallback is unenrolled. A missing executable, inaccessible path or failed status command does not establish that history.
+
+If setup history is insufficient, first verify the intended existing home and the exact same inbox binding. Only an authorized, trusted, compatible 0.6.x CLI can perform this check. On that home, `sync status` exits 1 with the diagnostic `html-inbox: Sync command requires an enrolled inbox` when unenrolled. It does not return a successful unenrolled status. Successful sync status means enrolled. Any other error, missing home or uncertainty about the binding leaves enrollment unknown. Stop on enrolled or unknown sources. The version resolver, a rejected development build and the fallback cannot establish enrollment.
 
 ## Bash or zsh
 

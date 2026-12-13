@@ -52,10 +52,16 @@ try {
     "npm",
     [
       "install",
+      // Explicit, so inherited global, location or workspace settings cannot install outside the consumer.
+      "--global=false",
+      "--location=project",
+      `--prefix=${consumerRoot}`,
+      "--workspaces=false",
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
       "--package-lock=false",
+      "--offline",
       tarballPath,
     ],
     consumerRoot,
@@ -70,6 +76,13 @@ try {
     await readFile(path.join(repositoryRoot, "packages", "cli", "package.json"), "utf8"),
   );
   assert.equal(installedPackage.version, sourcePackage.version, "Archive must match the reviewed source version");
+  // libnpmpublish consults manifest.tag before the default tag supplied by npm.
+  assert.equal(installedPackage.tag, undefined, "Archive must not override the selected npm tag");
+  assert.deepEqual(installedPackage.publishConfig, {
+    access: "public",
+    registry: "https://registry.npmjs.org/",
+  }, "Archive publication settings must preserve the public registry and explicit command-line tag");
+  assert.deepEqual(installedPackage.engines, sourcePackage.engines, "Archive must preserve the reviewed runtime contract");
   assert.deepEqual(
     await readFile(path.join(installedRoot, "README.md")),
     await readFile(path.join(repositoryRoot, "packages", "cli", "README.md")),
@@ -77,7 +90,7 @@ try {
   );
 
   assert.deepEqual(installedPackage.bin, { "html-inbox": "bundle/index.js" });
-  assert.equal(installedPackage.dependencies, undefined);
+  assert.equal(installedPackage.dependencies, undefined, "Offline smoke and consumer installs require a self-contained CLI");
   assert.equal(installedPackage.devDependencies, undefined);
 
   const executable = path.join(installedRoot, "bundle", "index.js");
