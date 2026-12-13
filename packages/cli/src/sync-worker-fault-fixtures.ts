@@ -196,6 +196,9 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
     const timer = setTimeout(() => { child.kill("SIGKILL"); }, options.timeoutMs ?? 20_000);
     const managed = {
       child, completion,
+      hasStderr(fragment: string) {
+        return stderr.includes(fragment);
+      },
       async stop() {
         if (!closed) child.kill("SIGTERM");
 
