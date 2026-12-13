@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 BUNDLE = REPO / 'packages/cli/bundle/index.js'
 DIST = REPO / 'packages/cli/dist'
 HARNESS = [Path(__file__).resolve(), REPO / 'scripts/bench/workload.cjs', REPO / 'scripts/bench/sync.cjs']
+SIGNATURE_WORKLOADS = ('signatures', 'signature-history')
 SUPPORTED_COUNTS = [0, 100, 1000, 5000, 10000]
 SUPPORTED_SIZES = [10240, 1048576, 9437184]
 MAX_FIXTURE_BYTES = 1 << 30
@@ -54,13 +55,17 @@ def expect(condition, message):
 def parse_arguments():
     allowed_counts = SUPPORTED_COUNTS
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync'])
+    parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync', *SIGNATURE_WORKLOADS])
     parser.add_argument('--counts', default='0,100')
     parser.add_argument('--sizes', default='10240,1048576,9437184')
     parser.add_argument('--samples', type=int, default=3)
     parser.add_argument('--node', default=shutil.which('node'))
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--candidate', help='CommonJS module exporting validateHtml for exact-result parser comparison')
+    parser.add_argument('--signature-mode', choices=['full', 'keys'], default='full',
+                        help='Signatures companion only: production behavior or parsed-key reuse without verification reuse')
+    parser.add_argument('--implementation-dist', type=Path, help='Signatures only: prebuilt production dist directory')
+    parser.add_argument('--implementation-ref', help='Signatures only: asserted source pin for the selected build, independently verify its build receipt')
     parser.add_argument('--timeout', type=int, default=600)
     parser.add_argument('--allow-stale-build', action='store_true',
                         help='measure even when build inputs are newer than the build; recorded in environment.json')
@@ -79,6 +84,14 @@ def parse_arguments():
         parser.error('node was not found; supply --node with an executable path')
     if args.candidate and args.workload not in ['baseline', 'parser']:
         parser.error('--candidate requires the parser or baseline workload')
+    if args.signature_mode != 'full' and args.workload not in SIGNATURE_WORKLOADS:
+        parser.error('--signature-mode requires the signatures workload')
+    if (args.implementation_dist or args.implementation_ref) and args.workload not in SIGNATURE_WORKLOADS:
+        parser.error('--implementation-dist and --implementation-ref require the signatures workload')
+    if bool(args.implementation_dist) != bool(args.implementation_ref):
+        parser.error('--implementation-dist and --implementation-ref must be supplied together')
+    if args.workload in SIGNATURE_WORKLOADS and len(args.sizes) != 1:
+        parser.error('signature workloads take exactly one --sizes value')
     if len(set(args.counts)) != len(args.counts) or len(set(args.sizes)) != len(args.sizes):
         parser.error('counts and sizes must not contain duplicates')
     if any(n not in allowed_counts for n in args.counts):
@@ -95,6 +108,17 @@ def parse_arguments():
         parser.error('resource collection requires Linux 5.3+ /proc and Python 3.9+ pidfd_open')
     if not BUNDLE.is_file() or not (DIST / 'index.js').is_file():
         parser.error('build and bundle first: pnpm build && pnpm --filter html-inbox bundle')
+
+    if args.workload in SIGNATURE_WORKLOADS:
+        args.implementation_dist = (args.implementation_dist or DIST).resolve()
+        if not (args.implementation_dist / 'sync-store.js').is_file():
+            parser.error('signature implementation dist must contain sync-store.js')
+
+        has_cache = (args.implementation_dist / 'sync-signatures.js').is_file()
+        if args.signature_mode == 'keys' and not has_cache:
+            parser.error('--signature-mode keys requires a build with sync-signatures.js')
+
+        args.expected_signature_mode = args.signature_mode if has_cache else 'uncached-parent'
 
     stale_inputs = stale_build_inputs()
     if stale_inputs and not args.allow_stale_build:
@@ -201,6 +225,21 @@ def build_fingerprints(args):
                 candidate_sha256=sha256_file(Path(args.candidate)) if args.candidate else None)
 
 
+def signature_build(dist, ref):
+    # Comparators may live outside the checkout, so use names relative to the selected build.
+    return dict(dist=str(dist), asserted_source_ref=ref, source_pin_verified=False,
+                dist_js_format=DIST_HASH_FORMAT, dist_js_sha256=dist_javascript_sha256(dist, dist),
+                companion_sha256={name: sha256_file(REPO / 'scripts/bench' / name)
+                                  for name in ['run.py', 'workload.cjs', 'signatures.cjs']})
+
+
+def signature_implementation(args):
+    if args.workload not in SIGNATURE_WORKLOADS:
+        return None
+
+    return dict(signature_build(args.implementation_dist, args.implementation_ref), signature_mode=args.signature_mode)
+
+
 def host_description():
     cpuinfo = Path('/proc/cpuinfo').read_text()
     model = next((line.split(':', 1)[1].strip() for line in cpuinfo.splitlines() if line.startswith('model name')), None)
@@ -240,7 +279,8 @@ def collect_metadata(args, runner, fixture_root):
                 stale_build_inputs=args.stale_inputs,
                 allow_stale_build=args.allow_stale_build,
                 limits={'timeout_seconds': args.timeout, 'concurrency': 1}, fixture_root=str(fixture_root),
-                fingerprints=fingerprints, runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
+                fingerprints=fingerprints, signature_implementation=signature_implementation(args),
+                runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
                 invocation=sys.argv)
 
 
@@ -357,7 +397,7 @@ class ProcessRunner:
         if 'wall_ms' in row and row['behavior'] in ('passed', 'passed: helper output', 'none'):
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
-    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None):
+    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None, expected_signature_mode=None):
         """Run a measured command; its row records how its behavior was checked.
 
         Helpers assert inside Node. Verify their sample counts independently
@@ -368,7 +408,8 @@ class ProcessRunner:
             operations = ()
             try:
                 if completed and expected_operations is not None:
-                    operations = check_operations(result['output'], expected_operations, fixture_size)
+                    operations = check_operations(result['output'], expected_operations, fixture_size,
+                                                  expected_signature_mode=expected_signature_mode)
                     behavior = 'passed: helper output'
                 if completed and check:
                     check(result['output'])
@@ -552,6 +593,18 @@ def run_workloads(args, runner, root):
     for count in args.counts:
         home = root / f'library-{count}'
         expected_ids = [f'bench-{i:05}' for i in range(count)]
+        if args.workload in SIGNATURE_WORKLOADS:
+            signature_helper = node + ['--expose-gc', str(REPO / 'scripts/bench/workload.cjs')]
+            for sample in range(args.samples):
+                signature_root = root / f'signatures-{count}-{sample}'
+                fixture_args = [str(signature_root), str(count), str(args.sizes[0]), '1', args.signature_mode, '-', str(args.implementation_dist)]
+                runner.run(f'signatures/setup/{count}', signature_helper + ['signature-setup'] + fixture_args,
+                           expected_operations={}, expected_signature_mode=args.expected_signature_mode)
+                runner.run(f'signatures/process/{count}', signature_helper + [args.workload] + fixture_args,
+                           expected_operations=signature_operation_counts(args.workload, count), fixture_size=args.sizes[0],
+                           expected_signature_mode=args.expected_signature_mode)
+                shutil.rmtree(signature_root)
+
         if args.workload in ['baseline', 'cli', 'viewer']:
             runner.run(f'setup/{count}', helper + ['seed', str(home), str(count), str(args.sizes[0]), '1'], expected_operations={})
 
@@ -683,6 +736,80 @@ def measure_export(runner, cli, home, destination, count, expected_ids):
     shutil.rmtree(destination)
 
 
+def signature_operation_counts(workload, count):
+    """Operation labels and repeat counts each process must emit, mirroring signatures.cjs."""
+    churn_rounds = -(-18_000 // count) if count >= 1000 else 3
+    operations = {'snapshot-cold': 1, 'snapshot-warm': 5, 'list': 1, 'churn-miss': churn_rounds, 'churn-repeat': churn_rounds}
+    if count:
+        # Without records there is nothing to get or corrupt, so signatures.cjs skips both.
+        operations.update({'get': 1, 'adversarial': 1})
+    if workload == 'signatures':
+        operations.update({'worker-startup': 1, 'worker-noop-validated-custody': 1, 'worker-idle': 1, 'worker-close': 1})
+
+    return Counter({f'signatures/{name}/{count}': times for name, times in operations.items()})
+
+
+def check_signature_operation(row, size, expected_mode):
+    """Check both fresh helper output and the raw rows used for paired comparisons."""
+    label = row['label']
+    _, operation, count = label.split('/')
+    check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes', 'process_peak_rss_kib'), label)
+    check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
+    expect(row.get('gc_excluded_from_operation_timing') is True, f'unverified GC boundary for {label}')
+    for phase in ('memory_before_gc', 'memory_before', 'memory_after', 'memory_after_gc'):
+        check_metrics(row.get(phase), ('rss', 'heapUsed', 'heapTotal', 'external', 'arrayBuffers'), label)
+
+    crypto = row.get('crypto')
+    check_metrics(crypto, ('parsedKeys', 'verifications', 'signatureCalls', 'signatureHits', 'signatureMisses'), label)
+    expect(crypto['signatureCalls'] == crypto['signatureHits'] + crypto['signatureMisses'],
+           f'inconsistent hit/miss counts for {label}')
+
+    mode = row.get('signature_mode')
+    expect(mode == expected_mode and mode in ('uncached-parent', 'keys', 'full'),
+           f'wrong signature mode for {label}: expected {expected_mode}, got {mode}')
+    caches = row.get('cache_usage')
+    if mode == 'uncached-parent':
+        expect(caches == [] and crypto['signatureCalls'] == 0, f'unexpected parent cache for {label}')
+    else:
+        expect(isinstance(caches, list) and len(caches) == 1, f'missing singleton cache for {label}')
+        check_metrics(caches[0], ('keys', 'keyBytes', 'verifications', 'verificationBytes'), label)
+        expect(crypto['verifications'] == crypto['signatureMisses'], f'inconsistent verifications for {label}')
+        if mode == 'keys':
+            expect(crypto['signatureHits'] == caches[0]['verifications'] == caches[0]['verificationBytes'] == 0,
+                   f'unexpected verification reuse for {label}')
+
+    # Each isolated read validates the whole ledger exactly once. Worker passes
+    # have variable background activity and the corruption checks can fail early.
+    if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'get', 'churn-miss', 'churn-repeat'):
+        attempts = crypto['verifications'] if mode == 'uncached-parent' else crypto['signatureCalls']
+        expect(attempts == int(count), f'wrong verification count for {label}')
+        if operation in ('snapshot-cold', 'churn-miss'):
+            expect(crypto['verifications'] == int(count), f'expected fresh verifications for {label}')
+
+    if operation in ('snapshot-cold', 'snapshot-warm', 'list', 'churn-miss', 'churn-repeat'):
+        check_metrics(row, ('records',), label)
+        expect(row.get('records') == int(count), f'wrong record count for {label}')
+    elif operation == 'get':
+        check_metrics(row, ('bytes',), label)
+        expect(row.get('bytes') == size, f'wrong body size for {label}')
+    elif operation == 'worker-noop-validated-custody':
+        check_metrics(row, ('transferred',), label)
+        wire = row.get('wire')
+        check_metrics(wire, ('requests', 'requestBytes', 'responseBytes', 'rejected'), label)
+        expect(min(wire['requests'], wire['requestBytes'], wire['responseBytes']) > 0 and wire['rejected'] == 0,
+               f'invalid TLS traffic for {label}')
+        expect(isinstance(row.get('routeId'), str) and row['routeId'] and row.get('transferred') == 0,
+               f'invalid no-op route or transfer count for {label}')
+    elif operation == 'worker-idle':
+        check_metrics(row, ('interval_ms',), label)
+        expect(row.get('interval_ms') == 1000, f'wrong observation interval for {label}')
+    elif operation == 'worker-close':
+        expect(row.get('worker_record_removed') is True, f'unverified worker closure for {label}')
+    elif operation == 'adversarial':
+        expect(row.get('global_snapshot_validation') is True and
+               row.get('rejected') == ['signature', 'signed-field', 'public-key'], f'incomplete corruption checks for {label}')
+
+
 def operation_counts(mode, count, samples):
     if mode == 'viewer':
         expected = {f'viewer/idle/{count}': 1, f'viewer/first-index/{count}': 1, f'viewer/index/{count}': samples}
@@ -779,14 +906,17 @@ def check_viewer_request(row, position):
         expect(row.get('document') == f'bench-{sample % count:05}', 'wrong viewer document rotation')
 
 
-def check_operations(output, expected, fixture_size=None, *, legacy=False):
+def check_operations(output, expected, fixture_size=None, *, legacy=False, expected_signature_mode=None):
     operations = []
     counts = Counter()
     for line in output.splitlines():
         row = json.loads(line)
         expect(isinstance(row, dict) and isinstance(row.get('label'), str), 'invalid operation row')
         label = row['label']
-        check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
+        if label.startswith('signatures/'):
+            check_signature_operation(row, fixture_size, expected_signature_mode)
+        else:
+            check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
             check_operation_resources(row, fixture_size, legacy)
         if label.startswith('viewer/'):
@@ -833,15 +963,18 @@ def cleanup_receipt(root, runner):
                 unverified_groups=[dict(group=group, survivors=members) for group, members in runner.unverified_groups.items()])
 
 
+def fixture_environment(root):
+    return {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
+            'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
+            'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
+
+
 def main():
     args = parse_arguments()
     args.out.mkdir(parents=True, exist_ok=False)
     interrupts = Interrupts()
     root = Path(tempfile.mkdtemp(prefix='html-inbox-bench-'))
-    env = {'PATH': os.environ.get('PATH', ''), 'HOME': str(root), 'TMPDIR': str(root),
-           'XDG_CONFIG_HOME': str(root), 'XDG_STATE_HOME': str(root), 'XDG_DATA_HOME': str(root),
-           'HTML_INBOX_HOME': str(root), 'HTML_INBOX_CATALOG_HOME': str(root / 'catalog')}
-    runner = ProcessRunner(args.out, env, args.timeout, interrupts)
+    runner = ProcessRunner(args.out, fixture_environment(root), args.timeout, interrupts)
     failure = None
     try:
         (args.out / 'environment.json').write_text(json.dumps(collect_metadata(args, runner, root), indent=2))

@@ -29,13 +29,13 @@ pnpm bench baseline --node /absolute/path/to/node20 --out artifacts/bench/node20
 pnpm test:bench
 ```
 
-`--sizes` accepts comma-separated 10240,1048576,9437184. CLI/viewer/managed/sync use the first size; parser uses all sizes and both dense-element/text shapes. `--counts` accepts 0,100,1000,5000,10000. Sync also accepts 1 for a quick transfer, no-op and repair check. The runner refuses record workloads whose largest count times the first size exceeds 1 GiB of fixture bodies, because peer and managed runs build every input in memory first. Combinations above 100 records or 10 KiB have not been qualified. Large managed/sync runs preserve current durability and can be expensive, and each peer pass has a fixed 300-second reconciliation deadline. `--timeout` sets the per-child deadline, up to 3600 seconds, and also bounds metadata probes. There are no timing assertions.
+`--sizes` accepts comma-separated 10240,1048576,9437184. CLI/viewer/managed/sync use the first size; the signature workloads require exactly one size; parser uses all sizes and both dense-element/text shapes. `--counts` accepts 0,100,1000,5000,10000. Sync also accepts 1 for a quick transfer, no-op and repair check. The runner refuses record workloads whose largest count times the first size exceeds 1 GiB of fixture bodies, because peer and managed runs build every input in memory first. For the baseline workloads, combinations above 100 records or 10 KiB have not been qualified. Large managed/sync runs preserve current durability and can be expensive, and each peer pass has a fixed 300-second reconciliation deadline. `--timeout` sets the per-child deadline, up to 3600 seconds, and also bounds metadata probes. There are no timing assertions.
 
 The parser candidate must export synchronous `validateHtml`; it is trusted code that runs inside the helper process. Exact validation results must match the production validator on the measured input and a small adversarial corpus before timing. This does not replace the full validation unit tests. The helper measures the prebuilt fixture’s UTF-8 byte length before warm-up and checks it against the requested size. The measured validator gets one warm-up call per fixture with or without a candidate, so nested parser samples are comparable between the two modes. Candidate process totals also include running the production validator as the oracle, and that oracle call also warms parser code the candidate may share, so compare candidates only through the nested parser samples. Parser operation timings exclude module startup and input construction; process timings include them and behavior checks. Never compare parser microbenchmarks directly to end-to-end publication or full sync.
 
 ## Workloads
 
-Only CLI commands run the release bundle. The viewer, worker, parser, managed storage and sync helpers load compiled JavaScript from `packages/cli/dist`. Every seeded, worker and peer document has an equal-size body carrying its own label, so byte checks also verify which document was returned.
+Only CLI commands run the release bundle. The viewer, worker, parser, managed storage and sync helpers load compiled JavaScript from `packages/cli/dist`. Every seeded, worker and peer document in the baseline has an equal-size body carrying its own label, so byte checks also verify which document was returned.
 
 ### CLI
 
@@ -111,3 +111,31 @@ python3 scripts/bench/verify_report.py artifacts/bench/full "$(git rev-parse HEA
 ```
 
 Commit concise evidence under `scripts/bench/evidence/`; CI uploads full raw results. Performance PRs should include exact commands, revisions, spread, behavior and cleanup outcomes. Keep runtime-upgrade effects separate from source changes. This suite's acceptance is reproducibility and cleanup, not a runtime gain. Compare each workload against itself across revisions.
+
+## Origin signature companion
+
+See [R8 full operations and the separate capacity probes](evidence/signatures-94-r8/README.md) for the measured `08d5b2b` and `a97f965` builds, commands, raw data and limits. The [earlier matrix](evidence/signatures-94.md) used `610c931` and `999c75d`.
+
+Each sample uses separate setup and measured processes. Setup must produce no stdout. The runner retains stderr for diagnostics. With 0 records, `signature-history` emits 13 observations and `signatures` emits 17. At 100 records, get and corruption checks bring the totals to 15 and 19. At 1,000 or more records each churn phase runs ⌈18,000 / count⌉ times instead of three. The runner checks the exact labels and counts before accepting each process. The pairing driver checks them again when aggregating the raw output.
+
+Issue 94 adds opt-in `signatures` and `signature-history` workloads. The first measures full reads and configured warm owned-worker no-op passes over real TLS. Public validating store operations establish actual receiver custody, followed by confirmed zero-transfer TLS reconciliation before timing. It does not measure initial sync, cold daemon launch or separate hosts. Both peers share one process and signature cache. Signature fixtures use the same equal-size HTML body for every record, as in the pinned comparisons. `signature-history` omits worker setup and measures full reads, re-signing churn and bounded retention independently.
+
+Use `--implementation-dist` with `--implementation-ref` to compare preserved builds from actual source pins. The pairing driver fingerprints selected JavaScript and companion sources before the first block. It checks each process's environment and complete runner invocation against that plan, including the unique output path for each block. Operations must identify the uncached parent, full candidate or benchmark-only `keys` adapter as requested.
+
+In `environment.json`, use `signature_implementation.dist_js_sha256` for the selected implementation. Paths in this digest are relative to the selected dist. The separate `fingerprints.dist_js_sha256` uses repository-relative paths and the stale-input check covers the checkout. Both digests use `path-nul-size-nul-content-v2`. Independently verify the selected build against its source and build receipt. The R8 archive retains its historical format and requires its pinned driver.
+
+The signature worker checks a completed pass on the selected route. After timing it requires positive request and byte counts, zero rejections, matching signed records and committed receipts on both peers, and confirmed sender obligations for the receiver's current storage incarnation.
+
+`signature_pairs.py` reverses variant order on alternate blocks. With three variants it rotates the middle position after each forward/reverse pair. Use `--pairs 6` to cover every order once per runtime. Historical R8 kept keys in the middle for all five blocks.
+
+The driver verifies the two spawn controls, setup and measured child against the plan and fixture root. Only the measured child's stdout supplies observations. The driver writes `commands.jsonl` and `pairs-summary.json`. Take the median of each operation's within-block `cpu_ratio` values from `paired` for comparisons with the parent and `paired_vs_keys` for full versus keys. Use `--variants parent,keys,candidate` for both.
+
+Collection and aggregation check the reported mode against the selected build, signature counters, cache usage, memory, I/O, no-op traffic and worker closure. Each isolated snapshot, list, get and churn read must attempt one verification per record. Cold snapshots and freshly signed churn records must invoke native verification for every record. Worker activity can vary with the pass duration.
+
+On INT, TERM or HUP the pairing driver forwards cancellation to the active runner and waits for its supervised cleanup. It records the runner's actual exit status, stops admitting blocks and reports an incomplete comparison even if the final runner exited successfully during cancellation.
+
+```sh
+python3 scripts/bench/signature_pairs.py --parent-dist "$PARENT_DIST" --parent-ref "$PARENT_SHA" \
+  --candidate-dist "$CANDIDATE_DIST" --candidate-ref "$CANDIDATE_SHA" --node "$NODE20" --node "$NODE24" \
+  --cells 100:10240 --variants parent,keys,candidate --pairs 6 --out "$OUT"
+```

@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import platformTest from "node:test";
-import { assertReceiverCommitted, createOwnedPullPair, exists, syntheticBytes, waitUntil, writePrivateJson } from "./sync-worker-fault-fixtures";
+import { assertReceiverCommitted, createOwnedPullPair, exists, syntheticBytes, waitForSourceSetup, waitUntil, writePrivateJson } from "./sync-worker-fault-fixtures";
 import { canonicalKey } from "./sync-model";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -29,7 +29,8 @@ test("explicit retry resolves a rotated route after an unrelated reconciliation 
   await f.configure(f.destination, { ...f.destinationConfig, credentials });
   await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
   await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
-  await waitUntil("initial unrelated live route", () => f.source.store.snapshot(), (ledger) => ledger.routes[f.route.id].state === "active");
+  await waitForSourceSetup("initial unrelated live route", f.source, (ledger) => ledger.routes[f.route.id].state === "active");
+
   await f.source.store.publish({ originalBytes: syntheticBytes, title: "Credential freshness", type: "report", sourceFileName: "fixture.html" }, "credential-freshness");
   await waitUntil("unrelated route custody", () => f.source.store.deliveryStatus(f.route.id, f.sourceId, "credential-freshness"), (value) => value.isCommitted);
   const target = { ...f.route, id: randomUUID(), credentialRef: "rotated" };

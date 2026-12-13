@@ -10,7 +10,7 @@ import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { routeAuthorization } from "./sync-reconciliation";
 import { contactWorker, parseWorkerControlStatus } from "./sync-worker-client";
 import { readWorkerRecordOffline, workerPaths } from "./sync-worker-records";
-import { createOwnedPullPair, createWorkerFixture, isPidGone, syntheticBytes, waitUntil, type WorkerFixture } from "./sync-worker-fault-fixtures";
+import { createOwnedPullPair, createWorkerFixture, isPidGone, syntheticBytes, waitForSourceSetup, waitUntil, type WorkerFixture } from "./sync-worker-fault-fixtures";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
@@ -150,8 +150,10 @@ for (const stage of ["created", "linked"]) {
     await f.source.store.setWorkerEnabled(true);
     const destination = await foreground(t, f, f.destination);
     const source = await foreground(t, f, f.source, stage);
-    await waitUntil("explicit setup handshake without early source startup attempts", () => f.source.store.snapshot(),
+
+    await waitForSourceSetup("explicit setup handshake without early source startup attempts", f.source,
       (ledger) => ledger.routes[f.route.id].state === "active" && ledger.worker.lastRunAt !== null);
+
     await f.source.store.setRetryPaused(true);
     await contactWorker(f.source.home, "quiesce");
     const metadata = await f.source.store.publish({ originalBytes: syntheticBytes, title: "pending exact bytes", type: "report", sourceFileName: "pending.html" }, "pending");
