@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { constants, type BigIntStats, type Stats } from "node:fs";
 import { link, lstat, mkdir, open, readFile, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -174,13 +174,23 @@ export async function openPrivateFile(filePath: string, maximumBytes: number) {
   }
 
   const file = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  const info = await file.stat();
-  if (!info.isFile() || info.nlink !== 1 || info.dev !== checked.dev || info.ino !== checked.ino || info.size > maximumBytes) {
-    await file.close();
-    throw new Error("Managed file changed during open");
-  }
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.dev !== checked.dev || info.ino !== checked.ino || info.size > maximumBytes) {
+      throw new Error("Managed file changed during open");
+    }
 
-  return file;
+    return file;
+  } catch (error) {
+    // The caller cannot close a handle it never received.
+    try {
+      await file.close();
+    } catch (closeError) {
+      throw new AggregateError([error, closeError], "Managed file validation and close both failed");
+    }
+
+    throw error;
+  }
 }
 
 export async function readPrivateFile(filePath: string, maximumBytes: number): Promise<Buffer> {
@@ -763,9 +773,9 @@ async function acquirePortableOwnership(lockPath: string, owner: LockOwner, dead
       throw error;
     });
     if (file) {
-      let created: Stats | undefined;
+      let created: BigIntStats | undefined;
       try {
-        created = await file.stat();
+        created = await file.stat({ bigint: true });
         await file.writeFile(bytes);
         await file.sync();
         checkAcquisition(deadline, signal);
@@ -773,7 +783,12 @@ async function acquirePortableOwnership(lockPath: string, owner: LockOwner, dead
         return finishLockOperation(async () => { throw error; }, () => finishLockOperation(async () => {
           if (!created) return;
 
-          requireSameInode(await lstat(lockPath), created);
+          // Distinct file identities can round to the same JavaScript number.
+          const current = await lstat(lockPath, { bigint: true });
+          if (current.dev !== created.dev || current.ino !== created.ino) {
+            throw new UnverifiableLockError("Ownership inode changed");
+          }
+
           await unlink(lockPath);
         }, () => closeLockHandle(file)));
       }

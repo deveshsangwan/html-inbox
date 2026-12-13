@@ -8,6 +8,48 @@ import { formatStaticExportResult } from "./cli-commands";
 import { exportStaticSnapshot, hashManifestFiles } from "./static-export";
 import { DOCUMENT_CSP } from "./viewer-assets";
 import { temporaryHome } from "./test-fixtures";
+import type { SnapshotDocumentSource, SnapshotInput } from "./static-export";
+
+test("export preserves a decorator's filtering through both scoped and list/get readers", async (t) => {
+  const home = await temporaryHome(t);
+  const backend = new LocalDocumentBackend(home);
+  const input = {
+    originalBytes: Buffer.from("<p>Visible</p>"),
+    title: "Visible",
+    type: "report",
+    sourceFileName: "visible.html",
+  };
+  const visible = await backend.publish(input);
+  const hidden = await backend.publish({ ...input, title: "Hidden", originalBytes: Buffer.from("<p>Hidden</p>") });
+
+  for (const route of ["view", "fallback"]) {
+    let entries = 0;
+    const reads: string[] = [];
+    const filter = (reader: SnapshotDocumentSource) => ({
+      async listDocuments() {
+        return (await reader.listDocuments()).filter((row) => row.id === visible.id);
+      },
+      async getDocument(id: string) {
+        reads.push(id);
+
+        return id === visible.id ? reader.getDocument(id) : null;
+      },
+    });
+
+    const source: SnapshotInput = route === "view"
+      ? (write) => backend.withReadView((reader) => {
+          entries += 1;
+          return write(filter(reader));
+        })
+      : Object.assign(new LocalDocumentBackend(home), filter(backend));
+    const snapshot = await exportStaticSnapshot(source, { outputDir: path.join(home, route) });
+
+    assert.equal(entries, route === "view" ? 1 : 0);
+    assert.deepEqual(reads, [visible.id]);
+    assert.equal(snapshot.manifest.documentCount, 1);
+    assert(!snapshot.manifest.files.some((file) => file.path.includes(hidden.id)));
+  }
+});
 
 test("static copy JSON uses the same document read as content and joins the hashed inventory", async (t) => {
   const home = await temporaryHome(t);

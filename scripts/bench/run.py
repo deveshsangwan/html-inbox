@@ -55,10 +55,10 @@ def expect(condition, message):
 def parse_arguments():
     allowed_counts = SUPPORTED_COUNTS
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync', *SIGNATURE_WORKLOADS])
-    parser.add_argument('--counts', default='0,100')
-    parser.add_argument('--sizes', default='10240,1048576,9437184')
-    parser.add_argument('--samples', type=int, default=3)
+    parser.add_argument('workload', choices=['baseline', 'cli', 'viewer', 'worker', 'parser', 'managed', 'sync', 'managed-read', *SIGNATURE_WORKLOADS])
+    parser.add_argument('--counts')
+    parser.add_argument('--sizes')
+    parser.add_argument('--samples', type=int)
     parser.add_argument('--node', default=shutil.which('node'))
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--candidate', help='CommonJS module exporting validateHtml for exact-result parser comparison')
@@ -69,7 +69,17 @@ def parse_arguments():
     parser.add_argument('--timeout', type=int, default=600)
     parser.add_argument('--allow-stale-build', action='store_true',
                         help='measure even when build inputs are newer than the build; recorded in environment.json')
+    parser.add_argument('--baseline-repo', type=Path, help='Clean baseline checkout for managed-read')
+    parser.add_argument('--expected-baseline-commit', help='Full baseline SHA for managed-read (legacy default 610c931)')
     args = parser.parse_args()
+
+    paired = args.workload == 'managed-read'
+    if args.counts is None:
+        args.counts = '1,100' if paired else '0,100'
+    if args.sizes is None:
+        args.sizes = '10240' if paired else '10240,1048576,9437184'
+    if args.samples is None:
+        args.samples = 7 if paired else 3
 
     try:
         args.counts = [int(n) for n in args.counts.split(',')]
@@ -82,6 +92,24 @@ def parse_arguments():
 
     if not args.node:
         parser.error('node was not found; supply --node with an executable path')
+
+    if paired or args.expected_baseline_commit is not None:
+        from managed_read import resolve_expected_baseline_commit
+        try:
+            args.expected_baseline_commit = resolve_expected_baseline_commit(args.workload, args.expected_baseline_commit)
+        except ValueError as error:
+            parser.error(str(error))
+
+    if paired:
+        allowed_counts = [1, 100]
+        if not __debug__:
+            parser.error('managed-read requires Python assertions enabled')
+        if not args.baseline_repo or args.sizes != [10240]:
+            parser.error('managed-read requires --baseline-repo and --sizes 10240')
+        args.baseline_repo = args.baseline_repo.resolve()
+    elif args.baseline_repo:
+        parser.error('--baseline-repo is only supported by managed-read')
+
     if args.candidate and args.workload not in ['baseline', 'parser']:
         parser.error('--candidate requires the parser or baseline workload')
     if args.signature_mode != 'full' and args.workload not in SIGNATURE_WORKLOADS:
@@ -121,6 +149,11 @@ def parse_arguments():
         args.expected_signature_mode = args.signature_mode if has_cache else 'uncached-parent'
 
     stale_inputs = stale_build_inputs()
+    if paired:
+        cli = args.baseline_repo / 'packages/cli'
+        if not (cli / 'bundle/index.js').is_file() or not (cli / 'dist/index.js').is_file():
+            parser.error('build and bundle the baseline checkout first')
+        stale_inputs.extend(f'baseline: {path}' for path in stale_build_inputs(args.baseline_repo))
     if stale_inputs and not args.allow_stale_build:
         parser.error(f'the build is older than its inputs; rebuild or pass --allow-stale-build: {stale_inputs[:5]}')
 
@@ -135,14 +168,16 @@ def javascript_files(directory):
                   if path.suffix in ('.js', '.cjs', '.mjs') and path.is_file())
 
 
-def stale_build_inputs():
+def stale_build_inputs(repo=None):
     """Check the src -> dist -> bundle build order. Only fingerprints identify the actual bytes."""
-    compiled = {path: path.stat().st_mtime_ns for path in javascript_files(DIST)}
+    repo = REPO if repo is None else repo
+    cli = repo / 'packages/cli'
+    dist = cli / 'dist'
+    compiled = {path: path.stat().st_mtime_ns for path in javascript_files(dist)}
     oldest_output = min(compiled.values())
     newest_output = max(compiled.values())
-    cli = REPO / 'packages/cli'
-    shared = [REPO / 'package.json', cli / 'package.json', cli / 'tsconfig.json',
-              REPO / 'tsconfig.base.json', REPO / 'pnpm-lock.yaml']
+    shared = [repo / 'package.json', cli / 'package.json', cli / 'tsconfig.json',
+              repo / 'tsconfig.base.json', repo / 'pnpm-lock.yaml']
     stale = []
 
     # The CLI tsconfig mirrors src under dist. Refreshing one output says nothing about its siblings.
@@ -155,25 +190,25 @@ def stale_build_inputs():
             shared.append(source)
             continue
 
-        output = DIST / source.relative_to(cli / 'src').with_suffix(extensions[source.suffix])
+        output = dist / source.relative_to(cli / 'src').with_suffix(extensions[source.suffix])
         emitted = compiled.pop(output, None)
 
         if emitted is None:
-            stale.append(f'{source.relative_to(REPO)} missing output {output.relative_to(REPO)}')
+            stale.append(f'{source.relative_to(repo)} missing output {output.relative_to(repo)}')
         elif source.stat().st_mtime_ns > emitted:
-            stale.append(str(source.relative_to(REPO)))
+            stale.append(str(source.relative_to(repo)))
 
     for orphan in compiled:
-        stale.append(f'{orphan.relative_to(REPO)} has no source')
+        stale.append(f'{orphan.relative_to(repo)} has no source')
 
     for path in shared:
         if not path.is_file() or path.stat().st_mtime_ns > oldest_output:
-            stale.append(str(path.relative_to(REPO)))
+            stale.append(str(path.relative_to(repo)))
 
     # ncc can write lazy chunks independently of the entrypoint.
-    for artifact in javascript_files(BUNDLE.parent):
+    for artifact in javascript_files(cli / 'bundle'):
         if artifact.stat().st_mtime_ns < newest_output:
-            stale.append(f'{artifact.relative_to(REPO)} predates packages/cli/dist')
+            stale.append(f'{artifact.relative_to(repo)} predates packages/cli/dist')
 
     return sorted(stale)
 
@@ -265,8 +300,9 @@ def collect_metadata(args, runner, fixture_root):
     fingerprints = build_fingerprints(args)
     bundle_files = fingerprints['bundle_js_files']
 
-    return dict(report_version=REPORT_VERSION,
-                commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(), dirty=probe('dirty', 'git', 'status', '--porcelain'),
+    metadata = dict(report_version=REPORT_VERSION,
+                commit=probe('commit', 'git', 'rev-parse', 'HEAD').strip(),
+                dirty=probe('dirty', 'git', '--no-optional-locks', 'status', '--porcelain'),
                 node=probe('node-version', args.node, '--version').strip(),
                 versions=json.loads(probe('node-versions', args.node, '-p', 'JSON.stringify(process.versions)')),
                 parser=json.loads((REPO / 'node_modules/parse5/package.json').read_text())['version'],
@@ -282,6 +318,23 @@ def collect_metadata(args, runner, fixture_root):
                 fingerprints=fingerprints, signature_implementation=signature_implementation(args),
                 runner_peak_rss_kib_before_workloads=runner_peak_rss_kib(),
                 invocation=sys.argv)
+
+    if args.workload == 'managed-read':
+        from managed_read import build_info
+
+        baseline = args.baseline_repo
+        metadata['expected_baseline_commit'] = args.expected_baseline_commit
+        metadata['compared_builds'] = {
+            'baseline': build_info(baseline, probe('baseline-commit', 'git', '-C', str(baseline), 'rev-parse', 'HEAD').strip(),
+                                   probe('baseline-dirty', 'git', '--no-optional-locks', '-C', str(baseline), 'status', '--porcelain'),
+                                   args.expected_baseline_commit),
+            'candidate': build_info(REPO, metadata['commit'], metadata['dirty']),
+        }
+        for name in ('managed_read.py', 'managed-read.cjs', 'managed-read-io.cjs'):
+            path = REPO / 'scripts/bench' / name
+            fingerprints['harness_sha256'][str(path.relative_to(REPO))] = sha256_file(path)
+
+    return metadata
 
 
 def live_group_members(group):
@@ -397,7 +450,7 @@ class ProcessRunner:
         if 'wall_ms' in row and row['behavior'] in ('passed', 'passed: helper output', 'none'):
             self.rows.append(dict(label=row['label'], wall_ms=row['wall_ms'], operations=operations))
 
-    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None, expected_signature_mode=None):
+    def run(self, label, command, check=None, *, expected_operations=None, fixture_size=None, expected_signature_mode=None, extra_env=None):
         """Run a measured command; its row records how its behavior was checked.
 
         Helpers assert inside Node. Verify their sample counts independently
@@ -418,25 +471,30 @@ class ProcessRunner:
                 behavior = 'failed'
                 raise
             finally:
-                self.append(dict(label=label, command=command, exit_code=result['exit_code'], wall_ms=result['wall_ms'],
-                                 cpu_ms=result['cpu_ms'], peak_rss_kib=result['peak_rss_kib'],
-                                 runner_peak_rss_kib_at_spawn=result['runner_peak_rss_kib_at_spawn'],
-                                 input_blocks=result['input_blocks'], output_blocks=result['output_blocks'],
-                                 behavior=behavior, stdout=result['output'], stderr=result['errors']), operations)
-            return result['output']
+                row = dict(label=label, command=command, pid=result['pid'], process_group=result['pid'],
+                           exit_code=result['exit_code'], wall_ms=result['wall_ms'],
+                           cpu_ms=result['cpu_ms'], peak_rss_kib=result['peak_rss_kib'],
+                           runner_peak_rss_kib_at_spawn=result['runner_peak_rss_kib_at_spawn'],
+                           input_blocks=result['input_blocks'], output_blocks=result['output_blocks'],
+                           behavior=behavior, stdout=result['output'], stderr=result['errors'])
+                if extra_env:
+                    row['explicit_probe_environment'] = extra_env
+                self.append(row, operations)
+            # Paired workloads compare this command with its partner after each process exits.
+            return row
 
-        return self.supervise(label, command, self.timeout, measured)
+        return self.supervise(label, command, self.timeout, measured, extra_env=extra_env)
 
     def capture(self, label, command, timeout):
         """Run an unmeasured helper command, such as a metadata probe, and return its output."""
         return self.supervise(label, command, timeout, lambda result, completed: result['output'])
 
-    def supervise(self, label, command, timeout, finish):
+    def supervise(self, label, command, timeout, finish, *, extra_env=None):
         self.interrupts.check()
 
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             try:
-                result = self.execute(label, command, timeout, stdout, stderr)
+                result = self.execute(label, command, timeout, stdout, stderr, extra_env)
                 if result['exit_code']:
                     result['failure'] = 'not checked: command failed'
                     finish(result, False)
@@ -450,10 +508,11 @@ class ProcessRunner:
                 self.record_failure(label, command, error, stdout, stderr)
                 raise
 
-    def execute(self, label, command, timeout, stdout, stderr):
+    def execute(self, label, command, timeout, stdout, stderr, extra_env):
+        env = self.env if not extra_env else {**self.env, **extra_env}
         runner_peak_at_spawn = runner_peak_rss_kib()
         start = time.perf_counter()
-        child = subprocess.Popen(command, env=self.env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
+        child = subprocess.Popen(command, env=env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
         self.active = child
         self.unverified_groups[child.pid] = None
         wait_error = None
@@ -481,7 +540,7 @@ class ProcessRunner:
 
         stdout.seek(0)
         stderr.seek(0)
-        return dict(exit_code=exit_code, wall_ms=wall_ms, cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
+        return dict(pid=child.pid, exit_code=exit_code, wall_ms=wall_ms, cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
                     peak_rss_kib=usage.ru_maxrss, runner_peak_rss_kib_at_spawn=runner_peak_at_spawn,
                     input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock,
                     output=stdout.read().decode(errors='replace'), errors=stderr.read().decode(errors='replace'),
@@ -578,7 +637,7 @@ def check_listing(output, expected_ids):
                f'wrong list metadata for {expected_ids[index]}')
 
 
-def run_workloads(args, runner, root):
+def run_workloads(args, runner, root, builds=None):
     node = [args.node]
     helper = node + [str(REPO / 'scripts/bench/workload.cjs')]
     cli = node + [str(BUNDLE)]
@@ -591,6 +650,11 @@ def run_workloads(args, runner, root):
             runner.run('cli/version', cli + ['--version'], check_version)
 
     for count in args.counts:
+        if args.workload == 'managed-read':
+            from managed_read import run_count
+            run_count(args, REPO, root, count, node, runner.run, builds)
+            continue
+
         home = root / f'library-{count}'
         expected_ids = [f'bench-{i:05}' for i in range(count)]
         if args.workload in SIGNATURE_WORKLOADS:
@@ -977,8 +1041,9 @@ def main():
     runner = ProcessRunner(args.out, fixture_environment(root), args.timeout, interrupts)
     failure = None
     try:
-        (args.out / 'environment.json').write_text(json.dumps(collect_metadata(args, runner, root), indent=2))
-        run_workloads(args, runner, root)
+        metadata = collect_metadata(args, runner, root)
+        (args.out / 'environment.json').write_text(json.dumps(metadata, indent=2))
+        run_workloads(args, runner, root, metadata.get('compared_builds'))
     except BaseException as error:
         failure = error
 

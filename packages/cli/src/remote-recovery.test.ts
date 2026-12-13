@@ -288,6 +288,25 @@ test("the CLI exposes lock recovery and keeps remote state backward compatible",
   assert.match(help.stdout, /remote reconcile \[--adopt\] \[--recover-lock\] \[--json\]/);
 });
 
+test("remote publish opens its explicit reader once and revoke never opens it", async (t) => {
+  const home = await temporaryHome(t);
+  const backend = new LocalDocumentBackend(home);
+  const deployment = new RecordingRemoteDeploymentPort();
+  let reads = 0;
+  const workflow = new RemoteWorkflow((write) => {
+    reads += 1;
+    return backend.withReadView(write);
+  }, home, deployment);
+
+  await workflow.init({ accountId: "c".repeat(32), projectName: "scoped-export" });
+  await workflow.publish();
+  assert.equal(reads, 1);
+
+  await workflow.revoke();
+  assert.equal(reads, 1);
+  assert.equal(deployment.deployCalls.length, 2);
+});
+
 test("remote workflow recovers publish and revoke", async (t) => {
   const html = "<!doctype html><html><body>Report</body></html>";
   const remoteHome = await temporaryHome(t);

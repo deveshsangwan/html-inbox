@@ -6,6 +6,7 @@ import platformTest, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { SYNC_LIMITS } from "./sync-model";
+import { readManagedLedgerBytes } from "./sync-ledger-reader";
 import { ManagedSyncStore } from "./sync-store";
 import { startOwnedSyncWorker } from "./sync-worker";
 
@@ -35,6 +36,50 @@ async function fixture(t: TestContext) {
 
   return { home, store, cleanup, ledgerPath: path.join(home, "sync", "ledger.json") };
 }
+
+test("fresh ledger bytes are isolated before the final handle check", async (t) => {
+  const { ledgerPath } = await fixture(t);
+  const original = await readFile(ledgerPath);
+  const slab = Buffer.alloc(original.length + 8);
+  const neighbour = slab.subarray(0, 8);
+  const concat = Buffer.concat;
+  let pooled = false;
+  t.mock.method(Buffer, "concat", (...args: Parameters<typeof Buffer.concat>) => {
+    const bytes = concat(...args);
+    if (!bytes.equals(original)) {
+      return bytes;
+    }
+
+    pooled = true;
+    bytes.copy(slab, neighbour.length);
+    return slab.subarray(neighbour.length);
+  });
+
+  const openFile = fs.open;
+  let checks = 0;
+  t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+    const file = await openFile(...args);
+    if (args[0] === ledgerPath) {
+      const stat = file.stat.bind(file);
+      t.mock.method(file, "stat", async (options?: { bigint?: boolean }) => {
+        const info = await stat(options);
+        if (++checks === 2) {
+          assert(pooled);
+          Buffer.from(neighbour.buffer, neighbour.length).fill(0);
+        }
+
+        return info;
+      });
+    }
+
+    return file;
+  });
+
+  const bytes = await readManagedLedgerBytes(ledgerPath);
+  assert.equal(checks, 2);
+  assert.deepEqual(bytes, original);
+  assert.equal(bytes.buffer.byteLength, bytes.length);
+});
 
 async function holdReplacement(t: TestContext, ledgerPath: string, replace: () => Promise<void>, phase: "lstat-result" | "opened-handle" | "completed-handle", limit = 1, validReplacement = true) {
   const originalLstat = fs.lstat;
