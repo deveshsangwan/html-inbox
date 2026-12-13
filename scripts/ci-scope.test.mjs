@@ -16,7 +16,8 @@ test("pushes, incomplete input, shared files and unknown paths select all groups
   assert.deepEqual(changed(), all);
 
   for (const file of ["package.json", "pnpm-lock.yaml", "scripts/package-tailscale-fixture.mjs",
-    ".github/workflows/verify.yml", "scripts/ci-scope.mjs", "new/path"]) {
+    ".github/workflows/verify.yml", "scripts/ci-scope.mjs", "new/path",
+    "scripts/verify-site.mjs", "scripts/site-theme.test.mjs"]) {
     assert.deepEqual(changed("README.md", file), all);
   }
 });
@@ -49,34 +50,62 @@ test("the merge diff includes earlier commits and the old side of a rename", (t)
   git("add", ".");
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
+  assert.deepEqual(planForEvent("pull_request", base, cwd), all);
 
   git("switch", "-qc", "topic");
   git("mv", "skills/old.md", "README.md");
   git("commit", "-qm", "move");
   mkdirSync(path.join(cwd, "docs"));
-  writeFileSync(path.join(cwd, "docs", "two\nlines.md"), "example");
+  const filename = process.platform === "win32" ? "two words.md" : "two\nlines.md";
+  writeFileSync(path.join(cwd, "docs", filename), "example");
   git("add", ".");
   git("commit", "-qm", "docs");
   const topic = git("rev-parse", "HEAD");
   git("switch", "-q", "base");
+  writeFileSync(path.join(cwd, "package.json"), "{}");
+  git("add", ".");
+  git("commit", "-qm", "base advances independently");
   git("merge", "-q", "--no-ff", "-m", "merge", "topic");
 
-  assert.deepEqual(planForEvent("pull_request", base, cwd), { ...site, skills: true });
-  assert.deepEqual(planForEvent("pull_request", topic, cwd), all);
+  assert.deepEqual(planForEvent("pull_request", topic, cwd), { ...site, skills: true });
+  assert.deepEqual(planForEvent("pull_request", base, cwd), all);
 });
 
-test("draft source feedback expands on review and never narrows shared or unknown changes", () => {
+test("the source matrix runs each group once and keeps timing-sensitive suites off general runners", () => {
   const source = changed("packages/cli/src/index.ts");
-  const draft = workflowOutputs(source, true);
+  const focused = changed("packages/cli/src/index.test.ts");
 
-  assert.equal(draft.preview, true);
-  assert.deepEqual(draft.nodes, [24]);
-  assert.deepEqual(draft.shards, ["1/2", "2/2", "general"]);
-  assert.deepEqual(workflowOutputs(source, false), { ...draft, preview: false, nodes: [20, 24] });
+  for (const [plan, draft, count, preview] of [
+    [all, true, 8, false], [source, false, 8, false], [source, true, 3, true],
+    [focused, true, 4, false], [focused, false, 4, false],
+  ]) {
+    const outputs = workflowOutputs(plan, draft);
+    assert.equal(outputs.preview, preview);
+    assert.equal(outputs.matrix.length, count);
 
+    const actual = outputs.matrix.flatMap(({ os, node, shard, secondShard }) => {
+      if (secondShard) {
+        assert.equal(os, "ubuntu-latest");
+        assert.equal(shard, "1/2");
+        assert.equal(secondShard, "2/2");
+      }
+
+      return [shard, secondShard].filter(Boolean).map((name) => `${os} ${node} ${name}`);
+    });
+
+    const expected = ["windows-latest 24 1/1"];
+    for (const platform of preview ? ["ubuntu-latest 24"] : ["ubuntu-latest 20", "ubuntu-latest 24", "macos-latest 20"]) {
+      const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "general"];
+      expected.push(...groups.map((name) => `${platform} ${name}`));
+    }
+
+    assert.deepEqual(actual.sort(), expected.sort());
+  }
+});
+
+test("only broad source drafts without skills can use shortened feedback", () => {
   for (const plan of [all, site, changed(".github/workflows/verify.yml"), changed("unknown"),
     changed("packages/cli/src/a.test.ts"), changed("packages/cli/src/index.ts", "skills/x.md")]) {
     assert.equal(workflowOutputs(plan, true).preview, false);
-    assert.deepEqual(workflowOutputs(plan, true).nodes, [20, 24]);
   }
 });
