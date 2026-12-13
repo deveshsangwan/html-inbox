@@ -170,11 +170,7 @@ jobs:
   browser-linux:
     needs: plan
     if: needs.plan.outputs.browser == 'true'
-    name: Browser (ubuntu-latest, ${{ matrix.node }})
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20, 24]
+    name: Browser (ubuntu-latest, Node 24 and 20)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
@@ -200,14 +196,22 @@ jobs:
         run: node -e "require('node:assert/strict').equal(require('playwright/package.json').version, '1.63.0')"
 
       - name: Build
+        id: build
         run: pnpm build
 
-      - name: Select test runtime
+      - name: Browser tests on Node 24
+        run: node scripts/run-browser-tests.mjs
+
+      # Keep both results when the first suite fails, without pulling a second image.
+      - name: Select Node 20
+        id: node20
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 20
 
-      - name: Browser tests
+      - name: Browser tests on Node 20
+        if: ${{ !cancelled() && steps.node20.outcome == 'success' }}
         run: node scripts/run-browser-tests.mjs
 
   browser-native:
