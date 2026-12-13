@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
@@ -17,7 +17,33 @@ const shells = process.platform === "win32"
   ? [powershellPath, path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")]
   : ["/bin/bash", ...await access("/bin/zsh").then(() => ["/bin/zsh"]).catch(() => [])];
 
+test("Windows registry smoke preserves a failed native status even when stdout reports running", { skip: !powershellPath }, async (t) => {
+  // Keep the Windows-only helper separate while #113 changes the shared selector imports.
+  const { readRegistryResolution } = await import("./skill-cli-fixtures.mjs");
+  const fixture = await createExecutables(t, { version: "0.5.0" });
+  const registryResolution = await readRegistryResolution(fixture.cwd);
+  await writeFile(path.join(fixture.cwd, "recording", "html-inbox.cjs"), `
+if (process.argv[2] === "--version") {
+  console.log("0.5.0");
+} else {
+  console.log(JSON.stringify({ state: "running" }));
+  process.exitCode = 23;
+}
+`);
+
+  const result = await runResolvedCli(registryResolution, ["viewer", "status", "--json"], fixture);
+  assert.equal(result.code, 23, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { state: "running" });
+  assert.match(result.stderr, /Windows dispatcher exit: 23/);
+});
+
 for (const shell of shells) {
+  // Fixtures have private directories and logs. Overlap shell startup without
+  // reordering the commands within any operation.
+  describe(`${path.basename(shell)} CLI resolution`, { concurrency: 2 }, () => registerShellTests(shell));
+}
+
+function registerShellTests(shell) {
   test(`${path.basename(shell)} selects once and reuses its prefix throughout an operation`, async (t) => {
     for (const version of ["0.2.0", "0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", null]) {
       const fixture = await createExecutables(t, { version });

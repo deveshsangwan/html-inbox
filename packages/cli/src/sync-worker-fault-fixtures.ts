@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { inspect } from "node:util";
 import { canonicalKey, parseBoolean, parseInteger, parseObject, parseString, parseUuid } from "./sync-model";
 import type { SyncRoute } from "./sync-model";
-import { parseReceipt } from "./sync-ledger";
+import { parseReceipt, type SyncLedger } from "./sync-ledger";
 import { createSyncHttpsCredentials, startSyncHttpsProxy } from "./sync-https-fixtures";
 import type { SyncFixtureFault } from "./sync-https-fixtures";
 import { assertLoopbackClosed, startSyncApplication } from "./sync-protocol-fixture";
@@ -19,7 +19,7 @@ import type { SyncRuntimeConfig } from "./sync-runtime-config";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { createFixturePortScope } from "./fixture-port-leases";
 import { startOwnedSyncWorker } from "./sync-worker";
-import { readPrivateFile } from "./sync-files";
+import { readPrivateFile, readSyncOwnership, withStoreLock } from "./sync-files";
 
 export const syntheticBytes = Buffer.from("\ufeff<!doctype html>\r\n<html><body>worker fixture π</body></html>\r\n");
 
@@ -67,6 +67,23 @@ export function parsePublication(value: unknown) {
 export async function writePrivateJson(file: string, value: unknown) {
   await writeFile(file, `${JSON.stringify(value)}\n`, { mode: 0o600 });
   return file;
+}
+
+export async function reportWorkerFailure(t: TestContext, selected: { home: string; name: string }) {
+  try {
+    const log = await readPrivateFile(path.join(selected.home, "sync", "worker", "worker.log"), 16 * 1024);
+    const messages = log.toString("utf8").split("\n").filter((line) =>
+      (line.startsWith("html-inbox: ") && !line.startsWith("html-inbox: Inbox ")) || line.startsWith('{"type":"credential-startup-failure",'));
+
+    // Worker logs can contain private paths and error text. Emit only fingerprints and fixed errno hints.
+    const failures = messages.slice(-4).map((line) => ({
+      messageSHA256: createHash("sha256").update(line.replace(/^html-inbox: /, "")).digest("hex"),
+      errnoHints: ["EADDRINUSE", "EADDRNOTAVAIL", "EACCES", "EPERM", "ENOENT", "EIO", "ENOSPC", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ABORT_ERR"].filter((code) => line.includes(code)),
+    }));
+    t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logBytes: log.length, failures }));
+  } catch {
+    t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logAvailable: false }));
+  }
 }
 
 export async function createWorkerFixture(t: TestContext, options: { observeViewerStop?: boolean } = {}) {
@@ -146,7 +163,7 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
   portScope = await createFixturePortScope();
   const allocatePort = portScope.allocatePort;
 
-  function launch(args: string[], options: { entry?: string; timeoutMs?: number } = {}) {
+  function launch(args: string[], options: { entry?: string; timeoutMs?: number; ipc?: boolean } = {}) {
     const selectedName = args[args.indexOf("--inbox") + 1];
     const viewerPort = selectedName ? selectedViewerPorts.get(selectedName) : undefined;
     const binding = args.filter((arg) => arg === "--inbox").length === 1
@@ -155,8 +172,10 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
       ? ["--require", path.join(__dirname, "viewer-record-observation-child.js")]
       : [];
     const child = spawn(process.execPath, [...preload, options.entry ?? path.join(__dirname, "index.js"), ...args], {
-      cwd: root, env: { ...env, HTML_INBOX_PORT: String(viewerPort ?? 1) }, stdio: ["ignore", "pipe", "pipe"],
+      cwd: root, env: { ...env, HTML_INBOX_PORT: String(viewerPort ?? 1) },
+      stdio: options.ipc ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
     });
+    assert.ok(child.stdout && child.stderr);
     launchedCli += 1;
     let stdout = "";
     let stderr = "";
@@ -198,20 +217,7 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
     if (expectedCode !== undefined && result.code !== expectedCode && args[0] === "sync" && args[1] === "worker" && args.filter((arg) => arg === "--inbox").length === 1) {
       const selected = inboxes.find((inbox) => inbox.name === args[args.indexOf("--inbox") + 1]);
       if (selected) {
-        try {
-          const log = await readPrivateFile(path.join(selected.home, "sync", "worker", "worker.log"), 16 * 1024);
-          const messages = log.toString("utf8").split("\n").filter((line) =>
-            (line.startsWith("html-inbox: ") && !line.startsWith("html-inbox: Inbox ")) || line.startsWith('{"type":"credential-startup-failure",'));
-
-          // Worker logs can contain private paths and error text. Emit only fingerprints and fixed errno hints.
-          const failures = messages.slice(-4).map((line) => ({
-            messageSHA256: createHash("sha256").update(line.replace(/^html-inbox: /, "")).digest("hex"),
-            errnoHints: ["EADDRINUSE", "EADDRNOTAVAIL", "EACCES", "EPERM", "ENOENT", "EIO", "ENOSPC", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ABORT_ERR"].filter((code) => line.includes(code)),
-          }));
-          t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logBytes: log.length, failures }));
-        } catch {
-          t.diagnostic(JSON.stringify({ workerCommandFailure: selected.name, logAvailable: false }));
-        }
+        await reportWorkerFailure(t, selected);
       }
     }
 
@@ -282,6 +288,21 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
 
 export type WorkerFixture = Awaited<ReturnType<typeof createWorkerFixture>>;
 export type FixtureInbox = Awaited<ReturnType<WorkerFixture["inbox"]>>;
+
+export async function waitForSourceSetup(description: string, source: FixtureInbox, ready: (ledger: SyncLedger) => boolean) {
+  const setupDirectory = path.join(source.home, "sync");
+  const deadline = Date.now() + 8000;
+
+  // Take each setup snapshot between worker commits. Release before polling again or starting the actual fault.
+  const observe = () => withStoreLock(setupDirectory, deadline - Date.now(), async () => {
+    const owner = await readSyncOwnership(path.join(setupDirectory, "mutation.lock"));
+    assert.equal(owner?.pid, process.pid, "setup snapshot must hold the source mutation lock");
+
+    return source.store.snapshot();
+  });
+
+  return waitUntil(description, observe, ready, deadline - Date.now());
+}
 
 export async function exists(file: string) {
   try { await lstat(file); return true; } catch (error) {

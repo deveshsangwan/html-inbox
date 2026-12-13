@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { setTimeout: delay } = require('node:timers/promises');
-const dist = path.resolve(__dirname, '../../packages/cli/dist');
+let dist = path.resolve(__dirname, '../../packages/cli/dist');
 const load = name => require(path.join(dist, name));
 
 // A per-document label keeps equal-size bodies distinct, so byte checks also verify identity.
@@ -16,7 +16,7 @@ function html(size, shape = 'text', label = '') {
   return head + unit.repeat(Math.floor(remaining / unit.length)) + ' '.repeat(remaining % unit.length) + tail;
 }
 
-async function seed(root, count, size) {
+async function seed(root, count, size, sharedBody) {
   const { parseDocumentMetadata } = load('documents.js');
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
   for (let i = 0; i < count; i++) {
@@ -26,7 +26,7 @@ async function seed(root, count, size) {
       createdAt: '2026-11-07T00:00:00.000Z', sourceFileName: 'fixture.html' });
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     await fs.writeFile(path.join(directory, 'metadata.json'), JSON.stringify(metadata), { mode: 0o600 });
-    await fs.writeFile(path.join(directory, 'index.html'), html(size, 'text', id), { mode: 0o600 });
+    await fs.writeFile(path.join(directory, 'index.html'), sharedBody ?? html(size, 'text', id), { mode: 0o600 });
   }
 }
 
@@ -118,9 +118,9 @@ function assertViewerIndex(body, count) {
 }
 
 async function main() {
-  const [mode, root, countValue, sizeValue, samplesValue, shape = 'text', candidate] = process.argv.slice(2);
+  const [mode, root, countValue, sizeValue, samplesValue, shape = 'text', candidate, implementationDist] = process.argv.slice(2);
   const count = Number(countValue), size = Number(sizeValue), samples = Number(samplesValue);
-  const record = async (label, operation) => {
+  const record = async (label, operation, inspect) => {
     const ioBefore = await readIo();
     const cpu = process.cpuUsage();
     const start = performance.now();
@@ -131,6 +131,7 @@ async function main() {
     const used = process.cpuUsage(cpu);
     const ioAfter = await readIo();
 
+    const inspection = inspect ? await inspect() : {};
     const name = typeof label === 'function' ? label(result) : label;
     console.log(JSON.stringify({
       label: ['viewer', 'worker'].includes(mode) ? `${name}/${count}` : name,
@@ -139,11 +140,17 @@ async function main() {
       cpu_ms: (used.user + used.system) / 1000,
       rss_bytes: process.memoryUsage().rss,
       ...result,
+      ...inspection,
     }));
     return result;
   };
 
   if (mode === 'seed') return seed(root, count, size);
+  if (mode === 'signature-setup' || mode === 'signatures' || mode === 'signature-history') {
+    if (implementationDist) dist = path.resolve(implementationDist);
+
+    return require('./signatures.cjs').runSignatures({ root, count, size, record, seed, html, setup: mode === 'signature-setup', historyOnly: mode === 'signature-history', signatureMode: shape, implementationDist: dist });
+  }
   if (mode === 'sync' || mode === 'managed') {
     return require('./sync.cjs').runSync({ root, count, size, samples, record, mode });
   }

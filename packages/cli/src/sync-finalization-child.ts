@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
 import { ManagedSyncStore } from "./sync-store";
 import * as workerClient from "./sync-worker-client";
 import * as viewerServer from "./viewer-server";
 import { main } from "./index";
 import { mock } from "node:test";
-import { access, rename, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseObject, parseString } from "./sync-model";
 
@@ -29,19 +29,22 @@ function recordPhase(phase: string) {
 
 async function holdFinalization() {
   stats.holds += 1;
-  const marker = path.join(process.cwd(), "finalization-marker.json");
-  recordPhase("writing");
-  await writeFile(`${marker}.tmp`, JSON.stringify({ boundary, stats }), { mode: 0o600 });
-  await rename(`${marker}.tmp`, marker);
-  recordPhase("renamed");
-  while (true) {
-    const released = await access(path.join(process.cwd(), "finalization-release")).then(() => true, () => false);
-    if (released && (!shouldSignal || stats.signals === 1)) break;
-    await delay(5);
-  }
-  if (shouldSignal) {
-    // Parent sends SIGINT to this retained child while this await is held.
-    assert.equal(stats.signals, 1);
+  const channel = process.channel;
+  assert.ok(process.send && channel);
+
+  // A signal listener alone does not keep Node alive. Keep the IPC handle
+  // referenced until the parent releases the hold with SIGINT or a message.
+  channel.ref();
+  try {
+    const released = once(process, shouldSignal ? "SIGINT" : "message");
+    recordPhase("held");
+    process.send({ boundary, stats });
+
+    const [command] = await released;
+    if (!shouldSignal) assert.equal(command, "continue");
+    assert.equal(stats.signals, shouldSignal ? 1 : 0);
+  } finally {
+    channel.unref();
   }
 }
 
@@ -53,12 +56,27 @@ mock.method(workerClient, "contactWorker", async (...parameters: Parameters<type
   }
 
   if (parameters[1] === "cancel") {
-    cancellation.requests.push({ ticketId: parseString(parameters[2]), budgetMs: (parameters[3] ?? 0) - Date.now() });
+    const deadline = parameters[3] ?? 0;
+    cancellation.requests.push({ ticketId: parseString(parameters[2]), budgetMs: deadline - Date.now() });
     if (action === "signal-cancel-fails") {
       cancellation.failures += 1;
       throw new Error("Controlled best-effort cancellation unavailable");
     }
+
+    // Production deliberately tolerates cancellation failures. Keep the outcome
+    // observable without printing the control response or any ticket IDs.
+    recordPhase("cancelling");
+    try {
+      const result = await contact(...parameters);
+      const accepted = typeof result === "object" && result !== null && "cancelled" in result && result.cancelled === true;
+      recordPhase(accepted ? "cancelled" : "cancel-inactive");
+      return result;
+    } catch (error) {
+      recordPhase(Date.now() >= deadline ? "cancel-expired" : "cancel-failed");
+      throw error;
+    }
   }
+
   const result = await contact(...parameters);
   if (parameters[1] === "run") {
     cancellation.submitted.push(parseString(parseObject(parameters[2], "submitted run").ticketId));

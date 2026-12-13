@@ -329,8 +329,9 @@ for (const outcome of ["unavailable", "confirmed", "suppressed"] as const) {
       f.calls.lookups += 1;
       if (args[0] !== eligible.id) return lookup.apply(this, args);
       eligibleLookups += 1;
+
+      const lookupDeadline = args[3];
       if (eligibleLookups === 2 && !finalAvailable) {
-        const lookupDeadline = args[3];
         assert.ok(lookupDeadline);
         assert.ok(lookupDeadline - Date.now() <= 200);
         assert.ok(lookupDeadline < f.overallDeadline);
@@ -338,7 +339,11 @@ for (const outcome of ["unavailable", "confirmed", "suppressed"] as const) {
         return f.holdLookup(() => lookup.apply(this, args));
       }
 
-      const result = await lookup.apply(this, args);
+      const result = await lookup.apply(this, args).catch((error: unknown) => {
+        t.diagnostic(JSON.stringify({ kind: "intended-custody-lookup", eligibleLookups, error: String(error),
+          remainingMs: lookupDeadline === undefined ? null : lookupDeadline - Date.now() }));
+        throw error;
+      });
       if (eligibleLookups === 1) {
         assert.equal(result.isCommitted, false);
         // Establish real custody before the later lookup exercises its short deadline.
