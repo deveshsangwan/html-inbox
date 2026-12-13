@@ -8,7 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createPackageTailscaleFixture } from "./package-tailscale-fixture.mjs";
-import { readResolution, runResolvedCli } from "./skill-cli-fixtures.mjs";
+import { readRegistryResolution, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 assert(Number(process.versions.node.split(".")[0]) >= 20, "Registry smoke check requires Node.js 20 or newer");
 assert.equal(process.argv.length, 2, "Registry smoke check takes no arguments");
@@ -20,7 +20,7 @@ let cleanupEnvironment;
 let failure;
 
 try {
-  resolution = await readResolution();
+  resolution = await readRegistryResolution(temporaryRoot);
   consumerRoot = path.join(temporaryRoot, "empty consumer");
   await mkdir(consumerRoot);
   const environment = await createConsumerEnvironment(temporaryRoot);
@@ -424,7 +424,7 @@ async function verifyRegistryFailure(resolution, cwd, env, sourcePath) {
 
 async function runCli(resolution, args, cwd, env) {
   const result = await runResolvedCli(resolution, args, { cwd, env });
-  assert.equal(result.code, 0, `Resolved inbox ${args[0]} failed.\n${result.stdout}${result.stderr}`);
+  assert.equal(result.code, 0, `Resolved inbox ${JSON.stringify(args)} exited ${result.code}.\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
 
   return result;
 }

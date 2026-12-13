@@ -1,6 +1,6 @@
 # Releasing HTML Inbox
 
-The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and contains one self-contained ncc executable with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
+The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
 
 ## Prepare 0.6.3
 
@@ -53,7 +53,7 @@ If npm accepts the version but verification lags, inspect the registry and prese
    ```
 
 4. Review the change, commit it, and record the exact release commit. Keep the website guides consistent with the released commands.
-5. Inspect the packed files. The package should contain `bundle/index.js`, `README.md`, `LICENSE`, and `package.json`, with no runtime dependencies, credentials, inbox documents, or source tests.
+5. Inspect the packed files. Compare the tarball inventory with the clean ncc build. It must contain `bundle/index.js` and every emitted chunk alongside it, plus `README.md`, `LICENSE`, and `package.json`. Reject missing chunks, leftover output, runtime dependencies, credentials, inbox documents, and source tests. Install the inspected tarball in a fresh consumer and exercise both `--help` and an ordinary command that loads chunks.
 
 On hosts where zsh startup adds Node to the resolver tests' restricted PATH, run verification with `ZDOTDIR` set to an empty temporary directory, then remove that directory. This isolates shell configuration without weakening the tests or changing the user's shell files.
 

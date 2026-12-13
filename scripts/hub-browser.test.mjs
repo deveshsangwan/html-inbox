@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rename, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rename, stat } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { chromium } from "playwright";
 import { LocalDocumentBackend } from "../packages/cli/dist/backend.js";
 import { getInboxInstanceId } from "../packages/cli/dist/viewer-records.js";
-import { startHub } from "../packages/cli/dist/hub.js";
 import { isolationHtml } from "./browser-fixtures.mjs";
+import { createHubBrowserFixture } from "./hub-browser-fixture.mjs";
 
 test("hub dropdown applies filters immediately and preserves query, history and keyboard focus", { timeout: 30_000 }, async (t) => {
   const { page, context, origin } = await createFilterFixture(t);
@@ -113,15 +111,15 @@ async function assertFilterResults(page, inbox, query, titles, count) {
 }
 
 async function createFilterFixture(t, contextOptions = {}) {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-filter-browser-")));
-  let browser;
-  let hub;
-  t.after(async () => {
-    await browser?.close();
-    await hub?.close();
-    await rm(root, { recursive: true, force: true });
-  });
+  const { browser, origin } = await createHubBrowserFixture(t, "html-inbox-filter-browser-", "Filter test", createFilterSources);
+  const context = await browser.newContext(contextOptions);
+  const page = await context.newPage();
+  page.setDefaultTimeout(5_000);
 
+  return { page, context, origin };
+}
+
+async function createFilterSources(root) {
   const sources = [];
   for (const name of ["home", "office", "scratch"]) {
     const home = path.join(root, name);
@@ -138,39 +136,12 @@ async function createFilterFixture(t, contextOptions = {}) {
     sources.push({ name, home, instanceId });
   }
 
-  hub = await startHub({ schemaVersion: 1, name: "Filter test", sources }, 0);
-  browser = await chromium.launch(process.env.HTML_INBOX_BROWSER_EXECUTABLE ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE } : {});
-  const context = await browser.newContext(contextOptions);
-  const page = await context.newPage();
-  page.setDefaultTimeout(5_000);
-
-  return { page, context, origin: hub.urls[0] };
+  return sources;
 }
 
 test("hub reads colliding source IDs with search, filters, isolation and partial failure", { timeout: 30_000 }, async (t) => {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), "html-inbox-hub-browser-")));
-  let browser;
-  let hub;
-  t.after(async () => {
-    await browser?.close();
-    await hub?.close();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  const sources = [];
-  for (const name of ["home", "office"]) {
-    const home = path.join(root, name);
-    await new LocalDocumentBackend(home, undefined, () => "same-id").publish({
-      originalBytes: Buffer.from(name === "home" ? isolationHtml : "<!doctype html><html><body><h1>Office content</h1><pre><code>  office();\n\treturn;  \n</code></pre></body></html>"),
-      title: `${name} report`, type: "report", sourceFileName: `${name}.html`,
-    });
-    sources.push({ name, home, instanceId: await getInboxInstanceId(home) });
-  }
-
   const hubName = "Development ".repeat(16).trim();
-  hub = await startHub({ schemaVersion: 1, name: hubName, sources }, 0);
-  const origin = hub.urls[0];
-  browser = await chromium.launch(process.env.HTML_INBOX_BROWSER_EXECUTABLE ? { executablePath: process.env.HTML_INBOX_BROWSER_EXECUTABLE } : {});
+  const { root, sources, origin, browser } = await createHubBrowserFixture(t, "html-inbox-hub-browser-", hubName, createCollidingSources);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.addInitScript(() => {
     if (window !== window.top) {
@@ -240,6 +211,20 @@ test("hub reads colliding source IDs with search, filters, isolation and partial
   await page.getByRole("link", { name: /^home report/ }).click();
   await assertScopedCopy(page, "/sources/home/documents/same-id/copy.json", "Quarterly results\nloading\nloading");
 });
+
+async function createCollidingSources(root) {
+  const sources = [];
+  for (const name of ["home", "office"]) {
+    const home = path.join(root, name);
+    await new LocalDocumentBackend(home, undefined, () => "same-id").publish({
+      originalBytes: Buffer.from(name === "home" ? isolationHtml : "<!doctype html><html><body><h1>Office content</h1><pre><code>  office();\n\treturn;  \n</code></pre></body></html>"),
+      title: `${name} report`, type: "report", sourceFileName: `${name}.html`,
+    });
+    sources.push({ name, home, instanceId: await getInboxInstanceId(home) });
+  }
+
+  return sources;
+}
 
 async function assertScopedCopy(page, copyUrl, expected) {
   assert.equal(await page.locator("[data-copy-dialog]").getAttribute("data-copy-url"), copyUrl);
