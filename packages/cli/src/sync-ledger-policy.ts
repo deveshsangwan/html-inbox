@@ -1,5 +1,5 @@
-import { type ManagedRecord, type OutboxEntry, type RouteRetryState, type SyncLedger, outboxKey } from "./sync-ledger";
-import { type OriginState, type SyncRoute, stateFingerprint, SYNC_DEFAULTS } from "./sync-model";
+import { type DurableReceipt, type ManagedRecord, type OutboxEntry, type RouteRetryState, type SyncLedger, outboxKey } from "./sync-ledger";
+import { type OriginState, type SyncRoute, sameImmutableDescriptor, stateFingerprint, SYNC_DEFAULTS } from "./sync-model";
 import { isHistoryWait } from "./sync-failure";
 
 export function routeOriginGrant(route: SyncRoute, inboxId: string, historyEpoch?: string) {
@@ -23,6 +23,27 @@ export function currentCustodyReceipt(ledger: SyncLedger, route: SyncRoute, reco
     receipt.fingerprint === stateFingerprint(record) && (entry
       ? entry.disposition === "confirmed" && receipt.storageIncarnation === entry.receiverStorageIncarnation && receipt.disposition === entry.receiptDisposition
       : receipt.receiverInboxId === ledger.inboxId && receipt.storageIncarnation === ledger.storageIncarnation));
+}
+
+/**
+ * The only permitted overtaking is a live receipt answered for a state that a newer local tombstone of the same
+ * immutable document has replaced. Deletion is terminal, so any other pairing (a deleted receipt against a newer live
+ * record, live against live, deleted against deleted) is a history conflict and stays fail-closed.
+ */
+export function isOvertakenReceipt(receipt: DurableReceipt, entry: OutboxEntry | undefined, record: ManagedRecord | undefined): boolean {
+  if (receipt.originState.state !== "live" || record?.state !== "deleted") {
+    return false;
+  }
+
+  if (!entry || entry.disposition === "retired" || entry.fingerprint !== stateFingerprint(record)) {
+    return false;
+  }
+
+  if (entry.receiverStorageIncarnation !== null && entry.receiverStorageIncarnation !== receipt.storageIncarnation) {
+    return false;
+  }
+
+  return sameImmutableDescriptor(record, receipt.originState) && record.version > receipt.originState.version;
 }
 
 export function hasTrustedOriginHistory(ledger: SyncLedger, inboxId: string, historyEpoch: string): boolean {

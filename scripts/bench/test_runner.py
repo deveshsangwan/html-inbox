@@ -338,17 +338,26 @@ class RunnerTests(unittest.TestCase):
     def failures(self, output):
         return [json.loads(line) for line in (output / 'failures.jsonl').read_text().splitlines()]
 
-    def test_one_record_smoke_is_sync_only(self):
+    def parse_counts(self, workload, counts):
         import run
 
-        def parse(workload):
-            arguments = ['run.py', workload, '--counts', '1', '--out', str(self.root / 'results'), '--allow-stale-build']
-            with mock.patch.object(sys, 'argv', arguments):
-                return run.parse_arguments()
+        arguments = ['run.py', workload, '--counts', counts, '--out', str(self.root / 'results'), '--allow-stale-build']
+        with mock.patch.object(sys, 'argv', arguments):
+            return run.parse_arguments()
 
-        self.assertEqual(parse('sync').counts, [1])
+    def test_only_sync_accepts_the_two_page_count(self):
+        self.assertEqual(self.parse_counts('sync', '0,129').counts, [0, 129])
+        self.assertEqual(self.parse_counts('sync', '1,129').counts, [1, 129])
+        for workload, counts in [('baseline', '129'), ('managed', '129'), ('sync', '129,129'), ('sync', '130')]:
+            with self.subTest(workload=workload, counts=counts):
+                with mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit) as error:
+                    self.parse_counts(workload, counts)
+                self.assertEqual(error.exception.code, 2)
+
+    def test_one_record_smoke_is_sync_only(self):
+        self.assertEqual(self.parse_counts('sync', '1').counts, [1])
         with mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit) as error:
-            parse('baseline')
+            self.parse_counts('baseline', '1')
         self.assertEqual(error.exception.code, 2)
 
     def test_successful_run_reports_samples_and_clean_receipt(self):
@@ -487,8 +496,15 @@ class RunnerTests(unittest.TestCase):
 
         # Keep a single sample per operation from the two-sample archive.
         operations = {row['label']: row for row in map(json.loads, peer['stdout'].splitlines())}
+        # Supply synthetic v3 byte counts so only the missing wire request invalidates this fixture.
+        for operation in operations.values():
+            for side in ('source', 'receiver'):
+                if side in operation:
+                    operation[side]['ledgerReplacementBytes'] = 4096 * operation[side]['commits']
+
         for phase in ('initial', 'noop'):
             operations[f'peer/{phase}/0'].update(historyReady=True, deadlineMs=300_000)
+
         operations['peer/noop/0']['wire']['requests'] = 0
         payload = '\n'.join(map(json.dumps, operations.values()))
         output = self.root / 'no-requests'

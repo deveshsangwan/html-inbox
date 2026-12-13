@@ -167,9 +167,13 @@ def verify(directory, commit, major, event, *, workspace=False):
     legacy = (not workspace and event != 'peer-smoke' and 'report_version' not in environment
               and 'dist_js_format' not in fingerprints
               and fingerprints['harness_sha256']['scripts/bench/run.py'] == LEGACY_RUNNER_SHA256)
-    version = environment.get('report_version')
-    expect(legacy or (type(version) is int and version == REPORT_VERSION
-                      and 'dist_js_format' in environment['fingerprints']), 'unknown report version')
+    if legacy:
+        version = 1
+    else:
+        version = environment.get('report_version')
+        supported = (REPORT_VERSION,) if workspace else (2, REPORT_VERSION)
+        expect('dist_js_format' in fingerprints and type(version) is int and version in supported,
+               'unknown report version')
 
     node = None
     repo = REPO
@@ -219,7 +223,7 @@ def verify(directory, commit, major, event, *, workspace=False):
         operations = ()
         if label in helpers:
             expect(row.get('behavior') == 'passed: helper output', f'unchecked helper: {label}')
-            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0], legacy=legacy)
+            operations = check_operations(row['stdout'], helpers[label], environment['sizes'][0], report_version=version)
         else:
             behavior = 'none' if label == 'control/spawn-floor' else 'passed'
             expect(row.get('behavior') == behavior, f'wrong behavior status: {label}')

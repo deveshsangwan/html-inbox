@@ -285,8 +285,11 @@ class ReportTests(unittest.TestCase):
         peer = next(row for row in rows if row['label'] == 'sync/100')
         noop = next(row for row in map(json.loads, peer['stdout'].splitlines()) if row['label'] == 'peer/noop/100')
         expected = {noop['label']: 1}
-        check_operations(json.dumps(noop), expected, legacy=True)
+        check_operations(json.dumps(noop), expected, report_version=1)
         noop.update(historyReady=True, deadlineMs=300_000)
+        check_operations(json.dumps(noop), expected, report_version=2)
+        for side in ('source', 'receiver'):
+            noop[side]['ledgerReplacementBytes'] = 4096 * noop[side]['commits']
         check_operations(json.dumps(noop), expected)
         for key, value in [('historyReady', False), ('deadlineMs', 30_000)]:
             with self.subTest(key=key):
@@ -295,6 +298,49 @@ class ReportTests(unittest.TestCase):
                 for changed in (missing, {**noop, key: value}):
                     with self.assertRaises(BehaviorCheckError):
                         check_operations(json.dumps(changed), expected)
+
+    def test_old_reports_cannot_pass_as_current_workspace_reports(self):
+        for archive, commit in ((ARCHIVE, COMMIT), (V2_ARCHIVE, V2_COMMIT)):
+            self.load_report('full20', archive)
+            with self.assertRaisesRegex(BehaviorCheckError, 'report version'):
+                verify(self.directory, commit, 20, 'workflow_dispatch', workspace=True)
+
+        path = self.directory / 'environment.json'
+        environment = json.loads(path.read_text())
+        path.write_text(json.dumps({**environment, 'report_version': REPORT_VERSION}))
+        with self.assertRaisesRegex(BehaviorCheckError, 'ledgerReplacementBytes'):
+            verify(self.directory, V2_COMMIT, 20, 'workflow_dispatch')
+
+    def test_peer_bytes_track_commits_including_empty_publication(self):
+        rows = self.load_report('full20', V2_ARCHIVE)
+        for row in rows:
+            if not row['label'].startswith('sync/'):
+                continue
+
+            for sample in map(json.loads, row['stdout'].splitlines()):
+                label = sample['label']
+                sides = [side for side in ('source', 'receiver') if side in sample]
+                for side in sides:
+                    sample[side]['ledgerReplacementBytes'] = 4096 * sample[side]['commits']
+
+                check_operations(json.dumps(sample), {label: 1}, 10240)
+                for side in sides:
+                    self.check_invalid_bytes(sample, side)
+
+    def check_invalid_bytes(self, sample, side):
+        label = sample['label']
+        counters = sample[side].copy()
+        del counters['ledgerReplacementBytes']
+        missing = {**sample, side: counters}
+        with self.subTest(label=label, side=side), self.assertRaisesRegex(BehaviorCheckError, 'ledgerReplacementBytes'):
+            check_operations(json.dumps(missing), {label: 1}, 10240)
+
+        inconsistent = counters['commits'] - 1 if counters['commits'] else 1
+        for value in (None, -1, True, 0.5, inconsistent):
+            changed = {**sample, side: {**counters, 'ledgerReplacementBytes': value}}
+            with self.subTest(label=label, side=side, value=value):
+                with self.assertRaisesRegex(BehaviorCheckError, 'ledgerReplacementBytes'):
+                    check_operations(json.dumps(changed), {label: 1}, 10240)
 
     def test_resource_fields_must_agree_with_the_fixture_even_when_timings_match(self):
         rows = self.load_report('full20')
@@ -319,6 +365,11 @@ class ReportTests(unittest.TestCase):
             ('viewer/0', 'viewer/index/0', 'response_bytes', 0),
             ('parser/text/10240', 'parser/text/10240', 'bytes', 1),
         ]
+        for side in ('source', 'receiver'):
+            for field in ('htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers'):
+                cases.append(('sync/100', 'peer/noop/100', f'{side}.{field}', 1))
+            cases.append(('sync/100', 'peer/noop/100', f'{side}.ledgerReplacementBytes', -1))
+
         for process, label, field, value in cases:
             with self.subTest(label=label, field=field):
                 row = next(row for row in rows if row['label'] == process)

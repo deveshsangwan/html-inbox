@@ -10,10 +10,11 @@ const { canonicalKey, stateFingerprint } = require("../../packages/cli/dist/sync
 const { ManagedSyncStore } = require("../../packages/cli/dist/sync-store.js");
 const { opaqueToken } = require("../../packages/cli/dist/sync-wire.js");
 
-function storageCounters(store) {
+function storageCounters(store, mode = "sync") {
   const counters = store.counters;
   return {
     commits: counters.events["ledger-renamed"] ?? 0,
+    ...(mode === "sync" ? { ledgerReplacementBytes: counters.ledgerReplacementBytes } : {}),
     htmlOpens: counters.htmlOpens,
     htmlBytesRead: counters.htmlBytes,
     hashPasses: counters.hashPasses,
@@ -117,15 +118,15 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
       const source = new ManagedSyncStore(sourceHome);
       await record(`${setup}enroll/${count}`, async () => {
         await source.enroll();
-        return { source: storageCounters(source) };
+        return { source: storageCounters(source, mode) };
       });
       await record(`${setup}publish/${count}`, async () => {
-        const before = storageCounters(source);
+        const before = storageCounters(source, mode);
         for (let index = 0; index < count; index += 1) {
           await source.publish(inputs[index], `document-${index}`);
         }
 
-        return { source: difference(storageCounters(source), before), bodyBytes };
+        return { source: difference(storageCounters(source, mode), before), bodyBytes };
       });
       await assertDocuments(source, inputs);
       await record(`${setup}status/${count}`, async () => {
@@ -191,7 +192,12 @@ async function runSync({ root, count, size = 10240, samples = 3, record, mode = 
         // Receiver state is verified after every pass, outside the timed interval.
         await record(`peer/initial/${count}`, () => reconcile("initial", count));
         await assertReceived(source, destination, route, inputs);
-        await record(`peer/noop/${count}`, () => reconcile("no-op", 0));
+        const noop = await record(`peer/noop/${count}`, () => reconcile("no-op", 0));
+        for (const counter of ["htmlOpens", "htmlBytesRead", "hashPasses", "bodyTransfers"]) {
+          assert.equal(noop.source[counter], 0, `sender ${counter}`);
+          assert.equal(noop.receiver[counter], 0, `receiver ${counter}`);
+        }
+
         const ledger = await assertReceived(source, destination, route, inputs);
 
         if (count > 0) {

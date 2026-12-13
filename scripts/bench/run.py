@@ -35,7 +35,7 @@ KILL_SETTLE_SECONDS = 2
 PROBE_TIMEOUT_SECONDS = 60
 HASH_CHUNK_BYTES = 1 << 20
 DIST_HASH_FORMAT = 'path-nul-size-nul-content-v2'
-REPORT_VERSION = 2
+REPORT_VERSION = 3
 
 
 class BehaviorCheckError(RuntimeError):
@@ -88,7 +88,7 @@ def parse_arguments():
         parser.error('counts and sizes must be comma-separated integers')
 
     if args.workload == 'sync':
-        allowed_counts = [*SUPPORTED_COUNTS, 1]
+        allowed_counts = [*SUPPORTED_COUNTS, 1, 129]
 
     if not args.node:
         parser.error('node was not found; supply --node with an executable path')
@@ -905,7 +905,24 @@ def check_metrics(row, fields, label):
             expect(type(value) is int and value >= 0, f'invalid {field} for {label}')
 
 
-def check_operation_resources(row, size, legacy):
+def check_storage(counters, label, report_version):
+    body = ('htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
+    check_metrics(counters, ('commits', *body), label)
+    if not label.startswith('peer/'):
+        return
+
+    if label.startswith('peer/noop/'):
+        expect(all(counters[field] == 0 for field in body), f'unexpected body work for {label}')
+
+    # Older offline reports predate the rename observer. Still validate any recorded byte count.
+    if report_version >= 3 or 'ledgerReplacementBytes' in counters:
+        check_metrics(counters, ('ledgerReplacementBytes',), label)
+        commits = counters['commits']
+        total = counters['ledgerReplacementBytes']
+        expect(total >= commits and (total == 0) == (commits == 0), f'invalid ledgerReplacementBytes for {label}')
+
+
+def check_operation_resources(row, size, report_version):
     label = row['label']
     amount = int(label.rsplit('/', 1)[1])
     check_metrics(row.get('io'), ('rchar', 'wchar', 'read_bytes', 'write_bytes', 'cancelled_write_bytes'), label)
@@ -913,10 +930,9 @@ def check_operation_resources(row, size, legacy):
         check_metrics(row, ('interval_ms',), label)
         expect(row.get('interval_ms') == 1000, f'wrong observation interval for {label}')
 
-    storage = ('commits', 'htmlOpens', 'htmlBytesRead', 'hashPasses', 'bodyTransfers')
     if label.startswith(('peer/initial/', 'peer/noop/', 'peer/repair/')):
-        check_metrics(row.get('source'), storage, label)
-        check_metrics(row.get('receiver'), storage, label)
+        check_storage(row.get('source'), label, report_version)
+        check_storage(row.get('receiver'), label, report_version)
         check_metrics(row.get('wire'), ('requests', 'rejected', 'requestBytes', 'responseBytes'), label)
         check_metrics(row, ('transferred',), label)
         phase = label.split('/')[1]
@@ -927,10 +943,10 @@ def check_operation_resources(row, size, legacy):
         # Each PUT sends the original uncompressed body. Protocol messages add to that lower bound.
         if transfers:
             expect(row['wire']['requestBytes'] >= transfers * size, f'payload smaller than bodies for {label}')
-        if not legacy or 'deadlineMs' in row:
+        if report_version >= 2 or 'deadlineMs' in row:
             check_metrics(row, ('deadlineMs',), label)
             expect(row.get('deadlineMs') == 300_000, f'wrong reconciliation deadline for {label}')
-        if not legacy or 'historyReady' in row:
+        if report_version >= 2 or 'historyReady' in row:
             expect(row.get('historyReady') is True, f'unconfirmed history for {label}')
 
         # A future receiver may commit multiple bodies together.
@@ -940,7 +956,7 @@ def check_operation_resources(row, size, legacy):
             check_metrics(row, ('records',), label)
             expect(row['records'] == amount, f'wrong record count for {label}')
         else:
-            check_metrics(row.get('source'), storage, label)
+            check_storage(row.get('source'), label, report_version)
             if 'publish/' in label:
                 check_metrics(row, ('bodyBytes',), label)
                 expect(row['bodyBytes'] == amount * size, f'wrong publication size for {label}')
@@ -970,7 +986,7 @@ def check_viewer_request(row, position):
         expect(row.get('document') == f'bench-{sample % count:05}', 'wrong viewer document rotation')
 
 
-def check_operations(output, expected, fixture_size=None, *, legacy=False, expected_signature_mode=None):
+def check_operations(output, expected, fixture_size=None, *, report_version=REPORT_VERSION, expected_signature_mode=None):
     operations = []
     counts = Counter()
     for line in output.splitlines():
@@ -982,7 +998,7 @@ def check_operations(output, expected, fixture_size=None, *, legacy=False, expec
         else:
             check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
-            check_operation_resources(row, fixture_size, legacy)
+            check_operation_resources(row, fixture_size, report_version)
         if label.startswith('viewer/'):
             check_viewer_request(row, len(operations))
         operations.append((label, row['wall_ms']))

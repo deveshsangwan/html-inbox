@@ -29,7 +29,11 @@ pnpm bench baseline --node /absolute/path/to/node20 --out artifacts/bench/node20
 pnpm test:bench
 ```
 
-`--sizes` accepts comma-separated 10240,1048576,9437184. CLI/viewer/managed/sync use the first size; the signature workloads require exactly one size; parser uses all sizes and both dense-element/text shapes. `--counts` accepts 0,100,1000,5000,10000. Sync also accepts 1 for a quick transfer, no-op and repair check. The runner refuses record workloads whose largest count times the first size exceeds 1 GiB of fixture bodies, because peer and managed runs build every input in memory first. For the baseline workloads, combinations above 100 records or 10 KiB have not been qualified. Large managed/sync runs preserve current durability and can be expensive, and each peer pass has a fixed 300-second reconciliation deadline. `--timeout` sets the per-child deadline, up to 3600 seconds, and also bounds metadata probes. There are no timing assertions.
+`--sizes` accepts comma-separated values from 10240, 1048576 and 9437184. CLI, viewer, managed and sync use the first size. Signature workloads require exactly one size. The parser uses every size with both dense-element and text inputs.
+
+`--counts` accepts 0, 100, 1000, 5000 and 10000 for the standard workloads. Sync also accepts 1 for a quick transfer, no-op and repair check, and 129 for two holdings pages. The separate `managed-read` comparison accepts only 1 and 100 with 10 KiB bodies.
+
+The runner refuses record workloads whose largest count times the first size exceeds 1 GiB of fixture bodies because peer and managed runs build every input in memory first. The 129-record check with 10 KiB bodies covers sync behavior only. Baseline combinations above 100 records or 10 KiB remain unqualified. Large managed and sync runs preserve current durability and can be expensive. Each peer pass has a fixed 300-second reconciliation deadline. `--timeout` sets the per-child deadline up to 3600 seconds and also bounds metadata probes. There are no timing assertions.
 
 The parser candidate must export synchronous `validateHtml`; it is trusted code that runs inside the helper process. Exact validation results must match the production validator on the measured input and a small adversarial corpus before timing. This does not replace the full validation unit tests. The helper measures the prebuilt fixture’s UTF-8 byte length before warm-up and checks it against the requested size. The measured validator gets one warm-up call per fixture with or without a candidate, so nested parser samples are comparable between the two modes. Candidate process totals also include running the production validator as the oracle, and that oracle call also warms parser code the candidate may share, so compare candidates only through the nested parser samples. Parser operation timings exclude module startup and input construction; process timings include them and behavior checks. Never compare parser microbenchmarks directly to end-to-end publication or full sync.
 
@@ -197,6 +201,12 @@ Peer sync runs production reconciliation and ingestion over authenticated loopba
 
 Use nested samples for production operation costs. Process rows also include setup, teardown and document checks that reparse the ledger per document. This verification cost grows faster than linearly with record count.
 
+On a no-op pass both peers must report zero body opens, bytes read, hashes and transfers. They can still write ledger state. During initial delivery, offers commit individually. Throughput for large batches of new receipts remains unmeasured.
+
+Report v3 requires `ledgerReplacementBytes` on peer enrollment and publication and on both sides of each reconciliation pass. Each successful rename counts the serialized UTF-8 buffer including its newline, even if directory fsync later fails. The per-store total measures logical replacements and says nothing about physical writes. Offline verification accepts supported older reports without this field and validates it when present.
+
+Current runs check no-op body counters after timing. The [archived acknowledgement measurements](evidence/issue-97-plan.md) timed a stat per commit and snapshot and receipt checks. Use identical instrumentation on both sides of a timing comparison, including when measuring an older build.
+
 ## Reading a report
 
 - `environment.json` identifies the commit, working tree, invocation, timeouts, runtime, parser, host, filesystem, load, fixtures and cache policy. SQLite versions describe Node when exposed. The current store has no SQLite dependency.
@@ -237,7 +247,7 @@ Both live and offline checks validate per-operation counters. The report verifie
 - Choose `pull_request` for the 0/100 CLI report, `workflow_dispatch` for the two-sample full report or `peer-smoke` for one-document sync. Other targeted profiles rely on the runner’s live checks.
 - `--workspace` checks the exact Node, CLI and parse5 versions, runtime, lockfile, harness, dist and bundle fingerprints, and every command against the current workspace and fixture selection.
 - Omit the flag to read a historical report. Offline checks require one recorded runtime and checkout prefix without accessing those paths. They cannot establish the original executables’ identities.
-- Version 2 requires peer deadlines and history readiness. Only CLI and full reports with the 9394bb0 runner fingerprint can be unversioned. For transitional unversioned reports with a framed digest, use the verifier at the measured revision.
+- Workspace verification requires version 3. Both v2 and v3 require peer deadlines and history readiness. Only CLI and full reports with the 9394bb0 runner fingerprint can be unversioned. For transitional unversioned reports with a framed digest, use the verifier at the measured revision.
 
 The hosted full baseline remains a follow-up for the default-branch forward port. Run the manual workflow there and check both downloaded reports before treating full hosted coverage as established. To check the same report format locally after a clean build, run the following with Node 20 or 24 on PATH.
 
