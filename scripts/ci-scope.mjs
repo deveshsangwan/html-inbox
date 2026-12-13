@@ -5,7 +5,10 @@ import { pathToFileURL } from "node:url";
 const full = { source: true, skills: true, browser: true, tests: [] };
 
 export function planChecks(changes) {
-  if (changes.length === 0) return full;
+  if (changes.length === 0) {
+    console.log("Empty merge diff. Running every group.");
+    return full;
+  }
 
   let source = false;
   let skills = false;
@@ -15,7 +18,7 @@ export function planChecks(changes) {
   for (const { path, status } of changes) {
     if (/^(README|CHANGELOG|SECURITY)\.md$/.test(path) || path.startsWith("docs/") ||
         (path.startsWith("artifacts/") && path.endsWith(".md")) ||
-        path.startsWith("site/") || path === "scripts/verify-site.mjs" || path === "scripts/site-theme.test.mjs") {
+        path.startsWith("site/")) {
       continue;
     }
 
@@ -48,7 +51,7 @@ export function planChecks(changes) {
       continue;
     }
 
-    // Includes tooling, manifests, shared fixtures, CI itself and new areas.
+    console.log("Shared input or unclassified path. Running every group.");
     return full;
   }
 
@@ -58,30 +61,43 @@ export function planChecks(changes) {
   return { source: tests.length > 0, skills, browser, tests };
 }
 
-export function planForEvent(event, base, cwd = process.cwd()) {
-  if (event !== "pull_request" || !/^[a-f0-9]{40}$/.test(base)) return full;
+export function planForEvent(event, head, cwd = process.cwd()) {
+  if (event !== "pull_request") {
+    console.log("Branch push. Running every group.");
+    return full;
+  }
+
+  if (!/^[a-f0-9]{40}$/.test(head)) {
+    console.warn("Missing PR head. Running every group.");
+    return full;
+  }
 
   const git = (...args) => execFileSync("git", args, { cwd, maxBuffer: 8 * 1024 * 1024 });
 
   try {
-    // Compare the actual merge tree with its base. Looking only at the last
-    // commit can miss earlier edits, and the hosted path filter truncates lists.
-    if (git("rev-parse", "HEAD^1").toString().trim() !== base) return full;
+    // GitHub can rebuild the merge ref as the base moves. Use the parents
+    // actually checked out and require the event's exact PR head.
+    const [, base, topic, ...extraParents] = git("rev-list", "--parents", "-1", "HEAD").toString().trim().split(" ");
+
+    if (extraParents.length || topic !== head) {
+      console.warn("Expected a two-parent merge of the PR head. Running every group.");
+      return full;
+    }
 
     const diff = git("diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--");
     const fields = new TextDecoder("utf-8", { fatal: true }).decode(diff).split("\0");
-    if (fields.pop() !== "" || fields.length % 2) return full;
+    if (fields.pop() !== "" || fields.length % 2) throw new Error("Incomplete diff");
 
     const changes = [];
     for (let i = 0; i < fields.length; i += 2) {
-      if (!["A", "D", "M"].includes(fields[i]) || !fields[i + 1]) return full;
+      if (!["A", "D", "M"].includes(fields[i]) || !fields[i + 1]) throw new Error("Unexpected diff entry");
 
       changes.push({ status: fields[i], path: fields[i + 1] });
     }
 
     return planChecks(changes);
-  } catch {
-    console.warn("Could not verify the full PR diff. Running every group.");
+  } catch (error) {
+    console.warn("Could not verify the full PR diff. Running every group.", error.message);
     return full;
   }
 }
@@ -91,16 +107,32 @@ export function workflowOutputs(plan, isDraft) {
   // uncertain diff selects all groups, so it cannot take this shortcut.
   const preview = isDraft && plan.source && !plan.skills && plan.tests.length === 0;
 
-  return {
-    ...plan,
-    preview,
-    nodes: preview ? [24] : [20, 24],
-    shards: plan.tests.length ? ["1/1"] : ["1/2", "2/2", "general"],
-  };
+  const focused = plan.tests.length > 0;
+  const matrix = [{ os: "windows-latest", node: 24, shard: "1/1" }];
+
+  for (const node of preview ? [24] : [20, 24]) {
+    if (focused) {
+      matrix.push({ os: "ubuntu-latest", node, shard: "1/1" });
+    } else {
+      // The two serial sync suites fit on one Linux runner. General tests
+      // run separately so their worker pool cannot compete with timers.
+      matrix.push({ os: "ubuntu-latest", node, shard: "1/2", secondShard: "2/2" });
+      matrix.push({ os: "ubuntu-latest", node, shard: "general" });
+    }
+  }
+
+  // Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
+  if (!preview) {
+    for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "general"]) {
+      matrix.push({ os: "macos-latest", node: 20, shard });
+    }
+  }
+
+  return { ...plan, preview, matrix };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const plan = planForEvent(process.env.GITHUB_EVENT_NAME, process.env.BASE_SHA);
+  const plan = planForEvent(process.env.GITHUB_EVENT_NAME, process.env.PR_HEAD_SHA);
   const outputs = workflowOutputs(plan, process.env.PR_DRAFT === "true");
 
   console.log("Verify selection", outputs);
