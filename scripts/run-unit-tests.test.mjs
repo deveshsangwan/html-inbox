@@ -61,12 +61,18 @@ test("unit runner shards partition all discovered files and preserve failure sta
 
 test("CI assigns every suite once, including nested and newly added tests", async (t) => {
   const { compiled, run, names } = await runnerFixture(t);
-  const delivery = ["sync-attempt-lifetime.test.js", "sync-finalization-lifecycle.test.js", "sync-worker-integration.test.js"];
-  const durability = ["sync-maintenance.test.js", "sync-storage-faults.test.js"];
+  const delivery = [
+    "sync-acquisition-deadline.test.js", "sync-attempt-lifetime.test.js", "sync-finalization-lifecycle.test.js",
+    "sync-review-regressions.test.js", "sync-transport-lifecycle.test.js", "sync-worker-integration.test.js",
+  ];
+  const durability = [
+    "sync-maintenance.test.js", "sync-ownership-publication.test.js", "sync-protocol-faults.test.js",
+    "sync-shutdown-ingestion.test.js", "sync-storage-faults.test.js", "sync-worker-credentials.test.js",
+  ];
   const workers = ["sync-worker-faults.test.js", "sync-protocol.test.js"];
   const general = ["alpha.test.js", "beta.test.js", "nested/gamma.test.js", "sync-new.test.js"];
 
-  await assert.rejects(run("--ci-shard=1/2"), /Empty CI shard/);
+  await assert.rejects(run("--ci-shard=1/2"), /Missing serial suite/);
   await assert.rejects(run("--ci-shard=unknown"), /Expected a single valid CI shard/);
   await assert.rejects(run("--ci-shard=1/2", "--test-shard=2/2"), /Expected a single valid CI shard/);
 
@@ -86,6 +92,9 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
 
   assert.deepEqual(combined.sort(), names((await run()).stdout).sort());
   assert.deepEqual(await selected("1/1"), combined);
+
+  await rm(path.join(compiled, "sync-protocol-faults.test.js"));
+  await assert.rejects(selected("2/2"), /Missing serial suite: sync-protocol-faults.test.js/);
 
   await writeFile(path.join(compiled, delivery[0]), 'throw new Error("deliberate CI failure");\n');
   await assert.rejects(selected("1/2"), { code: 1 });
