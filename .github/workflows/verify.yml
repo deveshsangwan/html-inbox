@@ -2,7 +2,7 @@ name: Verify
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches:
       - main
@@ -12,21 +12,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.event.pull_request.number || github.run_id }}
+  # Title and body edits must never cancel a real run for this PR.
+  group: verify-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
     name: Select checks
+    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       preview: ${{ steps.select.outputs.preview }}
-      nodes: ${{ steps.select.outputs.nodes }}
+      matrix: ${{ steps.select.outputs.matrix }}
       source: ${{ steps.select.outputs.source }}
       skills: ${{ steps.select.outputs.skills }}
       browser: ${{ steps.select.outputs.browser }}
-      shards: ${{ steps.select.outputs.shards }}
       tests: ${{ steps.select.outputs.tests }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -45,7 +46,7 @@ jobs:
         id: select
         env:
           PR_DRAFT: ${{ github.event.pull_request.draft }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-scope.mjs
 
       # Source runs this on every platform when selected.
@@ -63,18 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: ${{ fromJSON(needs.plan.outputs.nodes) }}
-        # The two sync shards run serially within each job. General tests share a worker pool.
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
-        exclude:
-          # Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
-          - os: macos-latest
-            node: 24
-        include:
-          - os: windows-latest
-            node: 24
-            shard: 1/1
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -108,10 +98,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Unit and integration tests
+      - name: Unit and integration tests (${{ matrix.shard }})
+        id: unit
         env:
           CI_FOCUSED_TESTS: ${{ needs.plan.outputs.tests }}
         run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
+
+      - name: Durability tests
+        if: ${{ !cancelled() && matrix.secondShard && (steps.unit.outcome == 'success' || steps.unit.outcome == 'failure') }}
+        run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.secondShard }}
 
       - name: Test harness checks
         if: startsWith(matrix.shard, '1/')
@@ -160,11 +155,14 @@ jobs:
       - name: Check shell resolution and pinned npm fallback in parallel
         shell: bash
         run: |
-          node scripts/skill-cli-package-smoke.mjs &
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          node scripts/skill-cli-package-smoke.mjs >"$log" 2>&1 &
           registry=$!
           result=0
-          node --test scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs || result=$?
+          node --test --test-concurrency=1 scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs || result=$?
           wait "$registry" || result=$?
+          cat "$log"
           exit "$result"
 
   browser-linux:
@@ -263,8 +261,8 @@ jobs:
 
   verify:
     # A shortened draft run must never satisfy the required Verify check.
-    name: ${{ needs.plan.outputs.preview == 'true' && 'Draft feedback' || 'Verify' }}
-    if: always()
+    name: ${{ needs.plan.result == 'skipped' && 'PR metadata' || needs.plan.outputs.preview == 'true' && 'Draft feedback' || 'Verify' }}
+    if: always() && needs.plan.result != 'skipped'
     needs: [plan, source, skills, browser-linux, browser-native]
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -274,6 +272,7 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           DRAFT: ${{ github.event.pull_request.draft }}
+          FOCUSED: ${{ needs.plan.outputs.tests }}
           PREVIEW: ${{ needs.plan.outputs.preview }}
           SOURCE: ${{ needs.plan.outputs.source }}:${{ needs.source.result }}
           SKILLS: ${{ needs.plan.outputs.skills }}:${{ needs.skills.result }}
@@ -281,8 +280,14 @@ jobs:
           NATIVE: ${{ needs.plan.outputs.browser }}:${{ needs.browser-native.result }}
         run: |
           test "$PLAN" = success
-          case "$PREVIEW:$DRAFT" in
-            false:*|true:true) ;;
+          case "$PREVIEW" in
+            false) ;;
+            true)
+              test "$DRAFT" = true
+              test "$SOURCE" = true:success
+              test "$SKILLS" = false:skipped
+              test "$FOCUSED" = '[]'
+              ;;
             *) exit 1 ;;
           esac
           for group in SOURCE SKILLS LINUX NATIVE; do
