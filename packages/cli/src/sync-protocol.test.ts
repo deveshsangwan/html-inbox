@@ -7,7 +7,7 @@ import path from "node:path";
 import https from "node:https";
 import platformTest, { type TestContext } from "node:test";
 import { SyncClient } from "./sync-client";
-import { createSyncHttpsCredentials, startSyncHttpsProxy, type SyncHttpsCredentials } from "./sync-https-fixtures";
+import { createSyncHttpsCredentials, startSyncHttpsProxy, type SyncHttpsCredentials, type SyncFixtureServerCredentials } from "./sync-https-fixtures";
 import { createSyncIngestionServer } from "./sync-http-server";
 import { canonicalKey, parseArray, parseObject, sha256, signOriginState, stateFingerprint, type SyncRoute, type OriginGrant, type OriginState } from "./sync-model";
 import { startSyncApplication } from "./sync-protocol-fixture";
@@ -54,8 +54,8 @@ async function connect(a: Inbox, b: Inbox, aUrl: string, bUrl: string, grant?: O
   return { outbound, inbound };
 }
 
-async function server(t: TestContext, fixture: Inbox, tls: SyncHttpsCredentials, token: string, options: { requestMs?: number; leaseMs?: number; cert?: "trusted" | "rogue" | "wrongHost" | "expired"; port?: number } = {}) {
-  const credentials = tls[options.cert ?? "trusted"];
+async function server(t: TestContext, fixture: Inbox, tls: SyncHttpsCredentials, token: string, options: { requestMs?: number; leaseMs?: number; cert?: SyncFixtureServerCredentials; port?: number } = {}) {
+  const credentials = options.cert ?? tls.trusted;
   const application = await startSyncApplication(t, { home: fixture.home, peerId: fixture.peerId, token, ...credentials, requestMs: options.requestMs, leaseMs: options.leaseMs, port: options.port });
   fixture.stopApplications.push(() => application.stop());
   return application;
@@ -185,12 +185,12 @@ test("new route IDs and explicit reconnection reconcile retained copies and offl
 const invalidCertificates: ("rogue" | "wrongHost" | "expired")[] = ["rogue", "wrongHost", "expired"];
 for (const cert of invalidCertificates) {
   test(`application client rejects ${cert} TLS before protected HTTP disclosure`, { timeout: 20_000 }, async (t) => {
-    const tls = await createSyncHttpsCredentials(t);
+    const tls = await createSyncHttpsCredentials(t, "include-invalid");
     const token = opaqueToken();
     const readCa = await readFile(tls.caPath);
     const a = await inbox(t);
     const b = await inbox(t);
-    const bs = await server(t, b, tls, token, { cert });
+    const bs = await server(t, b, tls, token, { cert: tls[cert] });
     const routes = await connect(a, b, "https://127.0.0.1:1", bs.url);
     await a.store.publish(input, "private");
     const result = await reconcileSyncRoutes({ store: a.store, peerId: a.peerId, credentials: () => ({ token, ca: readCa }), routeIds: [routes.outbound.id], requestMs: 500 });
@@ -892,11 +892,11 @@ test("unknown stage ownership blocks admission and is never reclaimed merely bec
 
 
 test("inherited NODE_TLS_REJECT_UNAUTHORIZED=0 cannot bypass the real sync client's verification", { timeout: 20_000 }, async (t) => {
-  const tls = await createSyncHttpsCredentials(t);
+  const tls = await createSyncHttpsCredentials(t, "include-invalid");
   const token = opaqueToken();
   const a = await inbox(t);
   const b = await inbox(t);
-  const receiver = await server(t, b, tls, token, { cert: "rogue" });
+  const receiver = await server(t, b, tls, token, { cert: tls.rogue });
   const routes = await connect(a, b, "https://127.0.0.1:1", receiver.url);
   await a.store.publish(input, "environment-bypass");
   const configuration = { directory: __dirname, home: a.home, peerId: a.peerId, routeId: routes.outbound.id, token, caPath: tls.caPath };
