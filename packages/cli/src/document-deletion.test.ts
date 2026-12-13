@@ -556,25 +556,80 @@ test("mutation locks coordinate deleters in separate processes", { timeout: 5000
 });
 
 test("a directory replacement while waiting for the deletion lock is preserved", async (t) => {
+  await checkDirectoryReplacement(t);
+});
+
+for (const timing of ["during lock acquisition", "before the initial snapshot"] as const) {
+  test(`Windows preserves a replacement whose file ID rounds to the selected ID ${timing}`, { skip: process.platform !== "win32" }, async (t) => {
+    await checkDirectoryReplacement(t, timing);
+  });
+}
+
+async function checkDirectoryReplacement(t: TestContext, collision?: "during lock acquisition" | "before the initial snapshot") {
   const fixture = await deletionFixture(t);
   const deleter = await createDocumentDeleter(fixture);
   const saved = path.join(await temporaryHome(t), "saved");
   const lockPath = documentLockPath(fixture);
   const originalOpen = fs.open;
+  let replaced = false;
+  let replaceOnInspection = false;
+
+  async function replaceDirectory() {
+    await fs.rename(fixture.documentDirectory, saved);
+    await fs.cp(saved, fixture.documentDirectory, { recursive: true });
+    replaced = true;
+  }
+
+  if (collision) {
+    // Keep the real replacement and change only the IDs reported for these two directories.
+    const selectedId = 2n ** 53n;
+    const replacementId = selectedId + 1n;
+    assert.equal(Number(selectedId), Number(replacementId));
+    const originalLstat = fs.lstat;
+
+    t.mock.method(fs, "lstat", async (...args: Parameters<typeof originalLstat>) => {
+      // The post-lock bigint check sees the original. All ordinary snapshots see the copy.
+      if (replaceOnInspection && args[0] === fixture.documentDirectory && !args[1]?.bigint) {
+        replaceOnInspection = false;
+        await replaceDirectory();
+      }
+
+      const info = await originalLstat(...args);
+      const inQuarantine = replaced && info.isDirectory() && path.dirname(String(args[0])) === fixture.trashDirectory;
+
+      if (args[0] === fixture.documentDirectory || inQuarantine) {
+        const id = replaced ? replacementId : selectedId;
+        info.ino = typeof info.ino === "bigint" ? id : Number(id);
+      }
+
+      return info;
+    });
+  }
 
   t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
     if (args[0] === lockPath && args[1] === "wx") {
-      await fs.rename(fixture.documentDirectory, saved);
-      await fs.cp(saved, fixture.documentDirectory, { recursive: true });
+      if (collision === "before the initial snapshot") {
+        replaceOnInspection = true;
+      } else {
+        await replaceDirectory();
+      }
     }
 
     return originalOpen(...args);
   });
 
+  const scans = t.mock.method(fs, "readdir");
   await assert.rejects(deleter(fixture.metadata.id), /Document (directory|files) changed during deletion/);
+  assert.equal(replaced, true);
+
+  if (collision) {
+    const inspectedCopy = scans.mock.calls.some((call) => call.arguments[0] === fixture.documentDirectory);
+    assert.equal(inspectedCopy, collision === "before the initial snapshot", "Unexpected replacement inspection");
+  }
+
   assert.deepEqual(await fs.readFile(path.join(fixture.documentDirectory, "metadata.json")), await fs.readFile(path.join(saved, "metadata.json")));
   assert.deepEqual(await fs.readdir(fixture.trashDirectory), []);
-});
+}
 
 test("an abandoned lock is preserved for explicit offline recovery", async (t) => {
   const fixture = await deletionFixture(t);
@@ -676,7 +731,9 @@ for (const code of ["EIO", "EEXIST"]) {
 }
 
 for (const code of ["EPERM", "EACCES", "EBUSY", "ENOENT"]) {
-  test(`rename ${code} is reconciled after a sibling commits during unlock`, async (t) => {
+  const outcome = code === "ENOENT" ? "reports absence" : "preserves the denial";
+
+  test(`rename ${code} ${outcome} after a sibling commits during unlock`, async (t) => {
     const fixture = await deletionFixture(t);
     const first = await createDocumentDeleter(fixture);
     const releases = await commitAfterFirstUnlock(t, fixture);

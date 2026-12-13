@@ -285,10 +285,41 @@ class Interrupts:
 
     def __init__(self):
         self.signum = None
-        self.reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
-        signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
-        for signum in DEFERRED_SIGNALS:
-            signal.signal(signum, self.handle)
+        self.previous_handlers = {}
+        self.previous_sigchld = None
+        self.reader, self.writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            self.previous_fd = signal.set_wakeup_fd(self.writer, warn_on_full_buffer=False)
+        except BaseException:
+            os.close(self.reader)
+            os.close(self.writer)
+            raise
+
+        try:
+            for signum in DEFERRED_SIGNALS:
+                self.previous_handlers[signum] = signal.signal(signum, self.handle)
+
+            # Linux preserves explicit SIG_IGN across exec. Auto-reaping would release
+            # the group leader's PID before stop_group finishes and discard its usage.
+            self.previous_sigchld = signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        """Restore an embedding caller's signal state after all its children have joined."""
+        if self.reader is None:
+            return
+
+        signal.set_wakeup_fd(self.previous_fd)
+        for signum, handler in self.previous_handlers.items():
+            signal.signal(signum, handler)
+        if self.previous_sigchld is not None:
+            signal.signal(signal.SIGCHLD, self.previous_sigchld)
+
+        os.close(self.reader)
+        os.close(self.writer)
+        self.reader = self.writer = None
 
     def handle(self, signum, frame):
         self.signum = signum
@@ -384,14 +415,26 @@ class ProcessRunner:
         child = subprocess.Popen(command, env=self.env, cwd=REPO, stdout=stdout, stderr=stderr, start_new_session=True)
         self.active = child
         self.unverified_groups[child.pid] = None
+        wait_error = None
         try:
             self.wait_for_exit(child.pid, label, start + timeout)
-            wall_ms = (time.perf_counter() - start) * 1000
+        except (TimeoutError, RunInterrupted) as error:
+            wait_error = error
+            raise
         finally:
+            wall_ms = (time.perf_counter() - start) * 1000
             try:
                 strays, survivors = self.stop_group(child.pid)
             finally:
                 exit_code, usage = self.reap(child)
+
+            # A child can exit successfully in response to TERM after the deadline.
+            # Attach its reaped usage to the pending failure, never to an accepted sample.
+            if wait_error is not None:
+                wait_error.reaped = dict(exit_code=exit_code, elapsed_to_abort_ms=wall_ms,
+                                         cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
+                                         peak_rss_kib=usage.ru_maxrss, runner_peak_rss_kib_at_spawn=runner_peak_at_spawn,
+                                         input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock)
         if survivors:
             raise RuntimeError(f'{label}: process group {child.pid} survived SIGKILL: {survivors}')
 
@@ -410,6 +453,7 @@ class ProcessRunner:
         with (self.out / 'failures.jsonl').open('a') as stream:
             stream.write(json.dumps(dict(label=label, command=command, error=repr(error),
                                          context=repr(error.__context__) if error.__context__ else None,
+                                         reaped=getattr(error, 'reaped', None),
                                          stdout=stdout.read().decode(errors='replace'),
                                          stderr=stderr.read().decode(errors='replace'))) + '\n')
 
@@ -735,6 +779,22 @@ def check_operation_resources(row, size, report_version):
                f'wrong response size for {label}')
 
 
+def check_viewer_request(row, position):
+    label = row['label']
+    count = int(label.rsplit('/', 1)[1])
+    if position == 0:
+        expect(label == f'viewer/idle/{count}', 'viewer must start with idle')
+        return
+
+    # A nonempty library pairs each index with one document, including first use.
+    sample, content = divmod(position - 1, 2 if count else 1)
+    prefix = 'first-' if sample == 0 else ''
+    endpoint = 'content' if content else 'index'
+    expect(label == f'viewer/{prefix}{endpoint}/{count}', 'wrong viewer request order')
+    if content:
+        expect(row.get('document') == f'bench-{sample % count:05}', 'wrong viewer document rotation')
+
+
 def check_operations(output, expected, fixture_size=None, *, report_version=REPORT_VERSION):
     operations = []
     counts = Counter()
@@ -745,6 +805,8 @@ def check_operations(output, expected, fixture_size=None, *, report_version=REPO
         check_metrics(row, ('wall_ms', 'cpu_ms', 'rss_bytes'), label)
         if label.startswith(('peer/', 'managed/', 'viewer/', 'parser/', 'worker/')):
             check_operation_resources(row, fixture_size, report_version)
+        if label.startswith('viewer/'):
+            check_viewer_request(row, len(operations))
         operations.append((label, row['wall_ms']))
 
         if label.startswith('worker/'):
@@ -758,6 +820,12 @@ def check_operations(output, expected, fixture_size=None, *, report_version=REPO
         counts[label] += 1
 
     expect(dict(counts) == expected, f'operation counts {dict(counts)} differ from expected {expected}')
+    if operations and operations[0][0].startswith(('managed/', 'peer/')):
+        # operation_counts lists storage phases in the order executed on each fresh store.
+        phases = list(expected)
+        repetitions = expected[phases[0]]
+        expect([label for label, _ in operations] == phases * repetitions, 'wrong storage phase order')
+
     return operations
 
 

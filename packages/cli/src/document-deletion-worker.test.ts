@@ -118,7 +118,54 @@ for (const phase of ["rename-and-unlock", "identity-and-unlock", "inspection-and
   });
 }
 
-for (const phase of ["before-commit", "after-commit"]) {
+for (const phase of ["lock-write-and-recheck", "rename-before-unlock", "rename-and-recheck", "rename-denied"]) {
+  test(`public deletion preserves the denial across storage revalidation during ${phase}`, async (t) => {
+    const fixture = await workerFixture(t);
+    const deleter = await createDocumentDeleter(fixture);
+    const directory = path.join(fixture.home, "documents", fixture.metadata.id);
+    const before = await storageSnapshot(directory);
+    const hasFailedUnlock = phase === "lock-write-and-recheck" || phase === "rename-before-unlock";
+    interceptWorker(t, fixture, phase);
+
+    await assert.rejects(deleter(fixture.metadata.id), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error instanceof DocumentCleanupError, false);
+
+      // Only a failed recheck maps this denial to an HTTP identity conflict.
+      const hasConflict = phase !== "rename-denied";
+      assert.equal(error instanceof DocumentIdentityError, hasConflict);
+      const denial = hasConflict ? error.cause : error;
+      assert.ok(denial instanceof Error);
+      assert.equal("code" in denial && denial.code, "EPERM");
+      assert.match(denial.message, /^injected pre-rename failure/);
+      assert.equal(denial.message.length, 2048);
+
+      if (hasConflict) {
+        assert.match(error.message, /injected persistent identity failure/);
+      }
+
+      if (hasFailedUnlock) {
+        assert.ok(denial.cause instanceof DocumentIdentityError);
+      } else {
+        assert.equal(denial.cause, undefined);
+      }
+
+      return true;
+    });
+
+    assert.deepEqual(await storageSnapshot(directory), before);
+    const remaining = await fs.readdir(path.join(fixture.home, "documents", ".trash"));
+
+    if (hasFailedUnlock) {
+      assert.equal(remaining.length, 1);
+      assert.match(remaining[0], /^\.delete-.*\.lock$/);
+    } else {
+      assert.deepEqual(remaining, []);
+    }
+  });
+}
+
+for (const phase of ["before-commit", "missing-before-unlock", "after-commit"]) {
   test(`an unverifiable unlock retains the lock and reports failure ${phase}`, async (t) => {
     const fixture = await workerFixture(t);
     const deleter = await createDocumentDeleter(fixture);
@@ -133,7 +180,7 @@ for (const phase of ["before-commit", "after-commit"]) {
         assert.deepEqual(error.metadata, fixture.metadata);
       } else {
         assert.equal(error instanceof DocumentCleanupError, false);
-        assert.equal("code" in error && error.code, "EPERM");
+        assert.equal("code" in error && error.code, phase === "missing-before-unlock" ? "ENOENT" : "EPERM");
       }
 
       assert.ok(error.cause instanceof DocumentIdentityError);
@@ -146,7 +193,8 @@ for (const phase of ["before-commit", "after-commit"]) {
     });
 
     const documents = path.join(fixture.home, "documents");
-    assert.equal(await exists(path.join(documents, fixture.metadata.id)), !committed);
+    assert.equal(await exists(path.join(documents, fixture.metadata.id)), phase === "before-commit");
+    assert.equal(await exists(fixture.movedHome), phase === "missing-before-unlock");
     const remaining = await fs.readdir(path.join(documents, ".trash"));
     assert.equal(remaining.length, 1);
     assert.match(remaining[0], /^\.delete-.*\.lock$/);
@@ -371,13 +419,23 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
       throw Object.assign(failure, { code: "EPERM" });
     };
     let identityReadsUntilFault = 0;
+    let hasPersistentIdentityFailure = false;
     fs.open = async (...args) => {
       if (args[1] === "wx") checkRelative(args[0]);
+      if (hasPersistentIdentityFailure && path.basename(args[0]) === "instance-id") {
+        throw Object.assign(new Error("injected persistent identity failure"), { code: "EIO" });
+      }
       if (identityReadsUntilFault > 0 && path.basename(args[0]) === "instance-id" && --identityReadsUntilFault === 0) {
         throw Object.assign(new Error("injected unlock identity failure"), { code: "EIO" });
       }
       if (config.phase === "inspection-and-unlock" && path.basename(args[0]) === "metadata.json") failBeforeRename();
       const file = await originalOpen(...args);
+      if (config.phase === "lock-write-and-recheck" && args[1] === "wx") {
+        file.writeFile = () => {
+          hasPersistentIdentityFailure = true;
+          failBeforeRename();
+        };
+      }
       if (config.phase === "lock-write-and-unlock" && args[1] === "wx") file.writeFile = failBeforeRename;
       if (config.phase === "lock-write-and-close" && args[1] === "wx") {
         file.writeFile = failBeforeRename;
@@ -391,10 +449,21 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
     };
     fs.rename = async (...args) => {
       checkRelative(args[0]); checkRelative(args[1]);
+      if (config.phase === "rename-before-unlock") {
+        hasPersistentIdentityFailure = true;
+        failBeforeRename();
+      }
+      if (config.phase === "missing-before-unlock") {
+        // A missing source can be reconciled only if the lock was released.
+        await originalRename(args[0], config.movedHome);
+        identityReadsUntilFault = 1;
+        throw Object.assign(new Error("injected missing document"), { code: "ENOENT" });
+      }
       if (config.phase === "before-commit") {
         identityReadsUntilFault = 1;
         failBeforeRename();
       }
+      if (config.phase === "rename-and-recheck" || config.phase === "rename-denied") failBeforeRename();
       if (config.phase === "rename-and-unlock" || config.phase.endsWith("identity-and-unlock")) failBeforeRename();
       if (config.phase === "rename") await moveRoot();
       return originalRename(...args);
@@ -417,7 +486,8 @@ function interceptWorker(t: TestContext, fixture: Awaited<ReturnType<typeof work
         throw Object.assign(new Error("injected lock release failure"), { code });
       }
       if (config.phase === "unlink") await moveRoot();
-      return originalUnlink(...args);
+      await originalUnlink(...args);
+      if (config.phase === "rename-and-recheck") hasPersistentIdentityFailure = true;
     };
     process.send = (message, callback) => originalSend({ ...message, fixture: observation }, callback);
     runDocumentDeletionWorker().catch(error => { console.error(error); process.exitCode = 1; });

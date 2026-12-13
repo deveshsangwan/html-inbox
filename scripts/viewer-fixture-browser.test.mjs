@@ -374,7 +374,8 @@ for (const acquisition of ["viewer", "static server", "browser"]) {
         if (acquisition === "static server") {
           const listen = server.listen.bind(server);
           t.mock.method(server, "listen", (...listenArgs) => {
-            void finishAcquisition().then(() => listen(...listenArgs), (error) => server.emit("error", error));
+            void finishAcquisition().then(() => listen(...listenArgs)).catch((error) => server.emit("error", error));
+
             return server;
           });
         }
