@@ -4,10 +4,10 @@ This prerequisite for #89 changes no production behavior and claims no speedup. 
 
 The [qualification index](evidence/README.md) links the [complete Node 20 and 24 reports](evidence/bc5ffe0/README.md) and their reproduction commands.
 
-One command builds the release bundle and runs the ordinary baseline:
+Build the release bundle and run the two-sample baseline used by the manual Resource report workflow. This sets the timeout to 1,800 seconds per child.
 
 ```sh
-pnpm build && pnpm --filter html-inbox bundle && pnpm bench baseline --out artifacts/bench/baseline
+pnpm build && pnpm --filter html-inbox bundle && pnpm bench baseline --samples 2 --timeout 1800 --out artifacts/bench/baseline
 ```
 
 Defaults are three samples, 0/100 records and 10 KiB/1 MiB/9 MiB parser inputs. The output directory must be new. The runner checks each TypeScript source against its emitted JavaScript, reports missing or orphaned outputs, compares shared build inputs with the oldest compiled output, and checks each bundle JavaScript file against the newest compiled output. These checks use modification times, so they catch edits, checkouts and a bundle rebuilt over old output, but not every possible mismatch; the recorded fingerprints identify the measured bytes. `--allow-stale-build` overrides the check and is recorded with the stale paths; such runs are not comparison evidence.
