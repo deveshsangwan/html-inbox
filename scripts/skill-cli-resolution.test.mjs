@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
@@ -18,6 +18,12 @@ const shells = process.platform === "win32"
   : ["/bin/bash", ...await access("/bin/zsh").then(() => ["/bin/zsh"]).catch(() => [])];
 
 for (const shell of shells) {
+  // Fixtures have private directories and logs. Overlap shell startup without
+  // reordering the commands within any operation.
+  describe(`${path.basename(shell)} CLI resolution`, { concurrency: 2 }, () => registerShellTests(shell));
+}
+
+function registerShellTests(shell) {
   test(`${path.basename(shell)} selects once and reuses its prefix throughout an operation`, async (t) => {
     for (const version of ["0.2.0", "0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", null]) {
       const fixture = await createExecutables(t, { version });

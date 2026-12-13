@@ -445,7 +445,9 @@ for (const termination of ["disconnect", "quiesce", "server-close"] as const) {
     assert.equal(closedPins, openedPins, "the bounded late pin closes its actual body handle");
     if (termination !== "server-close") {
       t.mock.restoreAll();
-      assert.equal((await f.runIsolated(receiver, routes.inbound)).routes[0].status, "confirmed", "fresh admission succeeds without restarting the server");
+      const fresh = await f.runIsolated(receiver, routes.inbound);
+      const { status, lastError, historyReady } = fresh.routes[0];
+      assert.equal(status, "confirmed", `fresh admission without restart: ${JSON.stringify({ termination, status, lastError, historyReady })}`);
       assert.equal((await receiver.listDocuments()).length, 1);
     }
   });
