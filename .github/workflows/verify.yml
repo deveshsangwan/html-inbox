@@ -15,7 +15,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Select checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      source: ${{ steps.select.outputs.source }}
+      skills: ${{ steps.select.outputs.skills }}
+      browser: ${{ steps.select.outputs.browser }}
+      shards: ${{ steps.select.outputs.shards }}
+      tests: ${{ steps.select.outputs.tests }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Validate selection rules
+        run: node --test scripts/ci-scope.test.mjs
+
+      - name: Select checks from the complete merge diff
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-scope.mjs
+
+      # Source runs this on every platform when selected.
+      - name: Website integrity without Source
+        if: steps.select.outputs.source == 'false'
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm test:site
+
   source:
+    needs: plan
+    if: needs.plan.outputs.source == 'true'
     name: Source (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -23,7 +62,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         node: [20, 24]
         # The two sync shards run serially within each job. General tests share a worker pool.
-        shard: [1/2, 2/2, general]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
         exclude:
           # Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
           - os: macos-latest
@@ -66,6 +105,8 @@ jobs:
           node-version: ${{ matrix.node }}
 
       - name: Unit and integration tests
+        env:
+          CI_FOCUSED_TESTS: ${{ needs.plan.outputs.tests }}
         run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
 
       - name: Test harness checks
@@ -81,27 +122,21 @@ jobs:
         run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs
 
   skills:
-    name: Skills (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.check }})
+    needs: plan
+    if: needs.plan.outputs.skills == 'true'
+    name: Skills (${{ matrix.os }}, ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             node: 20
-            check: both
           - os: ubuntu-latest
             node: 24
-            check: both
-          # PowerShell resolution and the fresh-cache npm lifecycle are independent.
           - os: windows-latest
             node: 24
-            check: resolution
-          - os: windows-latest
-            node: 24
-            check: registry
           - os: macos-latest
             node: 20
-            check: both
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -117,15 +152,20 @@ jobs:
         if: runner.os == 'macOS'
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'TMPDIR=' + require('node:fs').realpathSync(require('node:os').tmpdir()) + '\n')"
 
-      - name: Skill CLI resolution
-        if: matrix.check != 'registry'
-        run: node --test scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs
-
-      - name: Pinned npm skill fallback
-        if: matrix.check != 'resolution'
-        run: node scripts/skill-cli-package-smoke.mjs
+      # The registry consumer has its own home, npm cache, prefix and viewer.
+      - name: Check shell resolution and pinned npm fallback in parallel
+        shell: bash
+        run: |
+          node scripts/skill-cli-package-smoke.mjs &
+          registry=$!
+          result=0
+          node --test scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs || result=$?
+          wait "$registry" || result=$?
+          exit "$result"
 
   browser-linux:
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
     name: Browser (ubuntu-latest, ${{ matrix.node }})
     strategy:
       fail-fast: false
@@ -167,6 +207,8 @@ jobs:
         run: node scripts/run-browser-tests.mjs
 
   browser-native:
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
     name: Browser (${{ matrix.os }}, ${{ matrix.node }})
     strategy:
       fail-fast: false
@@ -214,11 +256,24 @@ jobs:
   verify:
     name: Verify
     if: always()
-    needs: [source, skills, browser-linux, browser-native]
+    needs: [plan, source, skills, browser-linux, browser-native]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require every test group to pass
+      - name: Require success for every selected group
+        shell: bash
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = 'success,success,success,success'
+          PLAN: ${{ needs.plan.result }}
+          SOURCE: ${{ needs.plan.outputs.source }}:${{ needs.source.result }}
+          SKILLS: ${{ needs.plan.outputs.skills }}:${{ needs.skills.result }}
+          LINUX: ${{ needs.plan.outputs.browser }}:${{ needs.browser-linux.result }}
+          NATIVE: ${{ needs.plan.outputs.browser }}:${{ needs.browser-native.result }}
+        run: |
+          test "$PLAN" = success
+          for group in SOURCE SKILLS LINUX NATIVE; do
+            echo "$group ${!group}"
+            case "${!group}" in
+              true:success|false:skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

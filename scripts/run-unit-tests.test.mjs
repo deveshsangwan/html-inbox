@@ -26,13 +26,14 @@ async function runnerFixture(t) {
   const env = { ...process.env, GITHUB_ACTIONS: "true" };
   // The fixture must emit its own TAP rather than inherit the parent's test IPC protocol.
   delete env.NODE_TEST_CONTEXT;
+  delete env.CI_FOCUSED_TESTS;
 
   const run = (...args) => execute(process.execPath, [runner, ...args], {
     env,
     timeout: 15_000,
   });
   const names = (output) => [...output.matchAll(/^# Subtest: (.+)$/gm)].map((match) => match[1]);
-  return { compiled, run, names };
+  return { compiled, run, names, env };
 }
 
 test("unit runner shards partition all discovered files and preserve failure status", async (t) => {
@@ -105,4 +106,15 @@ test("CI starts worker faults first and propagates general suite failures", asyn
 
     return true;
   });
+});
+
+test("focused CI runs only requested compiled tests and rejects missing suites", async (t) => {
+  const { run, names, env } = await runnerFixture(t);
+  env.CI_FOCUSED_TESTS = JSON.stringify(["beta.test.js"]);
+
+  assert.deepEqual(names((await run("--ci-shard=1/1")).stdout), ["beta.test.js"]);
+  await assert.rejects(run("--ci-shard=1/2"), /compiled inventory/);
+
+  env.CI_FOCUSED_TESTS = JSON.stringify(["beta.test.js", "missing.test.js"]);
+  await assert.rejects(run("--ci-shard=1/1"), /compiled inventory/);
 });

@@ -47,6 +47,18 @@ if (shard !== undefined) {
     throw new Error("Expected a single valid CI shard");
   }
 
+  const selection = JSON.parse(process.env.CI_FOCUSED_TESTS ?? "[]");
+  if (!Array.isArray(selection)) throw new Error("Invalid CI test selection");
+
+  if (selection.length > 0) {
+    if (shard !== "1/1" || !selection.every((name) => files.includes(name))) {
+      throw new Error("CI test selection does not match the compiled inventory");
+    }
+
+    files = files.filter((name) => selection.includes(name));
+    args.push("--test-concurrency=1");
+  }
+
   if (shard !== "1/1") {
     files = files.filter((name) => ciShard(name) === shard);
   }
