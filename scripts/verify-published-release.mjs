@@ -23,8 +23,11 @@ export async function verifyPublishedRelease({
   let lastObservation = "no registry response";
 
   while (!signal.aborted) {
-    // A stalled body can consume one attempt, never reset the overall deadline.
-    const attempt = attemptMs < budgetMs ? AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]) : signal;
+    // Node 20's AbortSignal.any holds its sources weakly. Keep the attempt
+    // controller alive through the timer until both response bodies finish.
+    const controller = attemptMs < budgetMs ? new AbortController() : undefined;
+    const attempt = controller ? AbortSignal.any([signal, controller.signal]) : signal;
+    const timer = controller && setTimeout(() => controller.abort(), attemptMs).unref();
 
     try {
       const manifest = await readNpmRegistryJson(`/html-inbox/${version}`, attempt);
@@ -53,6 +56,8 @@ export async function verifyPublishedRelease({
       }
 
       lastObservation = error.message;
+    } finally {
+      clearTimeout(timer);
     }
 
     try {

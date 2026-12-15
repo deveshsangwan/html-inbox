@@ -217,7 +217,8 @@ test("a stalled tag body leaves time to verify again under the total deadline", 
   const { signals } = await serveRegistry(t, (request, response) => {
     paths.push(request.url);
     if (paths.length === 2) {
-      response.write("{");
+      // Collect weakly held timeout sources while the first attempt is still reading.
+      response.write("{", () => globalThis.gc?.());
       return;
     }
 
