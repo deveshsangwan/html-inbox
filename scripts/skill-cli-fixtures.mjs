@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export async function readResolution(skillName = "html-inbox") {
@@ -26,13 +27,23 @@ export async function readResolution(skillName = "html-inbox") {
   return { bash, powershell: powershell.replace("<installed-skill-directory>", skillDirectory) };
 }
 
+function powerShellOperation(resolver) {
+  return `$ErrorActionPreference = 'Stop'
+${resolver}
+$operationArguments = [string[]](ConvertFrom-Json $env:HTML_INBOX_TEST_ARGUMENTS)
+inbox @operationArguments`;
+}
+
 export async function runResolvedCli(resolution, args, { cwd, env = {}, shell } = {}) {
   const command = shell ?? (process.platform === "win32"
     ? (await runCommand("where.exe", ["pwsh"])).stdout.trim().split(/\r?\n/)[0]
     : "/bin/bash");
   const isPowerShell = /(?:^|[/\\])(?:pwsh|powershell)(?:\.exe)?$/.test(command);
+  const powershellArgs = resolution.scriptFile
+    ? ["-File", resolution.scriptFile]
+    : ["-Command", `${powerShellOperation(resolution.powershell)}\nexit $LASTEXITCODE`];
   const shellArguments = isPowerShell
-    ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'\n${resolution.powershell}\n$operationArguments = [string[]](ConvertFrom-Json $env:HTML_INBOX_TEST_ARGUMENTS)\ninbox @operationArguments\nexit $LASTEXITCODE`]
+    ? ["-NoLogo", "-NoProfile", "-NonInteractive", ...powershellArgs]
     : ["-c", `${resolution.bash}\ninbox "$@"`, "skill-operation", ...args];
 
   return runCommand(command, shellArguments, {
@@ -65,4 +76,27 @@ export async function runCommand(command, args, { cwd, env = {}, timeout = 120_0
       resolve({ code, stdout, stderr });
     });
   });
+}
+
+export async function readRegistryResolution(scriptDirectory) {
+  const resolution = await readResolution();
+  if (process.platform !== "win32") {
+    return resolution;
+  }
+
+  // Run the registry smoke as a script so PowerShell reports a file and line on failure.
+  // Record the dispatcher's status before the host exits. The viewer's JSON only describes the viewer.
+  const scriptFile = path.join(scriptDirectory, "skill-operation.ps1");
+  await writeFile(scriptFile, `try {
+${powerShellOperation(resolution.powershell)}
+  $dispatcherExit = $LASTEXITCODE
+  [Console]::Error.WriteLine("Windows dispatcher exit: $dispatcherExit")
+  exit $dispatcherExit
+} catch {
+  [Console]::Error.WriteLine($_.Exception.ToString())
+  throw
+}
+`, { flag: "wx" });
+
+  return { ...resolution, scriptFile };
 }

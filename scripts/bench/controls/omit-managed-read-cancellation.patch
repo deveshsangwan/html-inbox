@@ -1,0 +1,14 @@
+--- a/packages/cli/src/document-read-view.ts
++++ b/packages/cli/src/document-read-view.ts
+@@ -27,10 +27,7 @@
+     }
+
+     const source = current;
+-    const admitted = Promise.resolve().then(() => action(source)).then((result) => {
+-      signal?.throwIfAborted();
+-      return result;
+-    });
++    const admitted = Promise.resolve().then(() => action(source));
+     pending = admitted;
+     void admitted.then(() => { pending = undefined; }, () => { pending = undefined; });
+     return admitted;

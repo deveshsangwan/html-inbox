@@ -1,3 +1,4 @@
+import type { SyncLedger } from "./sync-ledger";
 import { isRouteDue } from "./sync-ledger-policy";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
@@ -7,9 +8,10 @@ import { createStorageCounters, DurableFiles, acquireSyncOwnership, readSyncOwne
 import { assertManagedLifecycle } from "./sync-lifecycle";
 import { createSyncIngestionServer } from "./sync-http-server";
 import { reconcileSyncRoutes, routeAuthorization, type RouteReconciliation } from "./sync-reconciliation";
-import { assertExactKeys, parseArray, parseInteger, parseObject, parseUuid } from "./sync-model";
-import { defaultRuntimeConfig, readRuntimeFile, resolveRuntimeCredentials } from "./sync-runtime-config";
+import { assertExactKeys, parseArray, parseInteger, parseObject, parseUuid, SYNC_DEFAULTS } from "./sync-model";
+import { defaultRuntimeConfig, readRuntimeFile, resolveRuntimeCredentials, type SyncRuntimeConfig } from "./sync-runtime-config";
 import { ManagedSyncStore } from "./sync-store";
+import { isWorkerRetryDue, retryWorkKey } from "./sync-worker-schedule";
 import { acquireWorkerExclusion, inspectWorkerOwner, matchesWorkerToken, readWorkerRecordOffline, workerPaths, type WorkerRecord } from "./sync-worker-records";
 
 export interface WorkerRunRequest {
@@ -17,6 +19,11 @@ export interface WorkerRunRequest {
   routeIds?: string[];
   deadlineAt: number;
   requestMs: number;
+}
+
+interface BackgroundRequest {
+  kind: "full" | "retry";
+  workByRoute?: Map<string, string>;
 }
 
 interface RunTicket extends WorkerRunRequest {
@@ -106,13 +113,19 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   let current: { routeId: string; controller: AbortController; done: Promise<void> } | undefined;
   let draining: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
-  let backgroundRequested = !options.temporary;
-  let lastPassAt = 0;
+  let backgroundRequested: BackgroundRequest | undefined = options.temporary ? undefined : { kind: "full" };
+  let nextBackgroundRoute: string | undefined;
+  const interruptedRoutes = new Set<string>();
+  let observationRequested = false;
+  let servingTicket = false;
   let controlOrigin = "";
   const wallNow = options.testHooks?.wallNow ?? Date.now;
   const monotonicNow = options.testHooks?.monotonicNow ?? (() => performance.now());
   let lastWall = wallNow();
   let lastMonotonic = monotonicNow();
+  let lastBackgroundPass = lastMonotonic;
+  const failedAttempts = new Map<string, { work: string; until: number }>();
+  const attemptedRevisions = new Map<string, number>();
   const controlToken = randomBytes(32).toString("base64url");
   const control = http.createServer({ maxHeaderSize: 8192, requestTimeout: 5000, headersTimeout: 5000, keepAliveTimeout: 1 }, (request, response) => {
     void handleControl(request, response);
@@ -155,7 +168,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     await files.replaceLedger(paths.record, record);
     process.on("SIGTERM", onSignal);
     process.on("SIGINT", onSignal);
-    timer = setInterval(() => { void tick().catch(fatalStop); }, 250);
+    timer = setInterval(tick, 250);
     options.testHooks?.onEvent?.({ type: "ready", processId: record.processId });
     kick();
     await releaseStartupExclusion();
@@ -198,6 +211,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   }
 
   function status() {
+    expireTickets(Date.now());
     return { processId: record?.processId, inboxId: record?.inboxId, storageIncarnation: record?.storageIncarnation, pid: process.pid,
       configRevision: record?.configRevision, processState: closing ? "stopping" : current ? "running-pass" : "idle",
       ingestion: ingestion ? { state: "listening", ...ingestion.status() } : { state: "disabled" },
@@ -206,11 +220,14 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
   function requestRun(value: WorkerRunRequest) {
     const run = parseWorkerRun(value);
-    if (closing || run.deadlineAt <= Date.now() || run.deadlineAt > Date.now() + 300_000 || tickets.size >= 32) {
+    const now = Date.now();
+    expireTickets(now);
+
+    const previous = tickets.get(run.ticketId);
+    if (closing || run.deadlineAt <= now || run.deadlineAt > now + 300_000 || (!previous && tickets.size >= 32)) {
       throw new Error("Worker is stopping, ticket deadline expired, or ticket capacity reached");
     }
 
-    const previous = tickets.get(run.ticketId);
     if (previous) {
       return { ticketId: previous.ticketId, state: previous.state };
     }
@@ -220,43 +237,54 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
     return { ticketId: run.ticketId, state: "queued" };
   }
 
-  function cancel(ticketId: string) {
-    const ticket = tickets.get(parseUuid(ticketId));
-    if (ticket && (ticket.state === "queued" || ticket.state === "running")) {
-      ticket.state = "cancelled";
-      ticket.controller.abort(new Error("Foreground ticket cancelled; durable retries remain enabled"));
+  function expireTickets(now: number) {
+    for (const [id, ticket] of tickets) {
+      if (ticket.state === "queued" && ticket.deadlineAt <= now) {
+        ticket.state = "complete";
+        ticket.error = "deadline-expired";
+      }
+
+      if ((ticket.state === "complete" || ticket.state === "cancelled") && ticket.deadlineAt + 60_000 < now) {
+        tickets.delete(id);
+      }
     }
+  }
+
+  function cancelTicket(ticket: RunTicket) {
+    if (ticket.state !== "queued" && ticket.state !== "running") {
+      return;
+    }
+
+    ticket.state = "cancelled";
+    ticket.controller.abort(new Error("Foreground ticket cancelled; durable retries remain enabled"));
+  }
+
+  function cancel(ticketId: string) {
+    const id = parseUuid(ticketId);
+    expireTickets(Date.now());
+
+    const ticket = tickets.get(id);
+    if (ticket) cancelTicket(ticket);
 
     return { ticketId, cancelled: ticket?.state === "cancelled" };
   }
 
   function requestWake() {
-    backgroundRequested = true;
+    if (closing) {
+      return { coalesced: true };
+    }
+
+    backgroundRequested = { ...backgroundRequested, kind: "full" };
     kick();
     return { coalesced: true };
   }
 
   function kick() {
     if (!draining && !closing) {
-      draining = drain().catch(async () => {
-        lastPassAt = Date.now();
-        backgroundRequested = false;
-        for (const ticket of tickets.values()) {
-          if (ticket.state === "running" || ticket.state === "queued") {
-            ticket.state = "complete";
-            ticket.error = "worker-pass-failed";
-          }
-        }
-
-        try {
-          await store.recordWorkerRun(lastPassAt, "worker-pass-failed");
-        } catch {
-          // Shutdown awaits this drain; initiating it here must not await it.
-          fatalStop();
-        }
-      }).finally(() => {
+      // Observe rejection once per flight, even if many interval callbacks join it.
+      draining = Promise.resolve().then(drain).catch(fatalStop).finally(() => {
         draining = undefined;
-        if (!closing && ([...tickets.values()].some((entry) => entry.state === "queued") || backgroundRequested)) {
+        if (!closing && ([...tickets.values()].some((entry) => entry.state === "queued") || backgroundRequested || observationRequested)) {
           kick();
         }
       });
@@ -264,138 +292,371 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
   }
 
   async function drain() {
+    let preferTicket = true;
     while (!closing) {
-      const ticket = [...tickets.values()].find((entry) => entry.state === "queued");
+      if (observationRequested) {
+        observationRequested = false;
+        await observeSchedule();
+
+        if (closing) return;
+      }
+
+      // Alternate when both kinds of work stay ready.
+      const ticket: RunTicket | undefined = !backgroundRequested || preferTicket
+        ? [...tickets.values()].find((entry) => entry.state === "queued")
+        : undefined;
       if (!ticket && !backgroundRequested) {
         return;
       }
 
-      const ledger = await assertManagedLifecycle(home);
-      if (!ledger || ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
+      // Consume this wake before admission. Wakes received during the pass coalesce.
+      preferTicket = !ticket;
+      const background = ticket ? undefined : backgroundRequested;
+      if (!ticket) backgroundRequested = undefined;
+
+      // Ticket status can become terminal before cancellation or failure
+      // bookkeeping settles. Ticks must still observe that foreground flight.
+      servingTicket = !!ticket;
+      try {
+        await runPass(ticket, background);
+      } catch {
+        // A status poll during a held admission must not decide its outcome.
+        const failedAt = Date.now();
+        expireTickets(failedAt);
+        if (ticket && (ticket.state === "queued" || ticket.state === "running")) {
+          ticket.state = "complete";
+          ticket.error ??= "worker-pass-failed";
+        }
+
+        // Failure persistence belongs to the drain. If it fails too, stop the worker.
+        await store.recordWorkerRun(failedAt, "worker-pass-failed");
+        if (!ticket) lastBackgroundPass = monotonicNow();
+      } finally {
+        servingTicket = false;
+      }
+
+      expireTickets(Date.now());
+    }
+  }
+
+  function deferRetry(routeId: string, work: string) {
+    // A local admission failure cannot establish a durable peer outcome.
+    failedAttempts.set(routeId, { work, until: monotonicNow() + SYNC_DEFAULTS.retryMinMs });
+  }
+
+  function passOrder(ledger: SyncLedger, ticket: RunTicket | undefined, background: BackgroundRequest | undefined) {
+    if (ticket?.routeIds) return ticket.routeIds;
+
+    const ids = Object.values(ledger.routes)
+      .filter(route => route.state === "active" || route.state === "reconnecting")
+      .map(route => route.id);
+
+    if (!background) return ids;
+
+    // A peer's retry can fall inside an interrupted route's delay. Keep
+    // that route's turn until a scan can actually start its read.
+    const now = Date.now();
+    const resume = [...interruptedRoutes].find(id => background.kind === "full" || !isDeferred(ledger, id, now));
+    const first = resume ?? nextBackgroundRoute;
+    const start = first ? ids.indexOf(first) : 0;
+    return start > 0 ? ids.slice(start).concat(ids.slice(0, start)) : ids;
+  }
+
+  async function runPass(ticket: RunTicket | undefined, background: BackgroundRequest | undefined) {
+    const ledger = await assertManagedLifecycle(home).catch(error => {
+      for (const [id, work] of background?.workByRoute ?? []) deferRetry(id, work);
+
+      throw error;
+    });
+
+    if (closing || (ticket && ticket.state !== "queued")) {
+      return;
+    }
+
+    if (!ledger || ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
+      requestClose();
+      return;
+    }
+
+    if (ticket && ticket.deadlineAt <= Date.now()) {
+      ticket.state = "complete";
+      ticket.error = "deadline-expired";
+      return;
+    }
+
+    const config = ledger.runtime?.config ?? defaultRuntimeConfig();
+    if (ledger.worker.retryPaused || !ticket && !ledger.worker.enabled) {
+      if (ticket) {
+        ticket.state = "complete";
+        ticket.error = ledger.worker.retryPaused ? "retries-paused" : "worker-disabled";
+      }
+
+      return;
+    }
+
+    if (ticket) {
+      ticket.state = "running";
+    } else {
+      pruneSchedulingHints(ledger);
+    }
+
+    const deadlineAt = Math.min(ticket?.deadlineAt ?? Date.now() + config.timings.passMs, Date.now() + config.timings.passMs);
+    let backgroundError: string | null = null;
+    let routeReads = 0;
+
+    function recordFailure(routeId: string, observed: SyncLedger, observedAt: number, readStartedAt = observedAt) {
+      if (closing || ticket?.controller.signal.aborted) return;
+
+      const failedAt = Date.now();
+      const reason = failedAt >= deadlineAt ? "deadline-expired" : "worker-pass-failed";
+      if (ticket) {
+        ticket.error ??= reason;
+        return;
+      }
+
+      backgroundError ??= reason;
+      deferRetry(routeId, retryWorkKey(observed, routeId, observedAt));
+
+      // Even a blocked peer's read can leave too little time to finish this
+      // route. Give it a full first turn unless it used a whole pass itself.
+      if (routeReads > 1 && failedAt >= deadlineAt && failedAt - readStartedAt < config.timings.passMs) {
+        interruptedRoutes.add(routeId);
+      }
+    }
+
+    const routeIds = passOrder(ledger, ticket, background);
+    options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
+    for (const [index, routeId] of routeIds.entries()) {
+      if (closing || ticket?.controller.signal.aborted) break;
+
+      const beforeRead = Date.now();
+      if (beforeRead >= deadlineAt) {
+        if (index === 0) recordFailure(routeId, ledger, beforeRead);
+        else if (ticket) ticket.error ??= "deadline-expired";
+        else backgroundError ??= "deadline-expired";
+
+        break;
+      }
+
+      // Skip unchanged failures before repeating a potentially slow read.
+      // This hint can only defer work. Admission still needs a fresh snapshot.
+      if (background?.kind === "retry" && isDeferred(ledger, routeId, beforeRead)) continue;
+
+      if (background) {
+        interruptedRoutes.delete(routeId);
+        // A slow last route wraps to the start of the rotated scan.
+        nextBackgroundRoute = routeIds[(index + 1) % routeIds.length];
+      }
+
+      routeReads++;
+      const latest = await store.snapshot().catch(error => {
+        recordFailure(routeId, ledger, beforeRead);
+        throw error;
+      });
+
+      if (closing || ticket?.controller.signal.aborted) break;
+
+      if (latest.storageIncarnation !== record?.storageIncarnation || (latest.runtime?.revision ?? 0) !== record?.configRevision) {
         requestClose();
         return;
       }
 
-      const config = ledger.runtime?.config ?? defaultRuntimeConfig();
-      if (!ticket) {
-        backgroundRequested = false;
+      const attemptedAt = Date.now();
+      if (attemptedAt >= deadlineAt) {
+        // Defer only the work seen before the read, never a concurrent change.
+        recordFailure(routeId, ledger, beforeRead);
+        break;
       }
 
-      if (ledger.worker.retryPaused || !ticket && !ledger.worker.enabled) {
-        if (ticket) {
-          ticket.state = "complete";
-          ticket.error = ledger.worker.retryPaused ? "retries-paused" : "worker-disabled";
-        }
-
+      const route = latest.routes[routeId];
+      if (!route || latest.worker.retryPaused || !ticket && !latest.worker.enabled || route.state !== "active" && route.state !== "reconnecting") {
         continue;
       }
 
-      if (ticket) {
-        ticket.state = "running";
+      if (!isRouteDue(latest, route, attemptedAt)) continue;
+
+      if (background?.kind === "retry" && isDeferred(latest, routeId, attemptedAt)) continue;
+
+      // A scan can stop before it reaches a new route. Consume discovery
+      // only when that revision actually gets a background attempt.
+      if (!ticket && !latest.routeRetries[routeId]) attemptedRevisions.set(routeId, route.revision);
+
+      try {
+        const outcome = await runRoute(latest, routeId, ticket, deadlineAt, config.timings);
+        if (outcome === "failed") recordFailure(routeId, latest, attemptedAt, beforeRead);
+      } catch (error) {
+        recordFailure(routeId, latest, attemptedAt, beforeRead);
+        throw error;
       }
+    }
 
-      const deadlineAt = Math.min(ticket?.deadlineAt ?? Date.now() + config.timings.passMs, Date.now() + config.timings.passMs);
-      const routeIds = ticket?.routeIds ?? Object.values(ledger.routes).filter((route) => route.state === "active" || route.state === "reconnecting").map((route) => route.id);
-      options.testHooks?.onEvent?.({ type: "pass", processId: ownership.owner.token });
-      for (const routeId of routeIds) {
-        if (closing || ticket?.controller.signal.aborted || Date.now() >= deadlineAt) {
-          break;
-        }
+    await store.recordWorkerRun(Date.now(), backgroundError ?? ticket?.error ?? null);
+    if (!ticket) {
+      // No foreground ticket can postpone periodic custody checks.
+      lastBackgroundPass = monotonicNow();
+    }
 
-        const latest = await store.snapshot();
-        const route = latest.routes[routeId];
-        if (!route || latest.worker.retryPaused || route.state !== "active" && route.state !== "reconnecting") {
-          continue;
-        }
+    if (ticket && ticket.state === "running") {
+      ticket.state = "complete";
+    }
+  }
 
-        if (!isRouteDue(latest, route, Date.now())) {
-          continue;
-        }
+  async function runRoute(ledger: SyncLedger, routeId: string, ticket: RunTicket | undefined, deadlineAt: number,
+    timings: SyncRuntimeConfig["timings"]) {
+    const route = ledger.routes[routeId];
+    const credentials = await resolveRuntimeCredentials(ledger.runtime?.config ?? defaultRuntimeConfig(), [route]);
 
-        const credentials = await resolveRuntimeCredentials(latest.runtime?.config ?? defaultRuntimeConfig(), [route]);
-        if (credentials.unavailableRouteIds.includes(routeId)) {
-          await store.recordRouteRun(routeAuthorization(route), "runtime-credential-unavailable", true);
-          if (ticket) {
-            ticket.error = "runtime-credential-unavailable";
-          }
+    if (closing || ticket?.controller.signal.aborted) return "cancelled";
+    if (Date.now() >= deadlineAt) return "failed";
 
-          continue;
-        }
+    if (credentials.unavailableRouteIds.includes(routeId)) {
+      await store.recordRouteRun(routeAuthorization(route), "runtime-credential-unavailable", true);
+      attemptedRevisions.delete(routeId);
+      failedAttempts.delete(routeId);
+      if (ticket) ticket.error ??= "runtime-credential-unavailable";
 
-        const controller = new AbortController();
-        const abortRoute = () => controller.abort(new Error("Worker route attempt cancelled"));
-        stopController.signal.addEventListener("abort", abortRoute, { once: true });
-        ticket?.controller.signal.addEventListener("abort", abortRoute, { once: true });
-        if (stopController.signal.aborted || ticket?.controller.signal.aborted) {
-          abortRoute();
-        }
+      return "recorded";
+    }
 
-        const signal = controller.signal;
-        const done = reconcileSyncRoutes({ store, peerId: latest.inboxId, credentials, routeIds: [routeId], signal, deadlineAt,
-          deadlineMs: config.timings.passMs, requestMs: Math.min(ticket?.requestMs ?? config.timings.requestMs, Math.max(1, deadlineAt - Date.now())),
-          retryMinMs: 1000, retryMaxMs: 300_000, maxAttempts: 20 }).then(async (result) => {
-          ticket?.routes.push(...result.routes);
-          const routeResult = result.routes[0];
-          if (routeResult && routeResult.status !== "aborted" && !signal.aborted) {
-            await store.recordRouteRun(routeAuthorization(route), routeResult.lastError, routeResult.status === "blocked");
-          }
-        });
-        current = { routeId, controller, done };
-        try {
-          await done;
-        } catch {
-          if (ticket) {
-            ticket.error = signal.aborted ? "cancelled" : "worker-pass-failed";
-          }
-        } finally {
-          stopController.signal.removeEventListener("abort", abortRoute);
-          ticket?.controller.signal.removeEventListener("abort", abortRoute);
-          current = undefined;
-        }
+    const controller = new AbortController();
+    const abortRoute = () => controller.abort(new Error("Worker route attempt cancelled"));
+    stopController.signal.addEventListener("abort", abortRoute, { once: true });
+    ticket?.controller.signal.addEventListener("abort", abortRoute, { once: true });
+    if (stopController.signal.aborted || ticket?.controller.signal.aborted) {
+      abortRoute();
+    }
+
+    let recorded = false;
+    const signal = controller.signal;
+    const done = reconcileSyncRoutes({ store, peerId: ledger.inboxId, credentials, routeIds: [routeId], signal, deadlineAt,
+      deadlineMs: timings.passMs, requestMs: Math.min(ticket?.requestMs ?? timings.requestMs, Math.max(1, deadlineAt - Date.now())),
+      retryMinMs: 1000, retryMaxMs: 300_000, maxAttempts: 20 }).then(async (result) => {
+      ticket?.routes.push(...result.routes);
+      const routeResult = result.routes[0];
+      if (routeResult && routeResult.status !== "aborted" && !signal.aborted) {
+        await store.recordRouteRun(routeAuthorization(route), routeResult.lastError, routeResult.status === "blocked");
+        attemptedRevisions.delete(routeId);
+        failedAttempts.delete(routeId);
+        recorded = true;
       }
+    });
 
-      lastPassAt = Date.now();
-      await store.recordWorkerRun(lastPassAt, ticket?.error ?? null);
-      if (ticket && ticket.state === "running") {
-        ticket.state = "complete";
-      }
+    current = { routeId, controller, done };
+    try {
+      await done;
+    } catch {
+      if (signal.aborted && ticket) ticket.error ??= "cancelled";
+    } finally {
+      stopController.signal.removeEventListener("abort", abortRoute);
+      ticket?.controller.signal.removeEventListener("abort", abortRoute);
+      current = undefined;
+    }
 
-      for (const [id, completed] of tickets) {
-        if ((completed.state === "complete" || completed.state === "cancelled") && completed.deadlineAt + 60_000 < Date.now()) {
-          tickets.delete(id);
-        }
+    if (signal.aborted) return "cancelled";
+
+    return recorded ? "recorded" : "failed";
+  }
+
+  function pruneSchedulingHints(ledger: SyncLedger) {
+    for (const id of interruptedRoutes) {
+      const route = ledger.routes[id];
+      if (!route || (route.state !== "active" && route.state !== "reconnecting")) interruptedRoutes.delete(id);
+    }
+
+    const now = monotonicNow();
+    for (const [id, failure] of failedAttempts) {
+      if (now >= failure.until || !ledger.routes[id]) failedAttempts.delete(id);
+    }
+
+    for (const [id, revision] of attemptedRevisions) {
+      const route = ledger.routes[id];
+      if (!route || route.revision !== revision || ledger.routeRetries[id] || (route.state !== "active" && route.state !== "reconnecting")) {
+        attemptedRevisions.delete(id);
       }
     }
   }
 
-  async function tick() {
-    if (closing) {
-      return;
-    }
+  function isDeferred(ledger: SyncLedger, routeId: string, now: number) {
+    const failure = failedAttempts.get(routeId);
+    return !!failure && monotonicNow() < failure.until && failure.work === retryWorkKey(ledger, routeId, now);
+  }
 
+  async function observeSchedule() {
+    try {
+      const ledger = await store.snapshot();
+      if (closing) {
+        return;
+      }
+
+      if (ledger.storageIncarnation !== record?.storageIncarnation || (ledger.runtime?.revision ?? 0) !== record?.configRevision) {
+        requestClose();
+        return;
+      }
+
+      if (options.temporary || !ledger.worker.enabled || ledger.worker.retryPaused) {
+        return;
+      }
+
+      const reconcileMs = ledger.runtime?.config.timings.reconcileMs ?? defaultRuntimeConfig().timings.reconcileMs;
+      const now = Date.now();
+      pruneSchedulingHints(ledger);
+      const workByRoute = new Map<string, string>();
+      for (const route of Object.values(ledger.routes)) {
+        if (route.state !== "active" && route.state !== "reconnecting") continue;
+
+        const id = route.id;
+        const discovered = !ledger.routeRetries[id] && attemptedRevisions.get(id) !== route.revision;
+        if (!discovered && !isWorkerRetryDue(ledger, id, now)) continue;
+
+        const work = retryWorkKey(ledger, id, now);
+        if (failedAttempts.get(id)?.work !== work) workByRoute.set(id, work);
+      }
+
+      const periodic = monotonicNow() - lastBackgroundPass >= reconcileMs;
+      if (periodic || backgroundRequested || workByRoute.size) {
+        backgroundRequested = { kind: periodic || backgroundRequested?.kind === "full" ? "full" : "retry", workByRoute };
+      }
+    } catch {
+      // An unsafe snapshot must close the worker without writing failure bookkeeping.
+      fatalStop();
+    }
+  }
+
+  function observeClocks() {
     const wall = wallNow();
     const monotonic = monotonicNow();
     const gap = wall - lastWall > 2000 || monotonic - lastMonotonic > 2000 || Math.abs(wall - lastWall - (monotonic - lastMonotonic)) > 1000;
     lastWall = wall;
     lastMonotonic = monotonic;
-    const ledger = await store.snapshot();
-    const now = Date.now();
-    const retryDue = Object.values(ledger.routes).some((route) => {
-      if (route.state !== "active" && route.state !== "reconnecting") {
-        return false;
-      }
-
-      return isRouteDue(ledger, route, now) && (!!ledger.routeRetries[route.id]?.nextAttemptAt ||
-        Object.values(ledger.outbox).some((entry) => entry.routeId === route.id && entry.revision === route.revision && entry.disposition === "pending" && entry.nextAttemptAt <= now));
-    });
-    if (!options.temporary && ledger.worker.enabled && !ledger.worker.retryPaused &&
-        (gap || retryDue || now - lastPassAt >= (ledger.runtime?.config.timings.reconcileMs ?? 30_000))) {
-      if (gap) {
-        options.testHooks?.onEvent?.({ type: "gap", processId: ownership.owner.token });
-      }
-
-      requestWake();
+    if (gap && !options.temporary) {
+      options.testHooks?.onEvent?.({ type: "gap", processId: ownership.owner.token });
+      backgroundRequested = { ...backgroundRequested, kind: "full" };
     }
+  }
+
+  function tick() {
+    if (closing) {
+      return Promise.resolve();
+    }
+
+    try {
+      observeClocks();
+    } catch {
+      fatalStop();
+      return draining ?? Promise.resolve();
+    }
+
+    // Even successive single-ticket drains can occupy every tick. Retain one
+    // observation after foreground work without chaining reads on an idle flight.
+    if (!draining || servingTicket || [...tickets.values()].some(ticket => ticket.state === "queued")) {
+      observationRequested = true;
+    }
+
+    if (backgroundRequested || observationRequested) {
+      kick();
+    }
+
+    return draining ?? Promise.resolve();
   }
 
   async function quiesce(routeId?: string) {
@@ -426,9 +687,10 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         clearInterval(timer);
       }
 
+      expireTickets(Date.now());
       stopController.abort(new Error("Worker stopping"));
       for (const ticket of tickets.values()) {
-        cancel(ticket.ticketId);
+        cancelTicket(ticket);
       }
 
       const failures: unknown[] = [];

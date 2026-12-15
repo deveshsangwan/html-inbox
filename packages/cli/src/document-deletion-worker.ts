@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { constants, type BigIntStats, type Stats } from "node:fs";
 import { lstat, open, readdir, rename, rm, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -130,10 +130,28 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
   let entries: DocumentEntry[];
   let quarantineDirectory: string;
   let releaseLock: (() => Promise<void>) | null = null;
+  let hasRequestedLock = false;
 
   try {
     await checkStorageIdentity(storage);
+
+    // On Windows a competing directory scan or metadata handle can prevent quarantine.
+    // Windows file IDs can exceed the safe integer range. Keep the exact selection local to this worker.
+    const selectedDirectory = process.platform === "win32" ? await lstat(documentDirectory, { bigint: true }) : undefined;
+
+    if (selectedDirectory) {
+      hasRequestedLock = true;
+      releaseLock = await acquireDocumentLock(storage, id);
+
+      if (!releaseLock) {
+        return null;
+      }
+
+      await checkSelectedDirectory(documentDirectory, selectedDirectory);
+    }
+
     entries = await inspectDocumentTree(documentDirectory);
+
     const html = entries.find((entry) => entry.name === "index.html" && entry.info.isFile());
     const record = entries.find((entry) => entry.name === "metadata.json" && entry.info.isFile());
 
@@ -168,18 +186,48 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
       }
     }
 
-    releaseLock = await acquireDocumentLock(storage, id);
-
     if (!releaseLock) {
-      return null;
+      hasRequestedLock = true;
+      releaseLock = await acquireDocumentLock(storage, id);
+
+      if (!releaseLock) {
+        return null;
+      }
     }
 
     await checkDocumentSnapshot(documentDirectory, entries);
+
+    if (selectedDirectory) {
+      await checkSelectedDirectory(documentDirectory, selectedDirectory);
+    }
+
     await checkStorageIdentity(storage);
     await rename(documentDirectory, quarantineDirectory);
   } catch (error) {
-    await releaseLock?.();
-    await checkStorageIdentity(storage);
+    let unlockFailure: Error | undefined;
+
+    try {
+      await releaseLock?.();
+    } catch (releaseError) {
+      unlockFailure = combineDeletionFailures(error, releaseError);
+    }
+
+    try {
+      await checkStorageIdentity(storage);
+    } catch (identityError) {
+      // A persistent identity conflict takes precedence for HTTP, even if it first blocked unlock.
+      throw combineDeletionFailures(identityError, unlockFailure ?? error);
+    }
+
+    if (unlockFailure) {
+      throw unlockFailure;
+    }
+
+    // Acquisition already returns null for absence. A sibling committing after unlock
+    // cannot turn a lock failure or a denied rename into a missing document.
+    if (hasRequestedLock && (!releaseLock || !hasErrorCode(error, "ENOENT"))) {
+      throw error;
+    }
 
     if (await isMissingDocument(documentDirectory)) {
       return null;
@@ -204,7 +252,12 @@ export async function deleteDocument(storage: StorageIdentity, id: string): Prom
     await rm(quarantineDirectory, { recursive: true, force: true });
     await checkStorageIdentity(storage);
   } catch (cause) {
-    await releaseLock().catch(() => undefined);
+    try {
+      await releaseLock();
+    } catch (releaseError) {
+      throw new DocumentCleanupError(metadata, combineDeletionFailures(cause, releaseError));
+    }
+
     throw new DocumentCleanupError(metadata, cause);
   }
 
@@ -232,12 +285,10 @@ async function acquireDocumentLock(storage: StorageIdentity, id: string): Promis
       return null;
     }
 
-    try {
-      return await createDocumentLock(storage, lockPath);
-    } catch (error) {
-      if (!hasErrorCode(error, "EEXIST")) {
-        throw error;
-      }
+    const release = await createDocumentLock(storage, lockPath);
+
+    if (release) {
+      return release;
     }
 
     await checkDocumentLockOwner(lockPath, displayLockPath);
@@ -250,45 +301,81 @@ async function acquireDocumentLock(storage: StorageIdentity, id: string): Promis
   }
 }
 
-async function createDocumentLock(storage: StorageIdentity, lockPath: string): Promise<() => Promise<void>> {
-  const file = await open(lockPath, "wx", 0o600);
-  let identity: FileIdentity | undefined;
-
-  try {
-    try {
-      const info = await file.stat();
-
-      if (!isOwnedRegularFile(info)) {
-        throw new Error("Deletion lock must be a regular private file");
-      }
-
-      identity = info;
-      await checkStorageIdentity(storage);
-      await file.writeFile(`${JSON.stringify({ pid: process.pid, token: randomUUID() })}\n`);
-
-      return () => releaseDocumentLock(storage, lockPath, info);
-    } finally {
-      await file.close();
-    }
-  } catch (error) {
-    if (identity) {
-      await releaseDocumentLock(storage, lockPath, identity);
+async function createDocumentLock(storage: StorageIdentity, lockPath: string) {
+  // Only an exclusive open can establish contention. Payload and close errors belong to this attempt.
+  const file = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
+    if (hasErrorCode(error, "EEXIST")) {
+      return null;
     }
 
     throw error;
+  });
+
+  if (!file) {
+    return null;
   }
+
+  let identity: FileIdentity | undefined;
+  let creation: { release: () => Promise<void> } | { error: unknown };
+
+  try {
+    const info = await file.stat();
+
+    if (!isOwnedRegularFile(info)) {
+      throw new Error("Deletion lock must be a regular private file");
+    }
+
+    identity = info;
+    await checkStorageIdentity(storage);
+    await file.writeFile(`${JSON.stringify({ pid: process.pid, token: randomUUID() })}\n`);
+    creation = { release: () => releaseDocumentLock(storage, lockPath, info) };
+  } catch (error) {
+    creation = { error };
+  }
+
+  try {
+    await file.close();
+  } catch (closeError) {
+    creation = { error: "error" in creation ? combineDeletionFailures(creation.error, closeError) : closeError };
+  }
+
+  if ("release" in creation) {
+    return creation.release;
+  }
+
+  if (identity) {
+    try {
+      await releaseDocumentLock(storage, lockPath, identity);
+    } catch (releaseError) {
+      throw combineDeletionFailures(creation.error, releaseError);
+    }
+  }
+
+  throw creation.error;
+}
+
+function combineDeletionFailures(error: unknown, cause: unknown) {
+  // IPC carries only two cause levels and omits AggregateError.errors.
+  const primary = error instanceof Error ? error : new Error(String(error));
+  const message = primary.cause === undefined ? primary.message : `${primary.message} (${String(primary.cause)})`;
+  const failure = primary instanceof DocumentIdentityError
+    ? new DocumentIdentityError(message, { cause })
+    : primary instanceof SyntaxError
+      ? new SyntaxError(message, { cause })
+      : new Error(message, { cause });
+
+  failure.stack = primary.stack;
+
+  if ("code" in primary && typeof primary.code === "string") {
+    Object.assign(failure, { code: primary.code });
+  }
+
+  return failure;
 }
 
 async function releaseDocumentLock(storage: StorageIdentity, lockPath: string, identity: FileIdentity): Promise<void> {
-  try {
-    await checkStorageIdentity(storage);
-  } catch (error) {
-    if (error instanceof DocumentIdentityError) {
-      return;
-    }
-
-    throw error;
-  }
+  // If storage cannot be verified, leave the lock untouched and report the failed release.
+  await checkStorageIdentity(storage);
 
   try {
     const current = await checkFile(lockPath);
@@ -334,6 +421,14 @@ async function checkDocumentLockOwner(lockPath: string, displayLockPath: string)
     }
 
     throw new Error(`Cannot verify document deletion lock at ${displayLockPath}. Stop HTML Inbox viewers, hubs, and CLI deletion commands; confirm no deletion is running, then remove only this lock file and retry.`, { cause: error });
+  }
+}
+
+async function checkSelectedDirectory(directory: string, selected: BigIntStats) {
+  const current = await lstat(directory, { bigint: true });
+
+  if (current.dev !== selected.dev || current.ino !== selected.ino) {
+    throw new Error("Document directory changed during deletion");
   }
 }
 

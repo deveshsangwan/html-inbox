@@ -5,7 +5,8 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { TextDecoder } from "node:util";
 import { readBoundedFile } from "./bounded-file";
-import { parseDocumentMetadata, type DocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult } from "./documents";
+import { parseDocumentMetadata, type DocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
+import { withDocumentReadView } from "./document-read-view";
 import { validateHtml } from "./html-validation";
 import { readInboxIdentity } from "./inbox-home";
 import { writeAtomicPrivateFileIfAbsent } from "./private-storage";
@@ -18,7 +19,7 @@ import { type OriginState, type OriginGrant, type SyncRoute, type RouteAuthoriza
   assertExactKeys, inventoryDigest, parseInteger, parseObject, parseSafeId, parseUuid } from "./sync-model";
 
 import { SyncStaging } from "./sync-staging";
-import { canForwardRecord, currentCustodyReceipt, detachLedgerRoute, fenceLedgerRoute, hasTrustedOriginHistory, nextRouteRetry, pinnedOriginGrant, pinnedStateGrant, queueLedgerState } from "./sync-ledger-policy";
+import { canForwardRecord, currentCustodyReceipt, detachLedgerRoute, fenceLedgerRoute, hasTrustedOriginHistory, isOvertakenReceipt, nextRouteRetry, pinnedOriginGrant, pinnedStateGrant, queueLedgerState } from "./sync-ledger-policy";
 
 export const MANAGED_FORMAT_BARRIER = "HTML Inbox managed store v2\nUse an upgraded HTML Inbox client.\n";
 
@@ -150,19 +151,64 @@ export class ManagedSyncStore {
   }
 
   async snapshot(): Promise<SyncLedger> {
+    const { ledger } = await this.readSnapshot(async () => ({ ledger: await this.readLedger() }));
+    return ledger;
+  }
+
+  async withReadView<T>(
+    operation: (view: DocumentReadView) => Promise<T>,
+    signal?: AbortSignal,
+    maximumDocumentBytes = SYNC_LIMITS.htmlBytes,
+  ): Promise<T> {
+    let checked: { bytes: Buffer; ledger: SyncLedger; recordsByLocalId: Map<string, ManagedRecord> } | undefined;
+
+    const snapshot = () => this.readSnapshot(async () => {
+      const bytes = await readManagedLedgerBytes(this.ledgerPath());
+      if (checked?.bytes.equals(bytes)) {
+        return checked;
+      }
+
+      // Failed validation must not leave the previous cut available as a fallback.
+      checked = undefined;
+
+      const ledger = this.parseVerifiedLedger(bytes);
+      checked = { bytes, ledger, recordsByLocalId: new Map(Object.values(ledger.records).map((record) => [record.localId, record])) };
+      return checked;
+    });
+    const reader: DocumentReadView = {
+      listDocuments: async () => this.listCheckedDocuments((await snapshot()).ledger, maximumDocumentBytes),
+      getDocumentMetadata: async (localId) => {
+        parseSafeId(localId);
+        const { ledger, recordsByLocalId } = await snapshot();
+
+        return this.readCheckedMetadata(ledger, recordsByLocalId.get(localId), maximumDocumentBytes);
+      },
+      getDocument: async (localId) => {
+        parseSafeId(localId);
+        const { ledger, recordsByLocalId } = await snapshot();
+
+        return this.readCheckedDocument(ledger, recordsByLocalId.get(localId), maximumDocumentBytes);
+      },
+    };
+
+    return withDocumentReadView(reader, operation, signal, () => { checked = undefined; });
+  }
+
+  private async readSnapshot<T extends { ledger: SyncLedger }>(readState: () => Promise<T>): Promise<T> {
     await checkDirectory(this.home);
     const directory = await checkDirectory(this.directory);
     if ((directory.mode & 0o077) !== 0) {
       throw new Error("Managed store directory must be private; mutable recovery can harden it");
     }
 
-    const ledger = await this.readLedger();
+    const state = await readState();
+    const { ledger } = state;
     await this.assertAnchor(ledger);
     await this.assertBarrier(ledger);
     await this.assertReaderIdentity(ledger);
     await checkDirectory(this.bodyDirectory());
     await checkDirectory(this.stageDirectory());
-    return ledger;
+    return state;
   }
 
   async publish(input: PublishInput, documentId: string = randomUUID()): Promise<DocumentMetadata> {
@@ -718,36 +764,88 @@ export class ManagedSyncStore {
   }
 
   async acknowledge(authorization: unknown, value: unknown): Promise<void> {
+    return this.acknowledgeBatch(authorization, [value]);
+  }
+
+  async acknowledgeBatch(authorization: unknown, values: unknown): Promise<void> {
     const auth = parseAuthorization(authorization);
-    const receipt = parseReceipt(value);
+    const page = requireAcknowledgementPage(values);
+
+    await this.acknowledgeReceipts(auth, parseReceiptPage(page));
+  }
+
+  /**
+   * Holdings acknowledgements answer one authenticated holdings page for states requested from an inventory cut.
+   * A receipt for a requested state that a newer local deletion has since overtaken confirms nothing and is skipped.
+   */
+  async acknowledgeHoldings(authorization: unknown, storageIncarnation: unknown, members: unknown): Promise<void> {
+    const auth = parseAuthorization(authorization);
+    const incarnation = parseUuid(storageIncarnation);
+    const page = requireAcknowledgementPage(members).map((value) => {
+      const member = parseObject(value, "holdings acknowledgement");
+      assertExactKeys(member, ["requested", "receipt"]);
+      return { requested: parseOriginState(member.requested), receipt: member.receipt };
+    });
+    const receipts = parseReceiptPage(page.map((member) => member.receipt));
+    for (const [index, receipt] of receipts.entries()) {
+      if (receipt.storageIncarnation !== incarnation || receipt.fingerprint !== stateFingerprint(page[index].requested)) {
+        throw new Error("Holdings receipt does not answer the requested state and receiver incarnation");
+      }
+    }
+
+    await this.acknowledgeReceipts(auth, receipts, true);
+  }
+
+  private async acknowledgeReceipts(auth: RouteAuthorization, receipts: DurableReceipt[], canSkipOvertaken = false): Promise<void> {
     await this.mutate(async (ledger) => {
-      const route = this.authorize(ledger, auth, receipt.originState, "outbound");
-      if (receipt.receiverInboxId !== route.destinationInboxId || receipt.destinationInboxId !== route.destinationInboxId || receipt.routeId !== route.id || receipt.revision !== route.revision) {
-        throw new Error("Receipt receiver or route binding conflict");
+      let changed = false;
+      for (const receipt of receipts) {
+        const route = this.authorize(ledger, auth, receipt.originState, "outbound");
+        if (receipt.receiverInboxId !== route.destinationInboxId || receipt.destinationInboxId !== route.destinationInboxId || receipt.routeId !== route.id || receipt.revision !== route.revision) {
+          throw new Error("Receipt receiver or route binding conflict");
+        }
+
+        if (receipt.disposition === "superseded" && receipt.originState.state !== "deleted") {
+          throw new Error("Superseded live state does not prove custody");
+        }
+
+        const key = canonicalKey(receipt.originState.originInboxId, receipt.originState.originDocumentId);
+        const entry = ledger.outbox[outboxKey(route.id, route.revision, key)];
+        const record = ledger.records[key];
+        if (canSkipOvertaken && isOvertakenReceipt(receipt, entry, record)) {
+          continue;
+        }
+
+        if (!entry || entry.disposition === "retired" || entry.fingerprint !== receipt.fingerprint || !record || stateFingerprint(record) !== receipt.fingerprint) {
+          throw new Error("Receipt does not acknowledge the current queued state");
+        }
+
+        if (entry.receiverStorageIncarnation !== null && entry.receiverStorageIncarnation !== receipt.storageIncarnation) {
+          throw new Error("Historical receipt belongs to a replaced receiver storage incarnation");
+        }
+
+        const id = receiptKey(receipt);
+        if (entry.disposition === "confirmed" && entry.receiptDisposition === receipt.disposition && entry.lastError === null &&
+            entry.receiverStorageIncarnation === receipt.storageIncarnation && JSON.stringify(ledger.receipts[id]) === JSON.stringify(receipt)) {
+          continue;
+        }
+
+        entry.receiverStorageIncarnation = receipt.storageIncarnation;
+        ledger.receipts[id] = receipt;
+        entry.disposition = "confirmed";
+        entry.receiptDisposition = receipt.disposition;
+        entry.lastError = null;
+        changed = true;
       }
 
-      if (receipt.disposition === "superseded" && receipt.originState.state !== "deleted") {
-        throw new Error("Superseded live state does not prove custody");
+      if (!changed) {
+        return;
       }
 
-      const key = canonicalKey(receipt.originState.originInboxId, receipt.originState.originDocumentId);
-      const entry = ledger.outbox[outboxKey(route.id, route.revision, key)];
-      if (!entry || entry.fingerprint !== receipt.fingerprint) {
-        throw new Error("Receipt does not acknowledge the current queued state");
-      }
-
-      if (entry.receiverStorageIncarnation !== null && entry.receiverStorageIncarnation !== receipt.storageIncarnation) {
-        throw new Error("Historical receipt belongs to a replaced receiver storage incarnation");
-      }
-
-      entry.receiverStorageIncarnation = receipt.storageIncarnation;
-      ledger.receipts[receiptKey(receipt)] = receipt;
+      // One durable replacement makes receipt evidence and retirement visible together.
+      // A pre-rename failure leaves pending work; post-rename uncertainty requires recovery.
       await this.commit(ledger);
-      await this.files.event("receipt-before-retirement");
-      entry.disposition = "confirmed";
-      entry.receiptDisposition = receipt.disposition;
-      entry.lastError = null;
-      await this.commit(ledger);
+      await this.files.event("acknowledgements-committed");
     });
   }
 
@@ -1039,7 +1137,10 @@ export class ManagedSyncStore {
   }
 
   async listDocuments(maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<DocumentMetadata[]> {
-    const ledger = await this.snapshot();
+    return this.listCheckedDocuments(await this.snapshot(), maximumDocumentBytes);
+  }
+
+  private async listCheckedDocuments(ledger: SyncLedger, maximumDocumentBytes: number): Promise<DocumentMetadata[]> {
     const documents: DocumentMetadata[] = [];
     for (const record of Object.values(ledger.records)) {
       if (isVisible(record)) {
@@ -1058,6 +1159,14 @@ export class ManagedSyncStore {
     parseSafeId(localId);
     const ledger = await this.snapshot();
     const record = Object.values(ledger.records).find((record) => record.localId === localId);
+    return this.readCheckedMetadata(ledger, record, maximumDocumentBytes);
+  }
+
+  private async readCheckedMetadata(
+    ledger: SyncLedger,
+    record: ManagedRecord | undefined,
+    maximumDocumentBytes: number,
+  ): Promise<DocumentMetadata | null> {
     if (record && isVisible(record)) {
       this.assertReadLimit(record, maximumDocumentBytes);
     }
@@ -1069,6 +1178,14 @@ export class ManagedSyncStore {
     parseSafeId(localId);
     const ledger = await this.snapshot();
     const record = Object.values(ledger.records).find((record) => record.localId === localId);
+    return this.readCheckedDocument(ledger, record, maximumDocumentBytes);
+  }
+
+  private async readCheckedDocument(
+    ledger: SyncLedger,
+    record: ManagedRecord | undefined,
+    maximumDocumentBytes: number,
+  ): Promise<StoredDocument | null> {
     if (!record || !isVisible(record)) {
       return null;
     }
@@ -1529,7 +1646,10 @@ export class ManagedSyncStore {
   }
 
   private async readLedger(): Promise<SyncLedger> {
-    const bytes = await readManagedLedgerBytes(this.ledgerPath());
+    return this.parseVerifiedLedger(await readManagedLedgerBytes(this.ledgerPath()));
+  }
+
+  private parseVerifiedLedger(bytes: Buffer): SyncLedger {
     const ledger = parseLedger(JSON.parse(bytes.toString("utf8")));
     for (const record of Object.values(ledger.records)) {
       const grant = ledger.originKeys.find((grant) => grant.inboxId === record.originInboxId && grant.historyEpoch === record.historyEpoch);
@@ -1778,8 +1898,8 @@ export class ManagedSyncStore {
     const file = await openPrivateFile(filePath, SYNC_LIMITS.htmlBytes);
     this.counters.htmlOpens += 1;
     try {
-      return await readBoundedFile(file, SYNC_LIMITS.htmlBytes, "HTML body exceeds byte limit", (bytesRead) => {
-        this.counters.htmlBytes += bytesRead;
+      return await readBoundedFile(file, SYNC_LIMITS.htmlBytes, "HTML body exceeds byte limit", {
+        onBytesRead: (bytesRead) => { this.counters.htmlBytes += bytesRead; },
       });
     } finally {
       await file.close();
@@ -1836,6 +1956,37 @@ function readerMetadata(record: ManagedRecord, localInboxId: string): DocumentMe
   return { ...metadata, origin: { schemaVersion: 1, inboxId: record.originInboxId, documentId: record.originDocumentId, historyEpoch: record.historyEpoch, version: record.version,
     sha256: record.sha256, byteLength: record.byteLength, metadataSha256: record.metadataSha256, signature: record.signature,
     detached: !record.contributions.some((contribution) => contribution.state === "attached"), originalMetadata: metadataProjection(record.metadata) } };
+}
+
+function requireAcknowledgementPage(values: unknown): unknown[] {
+  if (!Array.isArray(values) || values.length < 1 || values.length > SYNC_LIMITS.manifestPage) {
+    throw new Error(`Acknowledgement batch requires 1 to ${SYNC_LIMITS.manifestPage} receipts`);
+  }
+
+  return values;
+}
+
+/** Page-wide checks run before any member can be skipped, so a skip cannot hide a mixed or conflicting page. */
+function parseReceiptPage(values: unknown[]): DurableReceipt[] {
+  const receipts = values.map(parseReceipt);
+  // One page answers one authenticated holdings response, so it speaks for a single receiver incarnation.
+  if (receipts.some((receipt) => receipt.storageIncarnation !== receipts[0].storageIncarnation)) {
+    throw new Error("Acknowledgement batch mixes receiver storage incarnations");
+  }
+
+  const encodings = new Map<string, string>();
+  for (const receipt of receipts) {
+    const key = canonicalKey(receipt.originState.originInboxId, receipt.originState.originDocumentId);
+    const encoded = JSON.stringify(receipt);
+    const previous = encodings.get(key);
+    if (previous !== undefined && previous !== encoded) {
+      throw new Error("Conflicting receipts for one queued obligation");
+    }
+
+    encodings.set(key, encoded);
+  }
+
+  return receipts;
 }
 
 function isVisible(record: ManagedRecord): boolean {
