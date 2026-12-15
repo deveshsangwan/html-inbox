@@ -1,8 +1,8 @@
 # HTML Inbox
 
-Current 0.6.x releases and the planned 0.7.x line require Node >=20. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](docs/release-policy.md).
+HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](docs/release-policy.md).
 
-Version 0.6.3 applies hub inbox filters immediately while preserving search text, URL navigation and keyboard focus. Search and Enter still work without JavaScript. Restart the hub after updating to load the fix. See the [0.6.3 upgrade notes](CHANGELOG.md#upgrade-to-063).
+Version 0.7.0 improves viewer navigation, large library listings, CLI startup, managed exports and repeated sync. Stop verified viewers, hubs and sync workers with the old executable before upgrading. Restart them afterward to load the changes. See the [0.7.0 upgrade notes](CHANGELOG.md#upgrade-to-070).
 
 Version 0.6.2 repairs explicit offline quarantine and interrupted maintenance after ownership-anchor changes. Ordinary publication and signing still fail closed; quarantine does not restore the old identity or publication. Stop verified viewers, hubs and independent sync workers with the old executable before updating, then restart them. If ownership checks prevent normal lifecycle commands, follow the recovery guidance instead of bypassing them. See the [0.6.2 upgrade notes](CHANGELOG.md#upgrade-to-062).
 
@@ -30,7 +30,7 @@ npx skills add deveshsangwan/html-inbox --skill html-inbox -g
 
 The skill installs agent instructions. The npm package supplies the executable. The installers are independent: adding a skill does not install a global CLI, and installing the CLI does not add a skill.
 
-On first use, the skill reuses a working, stable `html-inbox` 0.2.x, 0.3.x, 0.4.x, 0.5.x, or 0.6.x executable or selects the tested fallback `npx --yes html-inbox@0.5.0`. That published fallback supports named libraries, hubs, reader copying and live-reader deletion, but no managed sync. The [CLI resolution reference](skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and fallback pin. It keeps that command prefix for the operation and preserves your inbox selection, catalog, port, saved viewer exposure, and Tailscale executable override. It checks actual command support before using newer features and reports unavailable capabilities without changing your destination or upgrading the pin. The HTML Inbox runtime requires Node.js 20 or newer. The fallback needs npm and registry access or a cached package.
+On first use, the skill reuses a working, stable `html-inbox` 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x executable or selects the tested fallback `npx --yes html-inbox@0.5.0`. That published fallback supports named libraries, hubs, reader copying and live-reader deletion, but no managed sync. The [CLI resolution reference](skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and fallback pin. It keeps that command prefix for the operation and preserves your inbox selection, catalog, port, saved viewer exposure, and Tailscale executable override. It checks actual command support before using newer features and reports unavailable capabilities without changing your destination or upgrading the pin. The HTML Inbox runtime requires Node.js 20 or newer. The fallback needs npm and registry access or a cached package.
 
 `-g` installs the skill for your user across projects. Omit it to install in the current project. The installer lets you choose target agents; use `--agent codex` or `--agent claude-code` to choose explicitly:
 
@@ -85,7 +85,7 @@ Upgrading from 0.2.x, 0.3.x, or 0.4.x to 0.5.0 changes live reader permissions. 
 
 Before an authorized upgrade, review saved exposure and frozen hub membership because these determine who gains deletion authority. Stop each old viewer with the executable that started it and the same inbox binding, then confirm shutdown through status. Use Ctrl-C for foreground viewers and hubs. Keep the old executable until shutdown is verified, then upgrade and restart the intended viewers and hubs. Existing session authorization covers these steps when it includes the permission change.
 
-Versions 0.2.x through 0.6.x share private control protocol 3. Compatible running viewers keep their loaded code until restarted. The 0.5.0 update preserves stored documents and saved exposure. Existing static readers gain 0.4.0 copy controls only through owner-controlled snapshot regeneration and publishing.
+Versions 0.2.x through 0.7.x share private control protocol 3. Compatible running viewers keep their loaded code until restarted. The 0.5.0 update preserves stored documents and saved exposure. Existing static readers gain 0.4.0 copy controls only through owner-controlled snapshot regeneration and publishing.
 
 For the 0.3 upgrade, add `--json` to viewer status/stop and service commands used by automation. Once catalog entries exist, bind unbound jobs with `--inbox`, absolute `--home`, `HTML_INBOX_NAME` / `HTML_INBOX_HOME`, or a deliberate default. With no entries, legacy home selection remains. The [named-inbox migration guide](docs/named-inboxes.md#upgrade-from-02x) covers the change.
 
@@ -139,7 +139,7 @@ Use `html-inbox viewer --foreground` to keep it attached for debugging, containe
 
 Detachment does not escape an agent's systemd scope or provide automatic restart. If that scope is stopped, its viewer stops too. Use the explicit [boot service](docs/self-hosting.md#start-at-boot) for links that must survive agent cleanup, logout, or reboot.
 
-Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, and 0.6.x share private control protocol 3. Stop a viewer started by 0.1.0 with its original executable before upgrading; newer CLIs refuse to signal incompatible or unverified process records. Restart an existing compatible viewer after updating to load the new code and reader controls.
+Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x share private control protocol 3. Stop a viewer started by 0.1.0 with its original executable before upgrading; newer CLIs refuse to signal incompatible or unverified process records. Restart an existing compatible viewer after updating to load the new code and reader controls.
 
 Manage the local library and viewer:
 

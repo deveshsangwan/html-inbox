@@ -158,7 +158,7 @@
           moving or combining documents. Hubs support the same machine and OS account.
         </p>
         <p>
-          Live UI deletion is available in running 0.5.x and 0.6.x readers.
+          Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
           The skill fallback is published 0.5.0, including deletion, copying and
           named inboxes but no managed sync. Review saved exposure and hub mounts,
           the <a href="named-inboxes.html#upgrade-050">0.5.0 permission change</a>,
@@ -251,7 +251,7 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
           The hub runs in the foreground until Ctrl-C. Its default listener is
           loopback port 3218. It combines list and search with inbox badges and
           a source filter. Source names keep identical document IDs distinct.
-          In 0.6.3 and newer, choosing an inbox applies the filter immediately
+          In 0.7.0 and newer, choosing an inbox applies the filter immediately
           while preserving search text. Choose All selected inboxes to restore
           all mounted sources. Search or Enter submits a typed query; without
           JavaScript, use Search or Enter after choosing an inbox too. Refresh,
@@ -370,7 +370,7 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
           with the intended account, home, and exposure.
         </p>
         <p>
-          Versions 0.2.x through 0.6.x share private control protocol 3. Installing
+          Versions 0.2.x through 0.7.x share private control protocol 3. Installing
           a new executable does not reload a running viewer. Restart each
           authorized viewer and hub to load 0.5.0. Package publication does not
           upgrade a running installation. The skill fallback stays pinned to
@@ -381,7 +381,7 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
           Stop an old viewer with the executable that started it, or Ctrl-C for
           foreground mode, and confirm shutdown before updating. For boot startup,
           uninstall with the old installation, update, then reinstall with the
-          intended home and exposure. Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, and 0.6.x share protocol 3;
+          intended home and exposure. Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x share protocol 3;
           restart compatible viewers to load the new code. Incompatible 0.1.0
           viewers still require their original executable for shutdown. Documents,
           preferences, and saved exposure persist. Follow the
@@ -400,7 +400,7 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
             Use <code>--inbox</code>, absolute <code>--home</code>, an environment
             binding, or a deliberate default. No entries preserves legacy behavior.</li>
           <li>Update skills separately. The skill accepts stable installed 0.2.x,
-            0.3.x, 0.4.x, 0.5.x, and 0.6.x CLIs and keeps its fallback on published
+            0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x CLIs and keeps its fallback on published
             <code>npx --yes html-inbox@0.5.0</code>. That fallback supports named
             selection, hubs, the picker, publish JSON, viewer/service JSON
             flags, and reader copying, but has live-reader deletion but no managed sync. Check actual help for each capability, including

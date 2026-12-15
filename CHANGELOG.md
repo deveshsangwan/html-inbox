@@ -2,18 +2,22 @@
 
 All notable changes to HTML Inbox will be documented here.
 
-## 0.6.3 - 2026-11-15
+## 0.7.0 - 2026-12-15
 
-- Apply the hub inbox filter immediately when the dropdown changes, preserving the current search text and updating document results and counts.
-- Restore filters and results through refresh, shared links and Back/Forward. Keep keyboard focus on the dropdown and expose the updated count and empty-state heading to assistive technology.
-- Name the selected inbox in empty states and keep an unrelated unavailable inbox from masking that state. Preserve Search and Enter submission when JavaScript is disabled.
-- Add real-browser coverage for repeated dropdown changes, keyboard typeahead, navigation and the no-JavaScript form.
+- Search and switch inboxes from the viewer with improved keyboard navigation, focus restoration, empty states and browser history. The hub applies inbox filters immediately and preserves the search text. Search and Enter still work without JavaScript.
+- Reduce formatter creation during rendering and limit concurrent metadata reads across ordinary listings. Large results still take memory proportional to the number of records.
+- Load fewer modules for help and version commands. Some small commands can use slightly more CPU.
+- Reuse checked ledger data within managed exports and bounded batches, and cache successful signature verification within fixed limits. Each managed body read still checks the current ledger.
+- Serialize worker scheduling, preserve pending retries and commit matching holdings receipts together. Unchanged receipts avoid redundant writes. Large-library idle CPU remains under investigation.
+- Improve deletion diagnostics and use full file identities for replacement checks in the catalog, portable ownership cleanup and Windows deletion.
 
-### Upgrade to 0.6.3
+### Upgrade to 0.7.0
 
-No CLI, viewer-protocol or managed-ledger/ownership-schema migration is required from 0.6.2. Stop verified running viewers, hubs and independent sync workers with the old executable before updating, then restart the components you use. Updating the package does not reload running readers; restart the hub to load the immediate filter behavior. Stored documents, routes, credentials and exposure settings remain unchanged.
+Node.js 20 and newer remain supported. Install the compatibility line with `npm install -g html-inbox@0.7`. This release includes the hub filtering changes previously prepared as 0.6.3.
 
-The [0.6.2 ownership recovery limits](#upgrade-to-062) and [0.6.0 migration and rollback limits](docs/named-inboxes.md#upgrade-to-060) still apply.
+Stop running viewers, mounted hubs and independent sync workers with their original executable and confirm shutdown before upgrading. Preserve a consistent offline backup. Restart the components you use after upgrading. Regenerate static exports to pick up reader changes.
+
+The viewer retains protocol 3. Managed libraries retain ledger schema 1 and ownership schema 2. Installation leaves stored documents, exposure settings and sync enrollment unchanged. Managed sync requires a compatible installed CLI on POSIX. The 0.5.0 skill fallback cannot run managed sync. See the [ownership recovery limits](#upgrade-to-062) and [migration and rollback guidance](docs/named-inboxes.md#upgrade-to-060).
 
 ## 0.6.2 - 2026-11-15
 

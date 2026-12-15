@@ -15,6 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { readResolution, runResolvedCli } from "./skill-cli-fixtures.mjs";
 import { superviseFixtureChild } from "./fixture-child.mjs";
 import { createPackageTailscaleFixture } from "./package-tailscale-fixture.mjs";
 
@@ -110,6 +111,22 @@ try {
     ? await run("cmd.exe", ["/d", "/c", ".\\node_modules\\.bin\\html-inbox.cmd", "--version"], consumerRoot)
     : await run(path.join(consumerRoot, "node_modules", ".bin", "html-inbox"), ["--version"], consumerRoot);
   assert.equal(shimVersion.output.trim(), installedPackage.version);
+  const installedBin = path.join(consumerRoot, "node_modules", ".bin");
+  for (const skill of ["html-inbox", "html-inbox-remote"]) {
+    const resolution = await readResolution(skill);
+    const result = await runResolvedCli(resolution, ["--version"], {
+      cwd: consumerRoot,
+      env: {
+        PATH: [installedBin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+        npm_config_offline: "true",
+        npm_config_cache: path.join(temporaryRoot, "npm-cache"),
+      },
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout.trim(), installedPackage.version, skill);
+  }
+
   const help = (await run(process.execPath, [executable, "--help"], consumerRoot)).output;
   assert.match(help, /remote init --account/);
   assert.match(help, /export --out <directory>/);

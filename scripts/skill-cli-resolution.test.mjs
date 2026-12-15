@@ -143,7 +143,7 @@ function registerShellTests(shell) {
   }
 
   for (const version of [
-    null, "0.1.9", ...tooNewVersions, "1.0.0", "0.2.0-beta.1", "0.3.0-beta.1", "0.4.0-beta.1", "0.5.0-beta.1", "0.6.0-beta.1",
+    null, "0.1.9", ...tooNewVersions, "1.0.0", "0.7.0-beta.1", "0.7.0+build", "0.7.01", "0.7", "v0.7.0", "0.2.0-beta.1", "0.3.0-beta.1", "0.4.0-beta.1", "0.5.0-beta.1", "0.6.0-beta.1",
     "0.2.0+build", "0.3.0+build", "0.4.0+build", "0.5.0+build", "0.6.0+build", "0.2.01", "0.3.01", "0.4.01", "0.5.01", "0.6.01", "0.03.0", "0.04.0", "0.05.0", "0.06.0", "0.3", "0.4", "0.5", "0.6",
     "v0.2.0", "v0.3.0", "v0.4.0", "v0.5.0", "v0.6.0", "0.2.0\nunexpected", "0.3.0\nunexpected", "0.4.0\nunexpected", "0.5.0\nunexpected", "0.6.0\nunexpected", "garbage",
   ]) {

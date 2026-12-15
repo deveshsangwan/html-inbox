@@ -22,8 +22,8 @@ const compatibilityRelease = {
   isMinorQualified: true,
 };
 
-test("the staged policy holds both compatibility publication gates closed", () => {
-  assert.equal(isCompatibilityMinorQualified, false);
+test("0.7 is qualified for main only", () => {
+  assert.equal(isCompatibilityMinorQualified, true);
   assert.equal(isReleaseBranchApproved, false);
 });
 
@@ -31,6 +31,7 @@ test("only one branch can publish qualified 0.7 releases to latest", () => {
   const releaseBranch = { ...compatibilityRelease, ref: "refs/heads/release/0.7" };
   assert.deepEqual(verifyReleasePolicy(compatibilityRelease), { version: "0.7.0", tag: "latest" });
   assert.deepEqual(verifyReleasePolicy({ ...releaseBranch, isBranchApproved: true }), { version: "0.7.0", tag: "latest" });
+  assert.throws(() => verifyReleasePolicy({ ...compatibilityRelease, isMinorQualified: false }), /waits for both skills/);
   assert.throws(() => verifyReleasePolicy(releaseBranch), /waits for branch protection/);
   assert.throws(() => verifyReleasePolicy({ ...compatibilityRelease, isBranchApproved: true }), /only from release\/0\.7/);
   assert.throws(() => verifyReleasePolicy({ ...releaseBranch, isBranchApproved: true, isMinorQualified: false }), /waits for both skills/);
@@ -138,7 +139,7 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
     const requests = [];
     const registry = createServer((request, response) => {
       requests.push(request.url);
-      if (request.url === versionPath) {
+      if (request.url === `/html-inbox/${expectedVersion}`) {
         response.writeHead(versionStatus).end();
         return;
       }
@@ -176,7 +177,6 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
   for (const [name, inputs, diagnostic] of [
     ["premature maintenance tag", { tag: "node20" }, /require npm tag latest/],
     ["wrong expected version", { expectedVersion: "0.6.4" }, /must match the package/],
-    ["unqualified minor", minor, /waits for both skills and compatibility package qualification/],
     ["unapproved release branch", branch, /waits for branch protection/],
     ["unavailable registry", { tagsStatus: 503 }, /dist-tags failed: HTTP 503/],
     ["malformed JSON", { tags: "<html>not dist-tags</html>" }, /SyntaxError: Malformed npm JSON at \/-\/package\/html-inbox\/dist-tags/],
@@ -195,15 +195,17 @@ test("the workflow entry point reads npm latest itself and writes outputs only o
       assertRefused({ versionStatus }, diagnostic, [tagsPath, versionPath]));
   }
 
-  async function assertAccepted(script) {
-    const result = await run({ script });
+  async function assertAccepted(script, inputs = {}) {
+    const expectedVersion = inputs.expectedVersion ?? version;
+    const result = await run({ script, ...inputs });
     assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(result.requests, [tagsPath, versionPath]);
-    assert.equal(readFileSync(outputPath, "utf8"), `version=${version}\ntag=latest\n`);
+    assert.deepEqual(result.requests, [tagsPath, `/html-inbox/${expectedVersion}`]);
+    assert.equal(readFileSync(outputPath, "utf8"), `version=${expectedVersion}\ntag=latest\n`);
     rmSync(outputPath);
   }
 
   await assertAccepted(policyScript);
+  await assertAccepted(policyScript, minor);
 
   await t.test("a symlinked entry point still enforces policy", async symlinkTest => {
     const linkedScript = path.join(directory, "linked-release-policy.mjs");
@@ -232,6 +234,7 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
   const [build, publish] = workflow.split(/\n +publish:\r?\n/);
   assert.doesNotMatch(build, /id-token: write/);
   assert.match(publish, /needs: build/);
+  assert.match(publish, /^    environment: npm\r?$/m);
   assert.match(publish, /id-token: write/);
   assert.doesNotMatch(publish, /pnpm|npm install|package-smoke/);
 

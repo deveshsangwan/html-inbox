@@ -2,9 +2,8 @@ import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertVersionUnpublished, isStableVersion, isVersionOlder, readNpmDistTags } from "./npm-registry.mjs";
 
-// Enable only with 0.7 package evidence on Node 20 and 24. Both skills must then
-// dispatch the installed CLI in the resolver matrix.
-export const isCompatibilityMinorQualified = false;
+// Both skills must dispatch the installed archive on Node 20 and 24 in package smoke.
+export const isCompatibilityMinorQualified = true;
 
 // Switch both workflow copies together after branch protection and npm environment approval.
 export const isReleaseBranchApproved = false;
@@ -43,7 +42,7 @@ export function verifyReleasePolicy({
     throw new Error('Compatibility package engines.node must be exactly ">=20"');
   }
 
-  // Keep 0.6 patch releases possible from main until the unpublished 0.7 line is ready.
+  // The latest-tag guard prevents a 0.6 patch from superseding a published 0.7 release.
   if (minor === 6 && ref !== "refs/heads/main") {
     throw new Error("Publish 0.6.x releases only from main");
   }
