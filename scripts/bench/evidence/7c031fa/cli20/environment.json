@@ -1,0 +1,102 @@
+{
+  "commit": "7c031fa98f982e87b3440074409c6ae181c77c8b",
+  "dirty": "",
+  "node": "v20.20.2",
+  "versions": {
+    "node": "20.20.2",
+    "acorn": "8.16.0",
+    "ada": "2.9.2",
+    "ares": "1.34.6",
+    "brotli": "1.1.0",
+    "cjs_module_lexer": "2.2.0",
+    "cldr": "48.0",
+    "icu": "78.2",
+    "llhttp": "9.3.1",
+    "modules": "115",
+    "napi": "9",
+    "nghttp2": "1.61.0",
+    "openssl": "3.0.19",
+    "simdutf": "6.4.2",
+    "tz": "2025c",
+    "undici": "6.24.1",
+    "unicode": "17.0",
+    "uv": "1.46.0",
+    "uvwasi": "0.0.23",
+    "v8": "11.3.244.8-node.38",
+    "zlib": "1.3.1-e00f703"
+  },
+  "parser": "7.3.0",
+  "filesystem": "tmpfs",
+  "host": {
+    "machine": [
+      "Linux",
+      "homeserver",
+      "6.12.118+deb13-amd64",
+      "#1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20)",
+      "x86_64"
+    ],
+    "cpu_model": "Intel(R) Core(TM) i5-7300HQ CPU @ 2.50GHz",
+    "cpu_count": 4,
+    "mem_total_kib": 16264508,
+    "python": "3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]"
+  },
+  "load_average_before": [
+    3.62,
+    3.28,
+    2.02
+  ],
+  "samples": 2,
+  "counts": [
+    0,
+    100
+  ],
+  "sizes": [
+    10240,
+    1048576,
+    9437184
+  ],
+  "cache": "fresh isolated fixtures; filesystem cache uncontrolled/warm; no OS cache eviction",
+  "bundle_bytes": 1284610,
+  "bundle_js_bytes": 1284610,
+  "stale_build_inputs": [],
+  "allow_stale_build": false,
+  "limits": {
+    "timeout_seconds": 150,
+    "concurrency": 1
+  },
+  "fixture_root": "/tmp/pr114-dec12.IJqzVALr/html-inbox-bench-hsfxxhyj",
+  "fingerprints": {
+    "bundle_sha256": "357029d1d67bde8441cdec63ccabd5fb54ce375103042f4b013719b0d5f82361",
+    "bundle_js_files": {
+      "packages/cli/bundle/index.js": {
+        "bytes": 1284610,
+        "sha256": "357029d1d67bde8441cdec63ccabd5fb54ce375103042f4b013719b0d5f82361"
+      }
+    },
+    "bundle_js_sha256": "010f17aeccc1a9b088a8abecda4d438b4f77978beaa350069e11e172e1715c7c",
+    "dist_js_sha256": "3815133ee1c3ce82d6f1fb795c04d682f5d5b46f37aca5ce00dd1be3056f1154",
+    "node_sha256": "6295488653f0d93b0a157841746fef7e72cc4328cfb60c4bbe0ca2668a836ffd",
+    "harness_sha256": {
+      "scripts/bench/run.py": "1728c21fc516f4012ad81a248f47d62599204fa692beaff6fd816eab5c4cf95e",
+      "scripts/bench/workload.cjs": "609fd7d3653cb9d1aa838dcf6a9ed93a29a9ab6d0b50f87198161551a207b0f9",
+      "scripts/bench/sync.cjs": "e8750b2cea48929ef11c4d0a19791c09e2a3644aa5f4f17df851ab6928ca6107"
+    },
+    "lockfile_sha256": "5a022657a76a03234db5f20fdd70162869356b4444cf4fe3ad0938a44806c677",
+    "candidate_sha256": null
+  },
+  "runner_peak_rss_kib_before_workloads": 22768,
+  "invocation": [
+    "scripts/bench/run.py",
+    "cli",
+    "--node",
+    "/home/agent/.local/share/fnm/node-versions/v20.20.2/installation/bin/node",
+    "--counts",
+    "0,100",
+    "--samples",
+    "2",
+    "--timeout",
+    "150",
+    "--out",
+    "/home/agent/.t3/worktrees/html-inbox/perf-89-bench/artifacts/bench-89/dec12/7c031fa98f982e87b3440074409c6ae181c77c8b/cli20"
+  ]
+}

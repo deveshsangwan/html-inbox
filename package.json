@@ -9,7 +9,7 @@
     "typecheck": "pnpm --filter html-inbox typecheck",
     "build": "node -e \"require('node:fs').rmSync('packages/cli/dist', { recursive: true, force: true })\" && pnpm --filter html-inbox build",
     "test": "pnpm build && node scripts/run-unit-tests.mjs && pnpm test:harness && pnpm test:skills",
-    "test:harness": "node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/verify-published-release.test.mjs",
+    "test:harness": "node --expose-gc --test scripts/ci-scope.test.mjs scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/verify-published-release.test.mjs",
     "test:skills": "node --test scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs",
     "test:skills:package": "node scripts/skill-cli-package-smoke.mjs",
     "test:package": "node scripts/package-smoke.mjs",
@@ -17,7 +17,9 @@
     "test:site": "node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs",
     "test:systemd": "pnpm build && node --test scripts/viewer-systemd.test.mjs",
     "html-inbox": "node packages/cli/dist/index.js",
-    "test:browser": "pnpm build && node scripts/run-browser-tests.mjs"
+    "test:browser": "pnpm build && node scripts/run-browser-tests.mjs",
+    "bench": "python3 scripts/bench/run.py",
+    "test:bench": "node --test scripts/bench/*.test.cjs && python3 -m unittest discover -s scripts/bench -p 'test_*.py'"
   },
   "devDependencies": {
     "@fisker/parse-srcset": "1.0.2",

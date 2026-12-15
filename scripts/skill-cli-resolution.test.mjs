@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { isCompatibilityMinorQualified } from "./release-policy.mjs";
 import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
@@ -22,7 +22,33 @@ const shells = process.platform === "win32"
   ? [powershellPath, path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")]
   : ["/bin/bash", ...await access("/bin/zsh").then(() => ["/bin/zsh"]).catch(() => [])];
 
+test("Windows registry smoke preserves a failed native status even when stdout reports running", { skip: !powershellPath }, async (t) => {
+  // Keep the Windows-only helper separate while #113 changes the shared selector imports.
+  const { readRegistryResolution } = await import("./skill-cli-fixtures.mjs");
+  const fixture = await createExecutables(t, { version: "0.5.0" });
+  const registryResolution = await readRegistryResolution(fixture.cwd);
+  await writeFile(path.join(fixture.cwd, "recording", "html-inbox.cjs"), `
+if (process.argv[2] === "--version") {
+  console.log("0.5.0");
+} else {
+  console.log(JSON.stringify({ state: "running" }));
+  process.exitCode = 23;
+}
+`);
+
+  const result = await runResolvedCli(registryResolution, ["viewer", "status", "--json"], fixture);
+  assert.equal(result.code, 23, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { state: "running" });
+  assert.match(result.stderr, /Windows dispatcher exit: 23/);
+});
+
 for (const shell of shells) {
+  // Fixtures have private directories and logs. Overlap shell startup without
+  // reordering the commands within any operation.
+  describe(`${path.basename(shell)} CLI resolution`, { concurrency: 2 }, () => registerShellTests(shell));
+}
+
+function registerShellTests(shell) {
   test(`${path.basename(shell)} selects once and reuses its prefix throughout an operation`, async (t) => {
     for (const version of ["0.2.0", "0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", ...acceptedCompatibilityVersions, null]) {
       const fixture = await createExecutables(t, { version });
@@ -117,7 +143,7 @@ for (const shell of shells) {
   }
 
   for (const version of [
-    null, "0.1.9", ...tooNewVersions, "1.0.0", "0.2.0-beta.1", "0.3.0-beta.1", "0.4.0-beta.1", "0.5.0-beta.1", "0.6.0-beta.1",
+    null, "0.1.9", ...tooNewVersions, "1.0.0", "0.7.0-beta.1", "0.7.0+build", "0.7.01", "0.7", "v0.7.0", "0.2.0-beta.1", "0.3.0-beta.1", "0.4.0-beta.1", "0.5.0-beta.1", "0.6.0-beta.1",
     "0.2.0+build", "0.3.0+build", "0.4.0+build", "0.5.0+build", "0.6.0+build", "0.2.01", "0.3.01", "0.4.01", "0.5.01", "0.6.01", "0.03.0", "0.04.0", "0.05.0", "0.06.0", "0.3", "0.4", "0.5", "0.6",
     "v0.2.0", "v0.3.0", "v0.4.0", "v0.5.0", "v0.6.0", "0.2.0\nunexpected", "0.3.0\nunexpected", "0.4.0\nunexpected", "0.5.0\nunexpected", "0.6.0\nunexpected", "garbage",
   ]) {

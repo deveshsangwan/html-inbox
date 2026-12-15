@@ -350,26 +350,49 @@ async function runWorkerScenario(root: string, t: TestContext) {
     assert.deepEqual(await source.snapshot(), before);
     console.log(JSON.stringify({ laterCommunicationQueueHits: 1, requests: client.counters.requests, classification: "blocked" }));
 
+    // Admit the real outer attempt and acquire the holder before starting the
+    // 300 ms pass. Slow durable setup must not replace the inner queue expiry.
     const open = source.openRouteAttempt.bind(source);
-    let passHoldHits = 0;
+    const outer = await open(authorization, undefined, undefined, true);
     let passAdmissions = 0;
-    const passExpiry = mock.method(source, "openRouteAttempt", async (...args: Parameters<typeof open>) => {
-      passAdmissions += 1;
-      if (passAdmissions !== 2) return open(...args);
-
-      passHoldHits += 1;
-      return holdQueue(sourceHome, 340, () => open(...args));
-    });
+    let passQueueFailure: unknown;
     try {
-      const result = await reconcileSyncRoutes({ store: source, peerId: sourceIdentity.inboxId, routeIds: [route.id],
-        credentials: () => ({ token, ca }), requestMs: 100, deadlineMs: 300 });
+      const result = await holdQueue(sourceHome, 340, async holder => {
+        const passExpiry = mock.method(source, "openRouteAttempt", async (...args: Parameters<typeof open>) => {
+          passAdmissions += 1;
+          if (passAdmissions === 1) {
+            const [auth, signal] = args;
+            assert.deepEqual(auth, authorization);
+            assert.ok(signal);
+            return { ...outer, signal: AbortSignal.any([signal, outer.signal]) };
+          }
+
+          try {
+            return await open(...args);
+          } catch (error) {
+            passQueueFailure = error;
+            // Deliver the queue error only after the pass itself has expired.
+            await holder;
+            throw error;
+          }
+        });
+
+        try {
+          return await reconcileSyncRoutes({ store: source, peerId: sourceIdentity.inboxId, routeIds: [route.id],
+            credentials: () => ({ token, ca }), requestMs: 100, deadlineMs: 300 });
+        } finally {
+          passExpiry.mock.restore();
+        }
+      });
+
+      assert.equal(passAdmissions, 2);
+      assert.ok(passQueueFailure instanceof StoreLockQueueDeadlineError);
       assert.equal(result.routes[0]?.status, "aborted");
       assert.equal(result.counters.requests, 0);
-      assert.equal(passHoldHits, 1);
       assert.deepEqual(await source.snapshot(), before);
-      console.log(JSON.stringify({ wholePassQueueHits: passHoldHits, result }));
+      console.log(JSON.stringify({ wholePassQueueHits: passAdmissions - 1, result }));
     } finally {
-      passExpiry.mock.restore();
+      await outer.close();
     }
 
     const tokenPath = path.join(root, "token");
@@ -395,12 +418,17 @@ async function runWorkerScenario(root: string, t: TestContext) {
       recentAdmissions: { ordinal: number; elapsedMs: number; requestMarginMs: number | null; queueSelected: boolean; parentAborted: boolean }[];
     };
     let ticketObservation: TicketObservation | undefined;
+    let suppression: { deadlineAt: number; openMarginsMs: number[] } | undefined;
     const originalOpen = ManagedSyncStore.prototype.openRouteAttempt;
     const queueFault = mock.method(ManagedSyncStore.prototype, "openRouteAttempt", async function (this: ManagedSyncStore,
       ...args: Parameters<typeof originalOpen>) {
       if (this === receiver) return originalOpen.call(this, ...args);
 
       admissions += 1;
+      if (suppression && suppression.openMarginsMs.length < 4) {
+        suppression.openMarginsMs.push(suppression.deadlineAt - Date.now());
+      }
+
       if (ticketObservation) {
         if (ticketObservation.recentAdmissions.length === 4) ticketObservation.recentAdmissions.shift();
         ticketObservation.recentAdmissions.push({ ordinal: admissions, elapsedMs: performance.now() - ticketObservation.startedAt,
@@ -418,8 +446,18 @@ async function runWorkerScenario(root: string, t: TestContext) {
       return expireHeldQueue(sourceHome, queueRequestMs, args[1]);
     });
 
+    let passStarts = 0;
+
     async function startWorker() {
-      const started = await startOwnedSyncWorker(sourceHome, { temporary: true });
+      const started = await startOwnedSyncWorker(sourceHome, {
+        temporary: true,
+        testHooks: {
+          onEvent(event) {
+            if (event.type === "pass") passStarts++;
+          },
+        },
+      });
+
       ports.push(started.record.controlOrigin);
       return started;
     }
@@ -460,29 +498,76 @@ async function runWorkerScenario(root: string, t: TestContext) {
       throw new Error("owned worker ticket did not complete within test bound");
     }
 
+    async function checkWakeSuppression(current: Awaited<ReturnType<typeof startWorker>>, expectedHits: number,
+      retryAt?: number) {
+      const admissionsBefore = admissions;
+      const passesBefore = passStarts;
+      const guardMarginMs = retryAt === undefined ? null : retryAt - Date.now();
+      if (guardMarginMs !== null) {
+        assert.ok(guardMarginMs > 0, `suppression requires real backoff at entry (remaining ${guardMarginMs} ms)`);
+      }
+
+      suppression = retryAt === undefined ? undefined : { deadlineAt: retryAt, openMarginsMs: [] };
+      current.requestWake();
+      // Capture the active drain before submitting the ticket. A later
+      // tick could start an idle observation instead of joining this wake.
+      const flight = current.tick();
+      try {
+        await runTicket(current);
+      } finally {
+        await flight;
+        const joinMarginMs = retryAt === undefined ? null : retryAt - Date.now();
+        t.diagnostic(`wake suppression ${JSON.stringify({ expectedHits, queueHits, admissionsBefore, admissions,
+          guardMarginMs, openMarginsMs: suppression?.openMarginsMs, joinMarginMs, passes: passStarts - passesBefore })}`);
+        suppression = undefined;
+      }
+
+      assert.equal(queueHits, expectedHits, "suppressed wake and ticket must not reach the queue");
+      assert.equal(admissions, admissionsBefore, "suppression must precede route admission");
+
+      // A temporary worker has no periodic passes. A dropped wake would
+      // also leave admissions unchanged, but only the ticket would run.
+      assert.equal(passStarts - passesBefore, 2, "both the explicit wake and ticket must start a pass");
+    }
+
     worker = await startWorker();
+    // Exercise restart within the upper end of the first normal jitter range.
+    // The store still samples its own clock under lock. All later draws are native.
+    const record = ManagedSyncStore.prototype.recordRouteRun;
+    let usedFirstDraw = false;
+    const firstDraw = mock.method(ManagedSyncStore.prototype, "recordRouteRun", function(this: ManagedSyncStore,
+      ...args: Parameters<typeof record>) {
+      if (!usedFirstDraw && this !== receiver && args[1] === "local-acquisition-deadline") {
+        usedFirstDraw = true;
+        return record.call(this, args[0], args[1], args[2], 1);
+      }
+
+      return record.apply(this, args);
+    });
     const first = await runTicket(worker);
+    firstDraw.mock.restore();
     // Pending requires time through final result selection; observation does not make the real deadlines deterministic.
     assert.equal(first.routes[0]?.status, "pending");
     assert.equal(first.routes[0]?.lastError, "local-acquisition-deadline");
+    assert.ok(usedFirstDraw);
     const firstRetry = (await source.snapshot()).routeRetries[route.id];
     assert.equal(firstRetry.attempts, 1);
     assert.equal(firstRetry.blocked, false);
     assert.ok(firstRetry.nextAttemptAt > Date.now());
-    worker.requestWake();
-    await runTicket(worker);
-    assert.equal(queueHits, 1);
+    await checkWakeSuppression(worker, 1, firstRetry.nextAttemptAt);
     assert.deepEqual((await new ManagedSyncStore(sourceHome).snapshot()).routeRetries[route.id], firstRetry);
     const previousOwner = worker.record.processId;
     await worker.close();
     worker = await startWorker();
     assert.notEqual(worker.record.processId, previousOwner);
-    assert.ok(Date.now() < firstRetry.nextAttemptAt, "native restart must finish within existing backoff to prove suppression");
-    worker.requestWake();
-    await runTicket(worker);
-    assert.equal(queueHits, 1);
+    const restartMarginMs = firstRetry.nextAttemptAt - Date.now();
+    t.diagnostic(`native restart remaining backoff ms: ${restartMarginMs}`);
+    assert.ok(restartMarginMs > 0, "native restart must finish within existing backoff to prove suppression");
+    await checkWakeSuppression(worker, 1, firstRetry.nextAttemptAt);
     assert.deepEqual((await source.snapshot()).routeRetries[route.id], firstRetry);
-    console.log(JSON.stringify({ realWakeAndRestartSuppressed: true, queueHits, firstRetry, remainingBackoffMs: firstRetry.nextAttemptAt - Date.now() }));
+    const remainingBackoffMs = firstRetry.nextAttemptAt - Date.now();
+    assert.ok(remainingBackoffMs > 0, "the post-restart wake and ticket must both settle within the original backoff");
+    console.log(JSON.stringify({ realWakeAndRestartSuppressed: true, queueHits, firstRetry, remainingBackoffMs }));
 
     // Only idle scheduling time moves. Injected queue waits and ticket pass deadlines use real elapsed time.
     for (let attempts = 2; attempts <= 20; attempts += 1) {
@@ -502,13 +587,10 @@ async function runWorkerScenario(root: string, t: TestContext) {
     }
 
     const exhausted = (await source.snapshot()).routeRetries[route.id];
-    worker.requestWake();
-    await runTicket(worker);
+    await checkWakeSuppression(worker, 20);
     await worker.close();
     worker = await startWorker();
-    worker.requestWake();
-    await runTicket(worker);
-    assert.equal(queueHits, 20);
+    await checkWakeSuppression(worker, 20);
     assert.deepEqual((await source.snapshot()).routeRetries[route.id], exhausted);
     queueFault.mock.restore();
     await source.retry(authorization);
@@ -554,13 +636,13 @@ async function runWorkerScenario(root: string, t: TestContext) {
   }
 }
 
-async function holdQueue<T>(home: string, milliseconds: number, operation: () => Promise<T>): Promise<T> {
+async function holdQueue<T>(home: string, milliseconds: number, operation: (holder: Promise<void>) => Promise<T>): Promise<T> {
   let acquired = () => {};
   const ready = new Promise<void>((resolve) => { acquired = resolve; });
   const holder = withStoreLock(path.join(home, "sync"), 1000, async () => { acquired(); await delay(milliseconds); });
   await Promise.race([ready, holder]);
   try {
-    return await operation();
+    return await operation(holder);
   } finally {
     await holder;
   }

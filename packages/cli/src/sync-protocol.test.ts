@@ -7,8 +7,9 @@ import path from "node:path";
 import https from "node:https";
 import platformTest, { type TestContext } from "node:test";
 import { SyncClient } from "./sync-client";
-import { createSyncHttpsCredentials, startSyncHttpsProxy, type SyncHttpsCredentials } from "./sync-https-fixtures";
+import { createSyncHttpsCredentials, startSyncHttpsProxy, type SyncHttpsCredentials, type SyncFixtureServerCredentials } from "./sync-https-fixtures";
 import { createSyncIngestionServer } from "./sync-http-server";
+import type { SyncLedger } from "./sync-ledger";
 import { canonicalKey, parseArray, parseObject, sha256, signOriginState, stateFingerprint, type SyncRoute, type OriginGrant, type OriginState } from "./sync-model";
 import { startSyncApplication } from "./sync-protocol-fixture";
 import { startProtocolFaultChild } from "./sync-protocol-fault-child";
@@ -54,8 +55,8 @@ async function connect(a: Inbox, b: Inbox, aUrl: string, bUrl: string, grant?: O
   return { outbound, inbound };
 }
 
-async function server(t: TestContext, fixture: Inbox, tls: SyncHttpsCredentials, token: string, options: { requestMs?: number; leaseMs?: number; cert?: "trusted" | "rogue" | "wrongHost" | "expired"; port?: number } = {}) {
-  const credentials = tls[options.cert ?? "trusted"];
+async function server(t: TestContext, fixture: Inbox, tls: SyncHttpsCredentials, token: string, options: { requestMs?: number; leaseMs?: number; cert?: SyncFixtureServerCredentials; port?: number } = {}) {
+  const credentials = options.cert ?? tls.trusted;
   const application = await startSyncApplication(t, { home: fixture.home, peerId: fixture.peerId, token, ...credentials, requestMs: options.requestMs, leaseMs: options.leaseMs, port: options.port });
   fixture.stopApplications.push(() => application.stop());
   return application;
@@ -156,6 +157,121 @@ test("simultaneous push and independent pull install one row; lost final ACK res
   assert.equal(Object.keys((await f.b.store.snapshot()).records).length, 1);
 });
 
+async function pairWithHeldDocuments(t: TestContext, ids: string[]) {
+  const f = await pair(t);
+  // An empty pass completes trusted terminal inventory so the receiver accepts live states directly.
+  assert.equal((await f.run(f.a, f.outbound)).routes[0].status, "confirmed");
+  assert.equal((await f.b.store.snapshot()).routes[f.inbound.id].state, "active");
+  for (const id of ids) {
+    await f.a.store.publish(input, id);
+    assert.notEqual((await f.b.store.apply(routeAuthorization(f.inbound), await descriptor(f.a, id), bytes)).status, "needs-body");
+  }
+
+  return f;
+}
+
+test("current holdings receipts acknowledge one page with one ledger replacement and exact repeats replace nothing", { timeout: 30_000 }, async (t) => {
+  const ids = ["held-0", "held-1", "held-2"];
+  const f = await pairWithHeldDocuments(t, ids);
+  const batches: { receipts: number; replacements: number }[] = [];
+  const acknowledgeHoldings = f.a.store.acknowledgeHoldings.bind(f.a.store);
+  f.a.store.acknowledgeHoldings = async (authorization, incarnation, members) => {
+    const before = f.a.store.counters.events["ledger-renamed"] ?? 0;
+    await acknowledgeHoldings(authorization, incarnation, members);
+    assert.ok(Array.isArray(members));
+    batches.push({ receipts: members.length, replacements: (f.a.store.counters.events["ledger-renamed"] ?? 0) - before });
+  };
+
+  const first = await f.run(f.a, f.outbound);
+  assert.equal(first.routes[0].status, "confirmed", JSON.stringify(first));
+  assert.equal(first.routes[0].transferred, 0);
+  assert.deepEqual(batches, [{ receipts: ids.length, replacements: 1 }]);
+  for (const id of ids) {
+    assert.equal((await f.a.store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, id)).isCommitted, true);
+  }
+
+  assert.equal((await f.run(f.a, f.outbound)).routes[0].status, "confirmed");
+  assert.deepEqual(batches, [{ receipts: ids.length, replacements: 1 }, { receipts: ids.length, replacements: 0 }]);
+});
+
+test("a receiver incarnation change before acknowledgement rejects the whole holdings page until a fresh pass", { timeout: 30_000 }, async (t) => {
+  const ids = ["held-0", "held-1"];
+  const f = await pairWithHeldDocuments(t, ids);
+  const store = f.a.store;
+  const acknowledge = store.acknowledgeHoldings.bind(store);
+  const rejections: { error: unknown; ledger: SyncLedger }[] = [];
+  store.acknowledgeHoldings = async (auth, incarnation, members) => {
+    store.acknowledgeHoldings = acknowledge;
+    assert.ok(Array.isArray(members));
+    assert.equal(members.length, ids.length);
+
+    // Another holdings observation supersedes the last member after the real HTTPS response arrives.
+    await store.reconcileHoldings(auth, [{ originInboxId: f.outbound.sourceInboxId, originDocumentId: ids[1],
+      fingerprint: null, available: false, storageIncarnation: randomUUID() }]);
+    try {
+      await acknowledge(auth, incarnation, members);
+    } catch (error) {
+      // Capture the failed transaction before reconciliation records the failure on each obligation.
+      rejections.push({ error, ledger: await store.snapshot() });
+      throw error;
+    }
+  };
+
+  const failed = await f.run(f.a, f.outbound);
+  assert.equal(rejections.length, 1);
+  const [{ error, ledger }] = rejections;
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /replaced receiver storage incarnation/);
+  assert.deepEqual(Object.keys(ledger.receipts), []);
+  assert.deepEqual(Object.values(ledger.outbox).map((entry) => entry.disposition), ["pending", "pending"]);
+
+  assert.equal(failed.routes[0].status, "blocked");
+  assert.equal(failed.routes[0].lastError, "local-validation-or-storage-failed");
+  assert.equal(failed.routes[0].pending, 0);
+  assert.equal(failed.routes[0].blocked, ids.length);
+  assert.deepEqual(Object.keys((await store.snapshot()).receipts), []);
+
+  await store.retry(routeAuthorization(f.outbound));
+  const recovered = await f.run(f.a, f.outbound);
+  assert.equal(recovered.routes[0].status, "confirmed", JSON.stringify(recovered));
+  assert.equal(recovered.routes[0].transferred, 0);
+  for (const id of ids) {
+    assert.equal((await store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, id)).isCommitted, true);
+  }
+});
+
+test("a local deletion after the inventory cut neither blocks a held sibling nor lets the old receipt confirm the tombstone", { timeout: 30_000 }, async (t) => {
+  const f = await pairWithHeldDocuments(t, ["cut-current", "cut-overtaken"]);
+
+  const delivery = (id: string) => f.a.store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, id);
+  const overtakenKey = canonicalKey(f.outbound.sourceInboxId, "cut-overtaken");
+  const boundary: { members: number; current: boolean; overtaken: boolean; receipts: number }[] = [];
+  const acknowledgeHoldings = f.a.store.acknowledgeHoldings.bind(f.a.store);
+  f.a.store.acknowledgeHoldings = async (authorization, storageIncarnation, members) => {
+    if (boundary.length === 0) {
+      // The holdings response was requested for the earlier cut; the owner deletes before acknowledgement.
+      await f.a.store.deleteDocument((await f.a.store.snapshot()).records[overtakenKey].localId);
+    }
+
+    await acknowledgeHoldings(authorization, storageIncarnation, members);
+    boundary.push({ members: Array.isArray(members) ? members.length : -1, current: (await delivery("cut-current")).isCommitted,
+      overtaken: (await delivery("cut-overtaken")).isCommitted, receipts: Object.keys((await f.a.store.snapshot()).receipts).length });
+  };
+
+  const result = await f.run(f.a, f.outbound);
+  assert.equal(result.routes[0].status, "confirmed", JSON.stringify(result));
+  assert.deepEqual(boundary, [{ members: 2, current: true, overtaken: false, receipts: 1 }]);
+  // Only the later tombstone offer counts as a confirmation; the overtaken holdings receipt adds none.
+  assert.equal(result.routes[0].confirmed, 1);
+  assert.equal(result.routes[0].transferred, 0);
+  const tombstone = await delivery("cut-overtaken");
+  assert.equal(tombstone.status, "deleted");
+  assert.equal(tombstone.isCommitted, false);
+  const ledger = await f.a.store.snapshot();
+  assert.equal(Object.values(ledger.receipts).find((receipt) => canonicalKey(receipt.originState.originInboxId, receipt.originState.originDocumentId) === overtakenKey)?.disposition, "deleted");
+  assert.equal((await f.b.store.listDocuments()).some((document) => document.origin?.documentId === "cut-overtaken"), false);
+});
+
 test("new route IDs and explicit reconnection reconcile retained copies and offline tombstones before live bytes", { timeout: 30_000 }, async (t) => {
   const f = await pair(t);
   await f.a.store.publish(input, "offline-delete");
@@ -185,12 +301,12 @@ test("new route IDs and explicit reconnection reconcile retained copies and offl
 const invalidCertificates: ("rogue" | "wrongHost" | "expired")[] = ["rogue", "wrongHost", "expired"];
 for (const cert of invalidCertificates) {
   test(`application client rejects ${cert} TLS before protected HTTP disclosure`, { timeout: 20_000 }, async (t) => {
-    const tls = await createSyncHttpsCredentials(t);
+    const tls = await createSyncHttpsCredentials(t, "include-invalid");
     const token = opaqueToken();
     const readCa = await readFile(tls.caPath);
     const a = await inbox(t);
     const b = await inbox(t);
-    const bs = await server(t, b, tls, token, { cert });
+    const bs = await server(t, b, tls, token, { cert: tls[cert] });
     const routes = await connect(a, b, "https://127.0.0.1:1", bs.url);
     await a.store.publish(input, "private");
     const result = await reconcileSyncRoutes({ store: a.store, peerId: a.peerId, credentials: () => ({ token, ca: readCa }), routeIds: [routes.outbound.id], requestMs: 500 });
@@ -892,11 +1008,11 @@ test("unknown stage ownership blocks admission and is never reclaimed merely bec
 
 
 test("inherited NODE_TLS_REJECT_UNAUTHORIZED=0 cannot bypass the real sync client's verification", { timeout: 20_000 }, async (t) => {
-  const tls = await createSyncHttpsCredentials(t);
+  const tls = await createSyncHttpsCredentials(t, "include-invalid");
   const token = opaqueToken();
   const a = await inbox(t);
   const b = await inbox(t);
-  const receiver = await server(t, b, tls, token, { cert: "rogue" });
+  const receiver = await server(t, b, tls, token, { cert: tls.rogue });
   const routes = await connect(a, b, "https://127.0.0.1:1", receiver.url);
   await a.store.publish(input, "environment-bypass");
   const configuration = { directory: __dirname, home: a.home, peerId: a.peerId, routeId: routes.outbound.id, token, caPath: tls.caPath };

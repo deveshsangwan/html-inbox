@@ -292,7 +292,25 @@ for (const kind of ["accepted", "redirect", "compressed", "json", "utf8", "extra
     assert.equal(Object.values(ledger.outbox).filter((entry) => entry.disposition !== "retired").length, 1);
     assert.equal(Object.keys(ledger.receipts).length, 0);
     assert.equal(Object.keys((await f.receiver.store.snapshot()).records).length, 0);
-    assert.equal((await serverStatus(f.receiverServer)).network.requests, 1, "redirects must not be followed");
+    const { network } = await serverStatus(f.receiverServer);
+    try {
+      assert.equal(network.requests, 1, "expected exactly one receiver request for the identity exchange");
+    } catch (error) {
+      // A proxy hit can precede forwarding. Neither count proves a response was delivered.
+      const { status, historyReady, lastError } = result.routes[0];
+      const knownErrors = ["local-acquisition-deadline", "request-deadline", "request-aborted", "verified-transport-failed",
+        "tls-verification-failed", "response-truncated", "invalid-response-envelope", "invalid-response-bytes", "response-limit",
+        "local-validation-or-storage-failed", "unauthorized"];
+      const { requests, requestBytes, responseBytes } = result.counters;
+      try {
+        t.diagnostic(JSON.stringify({ kind, status, historyReady, lastError: lastError === null || knownErrors.includes(lastError) ? lastError : "unknown",
+          requests, requestBytes, responseBytes, receiverRequests: typeof network.requests === "number" ? network.requests : null,
+          bufferedFaults: f.proxy.messages.filter(message => message.type === "fault").length }));
+      } finally {
+        throw error;
+      }
+    }
+
     await faultProof(f.proxy);
     await f.source.store.retry(routeAuthorization(f.outbound));
     assert.equal((await f.run()).routes[0].status, "confirmed");
@@ -517,7 +535,7 @@ test("repeated actual holdings polls preserve blocked repair attempts and errors
   assert.equal((await f.run()).routes[0].status, "confirmed");
 });
 
-test("actual sender process killed after receipt persistence recovers retirement without retransmitting bytes", { timeout: 20_000 }, async (t) => {
+test("actual sender process killed after atomic acknowledgement recovers confirmation without retransmitting bytes", { timeout: 20_000 }, async (t) => {
   const f = await pair(t);
   await f.source.store.publish(input, "sender-crash");
   const original = await stateFor(f.source, "sender-crash");
@@ -526,12 +544,12 @@ test("actual sender process killed after receipt persistence recovers retirement
   const sending = runner.command({ type: "run", routeIds: [f.outbound.id] });
   const observed = Promise.allSettled([sending]);
   const fault = await runner.waitFor("fault");
-  assert.equal(fault.event, "receipt-before-retirement");
+  assert.equal(fault.event, "acknowledgements-committed");
   assert.equal(fault.hits, 1);
   assert.equal(runner.messages.filter((message) => message.type === "fault").length, 1);
   const durable = await diskLedger(f.source);
   const obligation = durable.outbox[outboxKey(f.outbound.id, 1, canonicalKey(original.originInboxId, original.originDocumentId))];
-  assert.equal(obligation.disposition, "pending");
+  assert.equal(obligation.disposition, "confirmed");
   assert.equal(Object.keys(durable.receipts).length, 1);
   const receiver = await f.receiver.store.snapshot();
   assert.equal(Object.keys(receiver.records).length, 1);

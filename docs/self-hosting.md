@@ -1,6 +1,6 @@
 # Run HTML Inbox on a home server
 
-Live UI deletion is available in running 0.5.x and 0.6.x readers. The skill fallback is published 0.5.0, with deletion, copying and named-inbox support but no managed sync. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
+Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.5.0, with deletion, copying and named-inbox support but no managed sync. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
 
 `html-inbox viewer` starts or reuses a detached viewer and returns after verifying that it is ready. The viewer survives terminal closure. `html-inbox viewer --foreground` keeps the process attached for debugging or an external service manager.
 

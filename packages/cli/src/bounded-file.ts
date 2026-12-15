@@ -4,19 +4,27 @@ export async function readBoundedFile(
   file: FileHandle,
   maximumBytes: number,
   limitMessage: string,
-  onBytesRead?: (bytesRead: number) => void,
+  options: { onBytesRead?: (bytesRead: number) => void; isolated?: boolean } = {},
 ): Promise<Buffer> {
   const chunks: Buffer[] = [];
+  const allocate = options.isolated ? Buffer.allocUnsafeSlow : Buffer.allocUnsafe;
   let byteLength = 0;
 
   while (true) {
-    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maximumBytes - byteLength + 1));
+    const chunk = allocate(Math.min(64 * 1024, maximumBytes - byteLength + 1));
     const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
     if (bytesRead === 0) {
-      return Buffer.concat(chunks, byteLength);
+      const bytes = Buffer.concat(chunks, byteLength);
+      // A pooled slice could be modified through a previously returned body's
+      // backing store during the caller's final file checks.
+      if (options.isolated && bytes.buffer.byteLength !== bytes.byteLength) {
+        return Buffer.from(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      }
+
+      return bytes;
     }
 
-    onBytesRead?.(bytesRead);
+    options.onBytesRead?.(bytesRead);
 
     byteLength += bytesRead;
     if (byteLength > maximumBytes) {

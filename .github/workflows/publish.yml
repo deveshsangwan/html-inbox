@@ -102,6 +102,7 @@ jobs:
   # Only this fresh runner can request a publishing token. It installs no project dependencies.
   publish:
     needs: build
+    environment: npm
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

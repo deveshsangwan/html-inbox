@@ -156,7 +156,13 @@
           newer. A source checkout and a global CLI installation are optional.
         </p>
         <p>
-          Live UI deletion is available in running 0.5.x and 0.6.x readers.
+          To stay on the Node.js 20 compatibility line, install the CLI with
+          <code>npm install -g html-inbox@0.7</code>. Before upgrading, stop
+          viewers, hubs and sync workers with the old CLI and back up your
+          library. Restart the services you use after upgrading.
+        </p>
+        <p>
+          Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
           The skill fallback is published 0.5.0, including deletion, copying and
           named inboxes but no managed sync. Review saved exposure and hub mounts,
           the <a href="named-inboxes.html#upgrade-050">0.5.0 permission change</a>,
@@ -226,7 +232,7 @@
         </p>
         <p>
           A successful <code>html-inbox --version</code> returning a single
-          stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, or 0.6.x version selects the installed executable. A missing,
+          stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x version selects the installed executable. A missing,
           failed, malformed, older, prerelease, or newer minor or major version
           selects the tested npm fallback. The skill checks that the fallback
           reports exactly 0.5.0 before continuing. The
@@ -372,7 +378,7 @@ html-inbox viewer status --json</code></pre>
           exposure settings.
         </p>
         <p>
-          Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, and 0.6.x share protocol version 3. A 0.1.0 viewer needs its
+          Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x share protocol version 3. A 0.1.0 viewer needs its
           original executable for shutdown before upgrading. Restart an
           existing viewer after a CLI update to load the new code, including
           the shutdown diagnostics introduced in 0.2.2.

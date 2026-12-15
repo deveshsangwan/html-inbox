@@ -2,6 +2,7 @@ name: Verify
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches:
       - main
@@ -11,26 +12,59 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.event.pull_request.number || github.run_id }}
+  # Title and body edits must never cancel a real run for this PR.
+  group: verify-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Select checks
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      preview: ${{ steps.select.outputs.preview }}
+      matrix: ${{ steps.select.outputs.matrix }}
+      source: ${{ steps.select.outputs.source }}
+      skills: ${{ steps.select.outputs.skills }}
+      browser: ${{ steps.select.outputs.browser }}
+      tests: ${{ steps.select.outputs.tests }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Validate selection rules
+        run: node --test scripts/ci-scope.test.mjs
+
+      - name: Select checks from the complete merge diff
+        id: select
+        env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-scope.mjs
+
+      # Source runs this on every platform when selected.
+      - name: Website integrity without Source
+        if: steps.select.outputs.source == 'false'
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm test:site
+
   source:
+    needs: plan
+    if: needs.plan.outputs.source == 'true'
     name: Source (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [20, 24]
-        shard: [1/2, 2/2]
-        exclude:
-          # Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
-          - os: macos-latest
-            node: 24
-        include:
-          - os: windows-latest
-            node: 24
-            shard: 1/1
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -53,7 +87,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck with Rust compiler
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: pnpm typecheck
 
       - name: Build
@@ -64,22 +98,57 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Unit and integration tests
-        run: node scripts/run-unit-tests.mjs --test-shard=${{ matrix.shard }}
+      - name: Unit and integration tests (${{ matrix.shard }})
+        id: unit
+        env:
+          CI_FOCUSED_TESTS: ${{ needs.plan.outputs.tests }}
+        run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
+
+      - name: Durability tests
+        if: ${{ !cancelled() && matrix.secondShard && (steps.unit.outcome == 'success' || steps.unit.outcome == 'failure') }}
+        run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.secondShard }}
+
+      - name: Managed read-view GC retention
+        if: runner.os != 'Windows' && matrix.shard == '1/2'
+        run: node --test packages/cli/dist/managed-view-retention-check.js
 
       - name: Test harness checks
-        if: matrix.shard != '2/2'
-        run: node --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/verify-published-release.test.mjs
+        if: startsWith(matrix.shard, '1/')
+        run: node --expose-gc --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/verify-published-release.test.mjs
 
       - name: Package smoke test
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: node scripts/package-smoke.mjs
 
+      # Package smoke builds the bundle that the runner fingerprints before its cleanup tests.
+      - name: Resource runner checks and real helper smoke
+        id: resource_smoke
+        if: runner.os == 'Linux' && matrix.node == 24 && matrix.shard == '1/2'
+        run: |
+          pnpm test:bench
+          python3 scripts/bench/run.py baseline --counts 0 --sizes 10240 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-smoke"
+          python3 scripts/bench/run.py viewer --counts 100 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-viewer"
+          python3 scripts/bench/run.py sync --counts 1 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-peer"
+          python3 scripts/bench/verify_report.py "$RUNNER_TEMP/bench-peer" "$GITHUB_SHA" 24 peer-smoke --workspace
+
+      - name: Preserve failed resource smoke reports
+        if: failure() && steps.resource_smoke.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resource-smoke-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/bench-smoke/*.json*
+            ${{ runner.temp }}/bench-viewer/*.json*
+            ${{ runner.temp }}/bench-peer/*.json*
+          if-no-files-found: warn
+
       - name: Website integrity
-        if: matrix.shard != '2/2'
+        if: startsWith(matrix.shard, '1/')
         run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs
 
   skills:
+    needs: plan
+    if: needs.plan.outputs.skills == 'true'
     name: Skills (${{ matrix.os }}, ${{ matrix.node }})
     strategy:
       fail-fast: false
@@ -108,18 +177,24 @@ jobs:
         if: runner.os == 'macOS'
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'TMPDIR=' + require('node:fs').realpathSync(require('node:os').tmpdir()) + '\n')"
 
-      - name: Skill CLI resolution
-        run: node --test scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs
-
-      - name: Pinned npm skill fallback
-        run: node scripts/skill-cli-package-smoke.mjs
+      # The registry consumer has its own home, npm cache, prefix and viewer.
+      - name: Check shell resolution and pinned npm fallback in parallel
+        shell: bash
+        run: |
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          node scripts/skill-cli-package-smoke.mjs >"$log" 2>&1 &
+          registry=$!
+          result=0
+          node --test --test-concurrency=1 scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs || result=$?
+          wait "$registry" || result=$?
+          cat "$log"
+          exit "$result"
 
   browser-linux:
-    name: Browser (ubuntu-latest, ${{ matrix.node }})
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20, 24]
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
+    name: Browser (ubuntu-latest, Node 24 and 20)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
@@ -145,17 +220,27 @@ jobs:
         run: node -e "require('node:assert/strict').equal(require('playwright/package.json').version, '1.63.0')"
 
       - name: Build
+        id: build
         run: pnpm build
 
-      - name: Select test runtime
+      - name: Browser tests on Node 24
+        run: node scripts/run-browser-tests.mjs
+
+      # Keep both results when the first suite fails, without pulling a second image.
+      - name: Select Node 20
+        id: node20
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 20
 
-      - name: Browser tests
+      - name: Browser tests on Node 20
+        if: ${{ !cancelled() && steps.node20.outcome == 'success' }}
         run: node scripts/run-browser-tests.mjs
 
   browser-native:
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
     name: Browser (${{ matrix.os }}, ${{ matrix.node }})
     strategy:
       fail-fast: false
@@ -201,13 +286,40 @@ jobs:
         run: node scripts/run-browser-tests.mjs
 
   verify:
-    name: Verify
-    if: always()
-    needs: [source, skills, browser-linux, browser-native]
+    # A shortened draft run must never satisfy the required Verify check.
+    name: ${{ needs.plan.result == 'skipped' && 'PR metadata' || needs.plan.outputs.preview == 'true' && 'Draft feedback' || 'Verify' }}
+    if: always() && needs.plan.result != 'skipped'
+    needs: [plan, source, skills, browser-linux, browser-native]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require every test group to pass
+      - name: Require success for every selected group
+        shell: bash
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = 'success,success,success,success'
+          PLAN: ${{ needs.plan.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FOCUSED: ${{ needs.plan.outputs.tests }}
+          PREVIEW: ${{ needs.plan.outputs.preview }}
+          SOURCE: ${{ needs.plan.outputs.source }}:${{ needs.source.result }}
+          SKILLS: ${{ needs.plan.outputs.skills }}:${{ needs.skills.result }}
+          LINUX: ${{ needs.plan.outputs.browser }}:${{ needs.browser-linux.result }}
+          NATIVE: ${{ needs.plan.outputs.browser }}:${{ needs.browser-native.result }}
+        run: |
+          test "$PLAN" = success
+          case "$PREVIEW" in
+            false) ;;
+            true)
+              test "$DRAFT" = true
+              test "$SOURCE" = true:success
+              test "$SKILLS" = false:skipped
+              test "$FOCUSED" = '[]'
+              ;;
+            *) exit 1 ;;
+          esac
+          for group in SOURCE SKILLS LINUX NATIVE; do
+            echo "$group ${!group}"
+            case "${!group}" in
+              true:success|false:skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
