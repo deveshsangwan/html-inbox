@@ -350,26 +350,49 @@ async function runWorkerScenario(root: string, t: TestContext) {
     assert.deepEqual(await source.snapshot(), before);
     console.log(JSON.stringify({ laterCommunicationQueueHits: 1, requests: client.counters.requests, classification: "blocked" }));
 
+    // Admit the real outer attempt and acquire the holder before starting the
+    // 300 ms pass. Slow durable setup must not replace the inner queue expiry.
     const open = source.openRouteAttempt.bind(source);
-    let passHoldHits = 0;
+    const outer = await open(authorization, undefined, undefined, true);
     let passAdmissions = 0;
-    const passExpiry = mock.method(source, "openRouteAttempt", async (...args: Parameters<typeof open>) => {
-      passAdmissions += 1;
-      if (passAdmissions !== 2) return open(...args);
-
-      passHoldHits += 1;
-      return holdQueue(sourceHome, 340, () => open(...args));
-    });
+    let passQueueFailure: unknown;
     try {
-      const result = await reconcileSyncRoutes({ store: source, peerId: sourceIdentity.inboxId, routeIds: [route.id],
-        credentials: () => ({ token, ca }), requestMs: 100, deadlineMs: 300 });
+      const result = await holdQueue(sourceHome, 340, async holder => {
+        const passExpiry = mock.method(source, "openRouteAttempt", async (...args: Parameters<typeof open>) => {
+          passAdmissions += 1;
+          if (passAdmissions === 1) {
+            const [auth, signal] = args;
+            assert.deepEqual(auth, authorization);
+            assert.ok(signal);
+            return { ...outer, signal: AbortSignal.any([signal, outer.signal]) };
+          }
+
+          try {
+            return await open(...args);
+          } catch (error) {
+            passQueueFailure = error;
+            // Deliver the queue error only after the pass itself has expired.
+            await holder;
+            throw error;
+          }
+        });
+
+        try {
+          return await reconcileSyncRoutes({ store: source, peerId: sourceIdentity.inboxId, routeIds: [route.id],
+            credentials: () => ({ token, ca }), requestMs: 100, deadlineMs: 300 });
+        } finally {
+          passExpiry.mock.restore();
+        }
+      });
+
+      assert.equal(passAdmissions, 2);
+      assert.ok(passQueueFailure instanceof StoreLockQueueDeadlineError);
       assert.equal(result.routes[0]?.status, "aborted");
       assert.equal(result.counters.requests, 0);
-      assert.equal(passHoldHits, 1);
       assert.deepEqual(await source.snapshot(), before);
-      console.log(JSON.stringify({ wholePassQueueHits: passHoldHits, result }));
+      console.log(JSON.stringify({ wholePassQueueHits: passAdmissions - 1, result }));
     } finally {
-      passExpiry.mock.restore();
+      await outer.close();
     }
 
     const tokenPath = path.join(root, "token");
@@ -613,13 +636,13 @@ async function runWorkerScenario(root: string, t: TestContext) {
   }
 }
 
-async function holdQueue<T>(home: string, milliseconds: number, operation: () => Promise<T>): Promise<T> {
+async function holdQueue<T>(home: string, milliseconds: number, operation: (holder: Promise<void>) => Promise<T>): Promise<T> {
   let acquired = () => {};
   const ready = new Promise<void>((resolve) => { acquired = resolve; });
   const holder = withStoreLock(path.join(home, "sync"), 1000, async () => { acquired(); await delay(milliseconds); });
   await Promise.race([ready, holder]);
   try {
-    return await operation();
+    return await operation(holder);
   } finally {
     await holder;
   }
