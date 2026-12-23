@@ -10,7 +10,7 @@ The system assigns a device number each time it mounts a disk, so a restart can 
 
 There is one exception. When the inbox home is itself the root of a mounted volume, its inode is the same on every volume, so the device number stays required. Keep a managed home in a directory below the mount point.
 
-This check does not detect a block-level clone or rollback that is mounted back at the same path. The device number never established that reliably, because numbers are reused and two machines can share one. Copies made by copying files get a new inode and are still refused.
+This check does not detect a block-level clone or rollback that is mounted back at the same path. The device number never established that reliably, because numbers are reused and two machines can share one. Copying files normally gives the new directory another inode, and such a copy is refused. A copy restored at the same path that happens to receive the original inode is accepted.
 
 Checks within one running process, such as deletion and replaced-file detection, still compare the device number.
 
