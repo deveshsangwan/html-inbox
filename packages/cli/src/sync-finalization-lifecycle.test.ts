@@ -23,14 +23,16 @@ import { SyncClient, type SyncRequestOptions } from "./sync-client";
 import { readViewerRecord } from "./viewer-records";
 
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
+// Shared CI disks can stall for seconds, and a failed attempt waits before its retry. No test expects this to expire.
+const deliveryWaitMs = "20000";
 
 for (const boundary of ["viewer", "status"] as const) {
   for (const signal of [false, true]) {
-    test(`actual confirmed CLI ${boundary} finalization ${signal ? "SIGINT cancels its result" : "remains confirmed without signal"}`, { timeout: 20_000 }, async (t) => {
+    test(`actual confirmed CLI ${boundary} finalization ${signal ? "SIGINT cancels its result" : "remains confirmed without signal"}`, { timeout: 60_000 }, async (t) => {
       const f = await createOwnedPullPair(t);
       await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
       await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
-      const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
+      const args = await f.publicationArgs(f.source, ["--wait-ms", deliveryWaitMs, "--json"]);
       const { cli, held } = await launchHeldPublication(f, boundary, signal ? "signal" : "continue", args);
       assert.equal(held.confirmations, 1);
       if (signal) assert.equal(cli.child.kill("SIGINT"), true);
@@ -83,11 +85,11 @@ async function assertCancellation(root: string, expected: number, submitted = 1,
 }
 
 for (const action of ["signal", "signal-cancel-fails"] as const) {
-  test(`early foreground cancellation is attempted once with ${action}`, { timeout: 20_000 }, async (t) => {
+  test(`early foreground cancellation is attempted once with ${action}`, { timeout: 60_000 }, async (t) => {
     const f = await createOwnedPullPair(t);
     await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
     await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
-    const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
+    const args = await f.publicationArgs(f.source, ["--wait-ms", deliveryWaitMs, "--json"]);
     const { cli } = await launchHeldPublication(f, "early", action, args);
     assert.equal(cli.child.kill("SIGINT"), true);
     const completed = await cli.completion;
@@ -107,12 +109,12 @@ for (const action of ["signal", "signal-cancel-fails"] as const) {
 }
 
 for (const signal of [false, true]) {
-  test(`publication without a submitted ticket ${signal ? "SIGINT" : "no signal"} never cancels background work`, { timeout: 20_000 }, async (t) => {
+  test(`publication without a submitted ticket ${signal ? "SIGINT" : "no signal"} never cancels background work`, { timeout: 60_000 }, async (t) => {
     const f = await createOwnedPullPair(t);
     await f.configure(f.source, { ...f.sourceConfig, intendedTarget: null });
     await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
     await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
-    const args = await f.publicationArgs(f.source, ["--wait-ms", "5000", "--json"]);
+    const args = await f.publicationArgs(f.source, ["--wait-ms", deliveryWaitMs, "--json"]);
     const { cli } = await launchHeldPublication(f, "no-ticket", signal ? "signal" : "continue", args);
     if (signal) assert.equal(cli.child.kill("SIGINT"), true);
     else cli.child.send("continue");
@@ -134,10 +136,10 @@ for (const signal of [false, true]) {
 async function launchHeldPublication(f: WorkerFixture, boundary: string, action: string, args: string[]) {
   const launchedAt = Date.now();
   const cli = f.launch([boundary, action, ...args], {
-    entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000, ipc: true,
+    entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 30_000, ipc: true,
   });
 
-  // The five-second delivery deadline starts inside the CLI. A competing timer
+  // The delivery deadline starts inside the CLI. A competing timer
   // started before Node loads the child can expire before that deadline.
   const [message] = await Promise.race([
     once(cli.child, "message"),
@@ -219,7 +221,7 @@ async function prepareCompletionPublication(f: WorkerFixture, source: FixtureInb
 }
 
 for (const mode of ["calibration", "viewer", "status"] as const) {
-  test(`real post-custody HTTPS completion ${mode === "calibration" ? "can be aborted by exact-ticket API control" : `is aborted by late ${mode} CLI cancellation`}`, { timeout: 20_000 }, async (t) => {
+  test(`real post-custody HTTPS completion ${mode === "calibration" ? "can be aborted by exact-ticket API control" : `is aborted by late ${mode} CLI cancellation`}`, { timeout: 60_000 }, async (t) => {
     const f = await createWorkerFixture(t);
     const tls = await createSyncHttpsCredentials(t);
     const source = await f.inbox("source");
@@ -298,11 +300,11 @@ for (const mode of ["calibration", "viewer", "status"] as const) {
     assert.equal(starts, 0);
     assert.equal(holds, 0);
 
-    const args = await f.publicationArgs(source, ["--wait-ms", "5000", "--json"]);
+    const args = await f.publicationArgs(source, ["--wait-ms", deliveryWaitMs, "--json"]);
     const boundary = mode === "viewer" ? "viewer" : "status";
     const { cli, held } = await launchHeldPublication(f, boundary, mode === "calibration" ? "continue" : "signal", args);
     assert.equal(held.confirmations, 1);
-    await waitUntil("one actual HTTPS completion response held", async () => holds, (value) => value === 1, 1000);
+    await waitUntil("one actual HTTPS completion response held", async () => holds, (value) => value === 1);
     assert.equal(starts, 1);
     assert.equal(responseClosed, false);
     assert.ok(completion?.signal);
@@ -383,7 +385,7 @@ for (const mode of ["calibration", "viewer", "status"] as const) {
 }
 
 for (const mode of ["signal", "calibration", "continue"] as const) {
-  test(`actual admitted run with held ACK ${mode === "signal" ? "SIGINT cancels its HTTPS attempt" : mode === "calibration" ? "allows exact-ticket positive cancellation" : "confirms without interruption"}`, { timeout: 20_000 }, async (t) => {
+  test(`actual admitted run with held ACK ${mode === "signal" ? "SIGINT cancels its HTTPS attempt" : mode === "calibration" ? "allows exact-ticket positive cancellation" : "confirms without interruption"}`, { timeout: 60_000 }, async (t) => {
     const f = await createWorkerFixture(t);
     const tls = await createSyncHttpsCredentials(t);
     const source = await f.inbox("source");
@@ -496,9 +498,9 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     assert.equal(holds, 0);
     assert.equal(acknowledgementHolds, 0);
 
-    const args = await f.publicationArgs(source, ["--wait-ms", "5000", "--json"]);
+    const args = await f.publicationArgs(source, ["--wait-ms", deliveryWaitMs, "--json"]);
     phases.launch = elapsed();
-    const cli = f.launch(["ack", mode === "signal" ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 8000 });
+    const cli = f.launch(["ack", mode === "signal" ? "signal" : "continue", ...args], { entry: path.join(__dirname, "sync-finalization-child.js"), timeoutMs: 30_000 });
     try {
       // Child startup precedes the delivery budget. The fixture's child timeout
       // bounds this wait even if one of the two responses never arrives.

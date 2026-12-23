@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import { LocalDocumentBackend } from "../packages/cli/dist/backend.js";
 import { exportStaticSnapshot } from "../packages/cli/dist/static-export.js";
@@ -31,12 +32,19 @@ export async function publishBrowserDocument(backend, title, sourceFileName, htm
   const validation = validateHtml(html);
   assert.deepEqual(validation, { ok: true, errors: [], warnings: [] });
 
-  return backend.publish({
+  const document = await backend.publish({
     title,
     type,
     sourceFileName,
     originalBytes: Buffer.from(html),
   });
+
+  // Documents published in the same millisecond are listed by their random IDs.
+  while (Date.now() <= Date.parse(document.createdAt)) {
+    await delay(1);
+  }
+
+  return document;
 }
 
 export async function publishLibraryFixtures(backend) {

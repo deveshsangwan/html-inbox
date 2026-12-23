@@ -355,7 +355,8 @@ test("going back to a deleted document keeps the browser's own place", { timeout
   await backend.deleteDocument(documents[6].id);
   await page.goBack();
   await page.locator(".document-list").waitFor();
-  assert.equal(await link.count(), 0);
+  // The browser can show its own copy of the list first, until the page notices the change and reloads.
+  await link.waitFor({ state: "detached" });
   await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 5_000 });
 });
 
