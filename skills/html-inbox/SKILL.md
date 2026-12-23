@@ -1,6 +1,6 @@
 ---
 name: html-inbox
-description: Publish HTML artifacts to HTML Inbox. Use for publishing, opening or deleting documents, named library selection, a local reading hub, document appearance, viewer operation, loopback/LAN/Tailscale access, boot startup, or rejected documents.
+description: Design and publish HTML artifacts to HTML Inbox. Use for creating an HTML report, dashboard, plan or note to read there, publishing, opening or deleting documents, named library selection, a local reading hub, document appearance, viewer operation, loopback/LAN/Tailscale access, boot startup, or rejected documents.
 ---
 
 # HTML Inbox
@@ -15,7 +15,7 @@ npx skills@1.7.0 add deveshsangwan/html-inbox --skill html-inbox-remote
 
 The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox itself, including the fallback used by an already-installed skill, requires Node.js 20 or newer.
 
-Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, `references/library-selection.md`, `references/document-appearance.md`, `assets/document-template.html`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
+Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, `references/library-selection.md`, `references/document-design.md`, `references/document-appearance.md`, `assets/document-template.html`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
 
 Then follow the installed `html-inbox-remote` skill, or read its [repository guidance](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox-remote/SKILL.md). This skill requires neither a repository checkout nor that optional skill for live viewer operations.
 
@@ -45,7 +45,13 @@ Use `light` or `dark` for an explicit override. Setup is complete when the saved
 
 ## Author documents
 
-When creating or adapting an HTML document for publishing, read [document appearance](./references/document-appearance.md) and use its [self-contained template](./assets/document-template.html). Generate both light and dark styles. The viewer selects their appearance; the standalone document follows the OS. Keep intentional image, chart, and paper colors intact.
+When creating an HTML document, treat its design as part of the work:
+
+1. Read [document design](./references/document-design.md) and settle the document's finding, picture and look.
+2. Build it on the [skeleton](./assets/document-template.html), which contains only the light and dark wiring described in [document appearance](./references/document-appearance.md). Every visible choice is yours.
+3. Render it and work through the design reference's closing checks before publishing.
+
+When adapting an existing document to light and dark, read only document appearance and keep the author's design.
 
 An existing finished file remains the publish source unless the user requests adaptation. Publishing does not rewrite stored HTML or convert old hardcoded colors.
 
