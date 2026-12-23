@@ -237,6 +237,29 @@ for (const mode of ["local", "static"]) {
   });
 }
 
+test("a library opened with a search does not animate its heading", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishRepeatedReports);
+  await page.addInitScript(() => {
+    window.transitions = 0;
+    document.addEventListener("transitionrun", () => {
+      window.transitions += 1;
+    });
+  });
+  const countTransitions = async () => {
+    await page.waitForLoadState();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+    return page.evaluate(() => window.transitions);
+  };
+
+  await openLibrary(page, `${inboxUrl}?q=audit`);
+  assert.equal(await countTransitions(), 0);
+
+  await openLibrary(page, inboxUrl);
+  await page.keyboard.press("/");
+  assert.ok(await countTransitions() > 0, "opening the search still animates");
+});
+
 test("a return holds its place while the page settles and gives way to the reader", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl } = await createBrowserFixture(t, "static", async (backend) => {
     const documents = [];

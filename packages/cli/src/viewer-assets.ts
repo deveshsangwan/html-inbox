@@ -274,7 +274,8 @@ h1 { margin: 0; color: var(--text-strong); }
 .search__control input::-webkit-search-cancel-button { display: none; }
 /* Finding swaps the emphasis: the query takes the headline and the inbox names step back. */
 @media (prefers-reduced-motion: no-preference) {
-  .library__heading, .inbox-links { transition: font-size 0.16s ease-out; }
+  /* Only on opening. A page loaded with a search would otherwise move under the pointer. */
+  .library__bar:has(#document-search:focus) :is(.library__heading, .inbox-links) { transition: font-size 0.16s ease-out; }
 }
 .library__bar:has(#document-search:is(:focus, :not(:placeholder-shown))) {
   & .library__heading, & .inbox-links { flex: 0 1 auto; max-width: 50%; font-size: 1.1875rem; letter-spacing: 0; }

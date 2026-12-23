@@ -448,6 +448,8 @@ for (const mode of ["local", "static"]) {
       }
 
       assert.equal(await page.locator("[data-search-text]:visible").count(), 1);
+      const count = await page.locator("[data-document-count]").evaluate((element) => [element.textContent, element.clientWidth > 1]);
+      assert.deepEqual(count, ["1 of 2 documents", true], "a search shows how many documents it found");
       const visibleLink = page.locator(".doc:not([hidden]) > .doc__title");
       await search.press("ArrowDown");
       assert.equal(await visibleLink.evaluate((element) => element === document.activeElement), true);

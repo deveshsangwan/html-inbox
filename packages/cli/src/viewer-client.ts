@@ -399,6 +399,7 @@ export function initializeViewer(): void {
           count.textContent = query
             ? visible + " of " + total + " documents"
             : total + (total === 1 ? " document" : " documents");
+          count.toggleAttribute("data-total", !query);
         }
         if (publishState) publishState.hidden = Boolean(query);
         if (empty) empty.hidden = !query || visible > 0;
