@@ -122,7 +122,7 @@ for (const mode of ["local", "static"]) {
       assert.equal(await page.evaluate(() => document.readyState), "interactive");
 
       releaseDocument();
-      await page.frameLocator("iframe").getByRole("button", { name: "Increment runtime", exact: true }).waitFor();
+      await page.frameLocator("[data-document-frame]").getByRole("button", { name: "Increment runtime", exact: true }).waitFor();
       await page.waitForLoadState("load");
     } finally {
       releaseDocument();
@@ -170,8 +170,8 @@ for (const mode of ["local", "static"]) {
     for (const alias of aliases) {
       await page.goto(alias);
       const otherContent = `${new URL(inboxUrl).pathname}documents/${documents[1].id}/content${mode === "static" ? "/" : ""}`;
-      await page.frameLocator("iframe").locator("body").evaluate((_element, otherContent) => { location.href = otherContent; }, otherContent);
-      await page.frameLocator("iframe").getByRole("heading", { name: "Other preview content" }).waitFor();
+      await page.frameLocator("[data-document-frame]").locator("body").evaluate((_element, otherContent) => { location.href = otherContent; }, otherContent);
+      await page.frameLocator("[data-document-frame]").getByRole("heading", { name: "Other preview content" }).waitFor();
       await openCopy(page);
       assert.equal(await page.locator("[data-copy-dialog]").getAttribute("data-copy-url"), new URL(copyUrl).pathname);
       assert.equal(await page.locator("[data-copy-preview]").inputValue(), documentText);
@@ -179,7 +179,7 @@ for (const mode of ["local", "static"]) {
       await assertStatus(page, "Copied.");
       assert.deepEqual(await writes(page), [documentText]);
       await page.getByRole("button", { name: "Close", exact: true }).click();
-      await page.frameLocator("iframe").getByRole("heading", { name: "Other preview content" }).waitFor();
+      await page.frameLocator("[data-document-frame]").getByRole("heading", { name: "Other preview content" }).waitFor();
     }
   });
 
@@ -625,10 +625,10 @@ for (const mode of ["local", "static"]) {
     assert.equal(await page.locator("[data-copy-preview]").inputValue(), adversarialText);
     assert.equal(await page.locator("body").getAttribute("data-compromised"), null);
     assert.equal(await page.locator("[data-copy-dialog]").locator("script, img, svg, iframe, form, style").count(), 0);
-    assert.equal(await page.locator("iframe").count(), 1);
+    assert.equal(await page.locator("[data-document-frame]").count(), 1);
     assert.deepEqual(await writes(page), []);
     assert.deepEqual(requests, [fixture.copyUrl]);
-    await page.frameLocator("iframe").locator("body").evaluate(() => {
+    await page.frameLocator("[data-document-frame]").locator("body").evaluate(() => {
       parent.postMessage({ type: "html-inbox:copy", text: "forged again", requestId: 1 }, "*");
     });
     await page.getByLabel("Format", { exact: true }).selectOption("code");

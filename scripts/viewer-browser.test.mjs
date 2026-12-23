@@ -64,10 +64,10 @@ for (const mode of ["local", "static"]) {
     assert.equal(new URL(page.url()).pathname, documentPath);
     await page.getByRole("heading", { name: "Quarterly Report", exact: true }).waitFor();
     await assertTheme(page, "light");
-    assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts");
-    assert.equal(await page.locator("iframe").getAttribute("src"), `${documentPath.replace(/\/$/, "")}/content${mode === "static" ? "/" : ""}`);
+    assert.equal(await page.locator("[data-document-frame]").getAttribute("sandbox"), "allow-scripts");
+    assert.equal(await page.locator("[data-document-frame]").getAttribute("src"), `${documentPath.replace(/\/$/, "")}/content${mode === "static" ? "/" : ""}`);
 
-    const frame = page.frameLocator("iframe");
+    const frame = page.frameLocator("[data-document-frame]");
     await frame.getByRole("heading", { name: "Quarterly results", exact: true }).waitFor();
     await frame.locator("#isolation").getByText("isolated", { exact: true }).waitFor();
     await frame.locator("#network").getByText("network blocked", { exact: true }).waitFor();
@@ -301,7 +301,9 @@ test("static inbox restores the URL search after returning from a document", { t
 test("static search follows Back and Forward across the skip link", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl, requests } = await createBrowserFixture(t, "static", publishReports);
   await page.goto(inboxUrl);
-  const requestCount = requests.length;
+  const countPageRequests = () => requests.filter((pathname) => !pathname.endsWith("/content/")).length;
+  await page.waitForLoadState("networkidle");
+  const requestCount = countPageRequests();
   const search = page.getByRole("searchbox");
   await search.fill("note");
   await page.getByRole("link", { name: "Skip to content" }).press("Enter");
@@ -317,7 +319,7 @@ test("static search follows Back and Forward across the skip link", { timeout: 3
   assert.equal(await search.inputValue(), "missing");
   assert.match(await page.locator("[data-client-empty]").innerText(), /Nothing matches "missing"/);
   assert.equal(await page.locator("[data-search-text]:visible").count(), 0);
-  assert.equal(requests.length, requestCount);
+  assert.equal(countPageRequests(), requestCount);
 });
 
 test("generated static inbox searches title, type, and file without server queries", { timeout: 30_000 }, async (t) => {
@@ -327,7 +329,9 @@ test("generated static inbox searches title, type, and file without server queri
   assert.equal(await page.getByRole("link", { name: "Quarterly Report", exact: true }).isVisible(), true);
   const search = page.getByRole("searchbox", { name: "Search documents" });
   assert.equal(await search.inputValue(), "REPORT REPORT");
-  const requestCount = requests.length;
+  const countPageRequests = () => requests.filter((pathname) => !pathname.endsWith("/content/")).length;
+  await page.waitForLoadState("networkidle");
+  const requestCount = countPageRequests();
 
   for (const [query, title] of [["qUaRtErLy", "Quarterly Report"], ["note", "Deployment notes"], ["operations.html", "Deployment notes"]]) {
     await search.fill(query);
@@ -347,7 +351,7 @@ test("generated static inbox searches title, type, and file without server queri
   assert.equal(await page.locator("[data-client-empty]").isVisible(), false);
   assert.equal(new URL(page.url()).searchParams.has("q"), false);
   assert.equal(await search.inputValue(), "");
-  assert.equal(requests.length, requestCount);
+  assert.equal(countPageRequests(), requestCount);
 
   await search.fill("operations.html");
   await page.waitForURL(`${inboxUrl}?q=operations.html`);
@@ -646,7 +650,7 @@ async function assertLibraryRendering(t, mode, useLiveCdn) {
   for (const document of documents) {
     const documentUrl = `${inboxUrl}documents/${document.id}${mode === "static" ? "/" : ""}`;
     await page.goto(documentUrl);
-    const frame = page.frameLocator("iframe");
+    const frame = page.frameLocator("[data-document-frame]");
     await frame.locator("#mermaid-result").getByText("rendered", { exact: true }).waitFor();
     await frame.locator(".mermaid svg").waitFor();
     assert.match(await frame.locator(".mermaid svg").textContent(), /Stored/);

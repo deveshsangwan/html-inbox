@@ -191,6 +191,7 @@ class ExportEquivalenceTests(unittest.TestCase):
         content = b'<html>distinct owned fixture</html>'
         files = {'index.html': b'private root', OWNER_FILE: json.dumps(dict(schemaVersion=1, ownerId=owner), indent=2).encode(),
                  f'{prefix}/index.html': b'list', f'{prefix}/assets/viewer.css': css, f'{prefix}/assets/viewer.js': b'script',
+                 f'{prefix}/assets/barlow-500.woff2': b'font', f'{prefix}/assets/barlow-semi-condensed-600.woff2': b'font',
                  f'{prefix}/security-headers.json': b'{}', f'{prefix}/documents/original/index.html': b'shell',
                  f'{prefix}/documents/original/content/index.html': content, f'{prefix}/documents/original/copy.json': b'{}'}
         entries = [dict(path=name, sha256=hashlib.sha256(data).hexdigest(), size=len(data)) for name, data in sorted(files.items())]

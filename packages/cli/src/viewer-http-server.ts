@@ -3,10 +3,12 @@ import http, { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { type DocumentSource, isSafeDocumentId } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
+import { createDocumentPreview, PREVIEW_CSP } from "./document-preview";
 import {
   DOCUMENT_CSP,
   LIVE_SHELL_CSP,
   SHELL_CSP,
+  VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
 } from "./viewer-assets";
@@ -231,6 +233,13 @@ async function routeReaderRequest(
     return;
   }
 
+  const font = VIEWER_FONTS.find(({ fileName }) => url.pathname === `/assets/${fileName}`);
+  if (font) {
+    response.writeHead(200, { ...securityHeaders({ "Content-Type": "font/woff2" }), "Cache-Control": "public, max-age=31536000, immutable" });
+    response.end(font.bytes);
+    return;
+  }
+
   if (url.pathname === "/") {
     const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
     if ("mounts" in reader) {
@@ -255,8 +264,8 @@ async function routeReaderRequest(
   }
 
   const documentMatch = "mounts" in reader
-    ? /^\/sources\/([^/]+)\/documents\/([^/]+)(\/content|\/copy\.json)?$/.exec(url.pathname)
-    : /^\/documents\/([^/]+)(\/content|\/copy\.json)?$/.exec(url.pathname);
+    ? /^\/sources\/([^/]+)\/documents\/([^/]+)(\/content|\/preview|\/copy\.json)?$/.exec(url.pathname)
+    : /^\/documents\/([^/]+)(\/content|\/preview|\/copy\.json)?$/.exec(url.pathname);
   const sourceName = "mounts" in reader ? documentMatch?.[1] : undefined;
   const id = "mounts" in reader ? documentMatch?.[2] : documentMatch?.[1];
   const resource = "mounts" in reader ? documentMatch?.[3] : documentMatch?.[2];
@@ -276,6 +285,8 @@ async function routeReaderRequest(
 
       if (resource === "/copy.json") {
         sendJson(response, extractDocumentCopyContent(document.originalBytes));
+      } else if (resource === "/preview") {
+        sendHtml(response, createDocumentPreview(document.originalBytes), PREVIEW_CSP);
       } else {
         sendHtml(response, document.originalBytes, DOCUMENT_CSP);
       }

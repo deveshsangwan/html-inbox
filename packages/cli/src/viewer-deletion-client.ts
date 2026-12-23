@@ -122,7 +122,7 @@ export function initializeDocumentDeletion(): void {
 
         const next = Array.from(document.querySelectorAll<HTMLAnchorElement>(".doc__title"))
           .find((link) => link.pathname === receipt.focusPath);
-        const focus = next ?? document.querySelector<HTMLInputElement>("#document-search");
+        const focus = next && !next.closest("[hidden]") ? next : document.querySelector<HTMLInputElement>("#document-search");
         const restorePosition = () => window.requestAnimationFrame(() => {
           focus?.focus({ preventScroll: true });
           window.scrollTo(0, scrollPosition(receipt.scrollY));

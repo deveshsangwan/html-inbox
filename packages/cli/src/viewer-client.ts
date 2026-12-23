@@ -360,6 +360,7 @@ export function initializeViewer(): void {
         if (empty) empty.hidden = !query || visible > 0;
         if (emptyQuery) emptyQuery.textContent = value.trim().slice(0, 200);
         if (clear) clear.hidden = !query;
+        document.dispatchEvent(new CustomEvent("html-inbox:filter"));
       };
 
       const restoreSearch = () => {

@@ -760,7 +760,7 @@ test("managed source remains read-only, obeys its selected byte bound, and expor
   assert.equal(snapshot.manifest.documentCount, 1);
   const imported = documents.find((metadata) => metadata.origin);
   assert.ok(imported);
-  assert.match(renderIndex(documents, "imported"), /inbox-badge/);
+  assert.match(renderIndex(documents, "imported"), /1 of 2 documents/);
   assert.match(renderDocumentShell(imported), /Origin/);
   assert.equal(parseDocumentMetadata(imported).origin?.documentId, "imported");
 });
