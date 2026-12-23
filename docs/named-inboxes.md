@@ -2,7 +2,7 @@
 
 Home, Development, and Office can be independent libraries with separate documents, viewer ports, preferences, exports, and exposure settings. Naming a library records its existing location. It does not move or combine documents.
 
-Named inboxes, the terminal picker, readable command output, and local hubs are available in 0.3.0. The published `html-inbox@0.5.0` skill fallback supports these features, copying and live-reader deletion, but no managed sync. Version 0.5.0 adds permanent single-document deletion for all reachable live readers. UI deletion requires a running supporting reader, including 0.5.x, 0.6.x and 0.7.x. Check the actual executable's `--help` for the commands and flags you need; help is authoritative for a source checkout or older executable. Reading these docs or updating a skill does not install or deploy a CLI.
+Named inboxes, the terminal picker, readable command output, and local hubs are available in 0.3.0. The published `html-inbox@0.7.1` skill fallback supports these features, copying, live-reader deletion and managed sync on Linux and macOS. Version 0.5.0 adds permanent single-document deletion for all reachable live readers. UI deletion requires a running supporting reader, including 0.5.x, 0.6.x and 0.7.x. Check the actual executable's `--help` for the commands and flags you need; help is authoritative for a source checkout or older executable. Reading these docs or updating a skill does not install or deploy a CLI.
 
 ## Upgrade to 0.6.0
 
@@ -28,7 +28,7 @@ Upgrading a 0.2.x, 0.3.x, or 0.4.x live reader to 0.5.0 changes permissions on r
 
 Before an authorized upgrade, review saved exposure and the hub's frozen name/home/UUID membership to understand who gains deletion authority. Stop each old viewer with its original executable and the same inbox binding. Inspect status to verify shutdown, using `--json` only when that executable supports it. Stop foreground viewers and hubs with Ctrl-C. Retain the old installation until shutdown is confirmed, then upgrade and restart the intended viewers and hubs. Existing session authorization covers these steps when it includes the permission change. For boot services, follow the [service update instructions](../site/docs/boot-services.html#updating) with the same intended account, home, and exposure.
 
-Versions 0.2.x through 0.7.x share private control protocol 3. Updating an executable does not reload compatible running viewers. Restart each authorized viewer and hub to load 0.5.0. The skill fallback remains pinned to published 0.5.0 with deletion but no managed sync. Package publication does not upgrade a running installation.
+Versions 0.2.x through 0.7.x share private control protocol 3. Updating an executable does not reload compatible running viewers. Restart each authorized viewer and hub to load 0.5.0. The skill fallback is pinned to published 0.7.1, with deletion and managed sync on Linux and macOS. Package publication does not upgrade a running installation.
 
 ## Upgrade from 0.2.x
 
@@ -39,7 +39,7 @@ Update human and agent automation deliberately:
 - Add `--json` to viewer status/stop and service commands when parsing output. Plain status, catalog, and document lists are readable text or tables in 0.3.0. Unenrolled plain publish and detached viewer startup retain URL-only stdout; `publish --json` adds a structured receipt.
 - Keep an explicit `--inbox`, absolute `--home`, process environment binding, or configured default across every command in a job. Registering even one library makes unbound automation fail instead of silently using the legacy home. Redirected streams and JSON mode never open the picker.
 - With no registered entries and no binding or default, legacy `~/.html-inbox` behavior remains. To name that existing library, register its absolute path in place, then update jobs to select it. Registration does not move documents or change saved network exposure.
-- Skill updates and CLI updates remain independent. The skill accepts stable installed 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x executables, with exact rules in the [CLI resolution reference](../skills/html-inbox/references/cli-resolution.md). Its fallback stays on published `html-inbox@0.5.0` until deliberately changed. Check actual help before using named selection, running-only filtering, publish JSON, viewer JSON, or service JSON. Missing capabilities never authorize publishing into another home or silently upgrading the pin.
+- Skill updates and CLI updates remain independent. The skill accepts stable installed 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x executables, with exact rules in the [CLI resolution reference](../skills/html-inbox/references/cli-resolution.md). Its fallback stays on published `html-inbox@0.7.1` until deliberately changed. Check actual help before using named selection, running-only filtering, publish JSON, viewer JSON, or service JSON. Missing capabilities never authorize publishing into another home or silently upgrading the pin.
 
 ## Name libraries deliberately
 

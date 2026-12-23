@@ -1,6 +1,6 @@
 # Tailscale viewer integration
 
-Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.5.0, including deletion, copying and named inboxes but no managed sync. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
+Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.7.1, including deletion, copying, named inboxes and managed sync on Linux and macOS. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
 
 HTML Inbox uses an existing installed, signed-in Tailscale CLI. It never installs a client, logs in, changes access policy, enables Funnel, or resets Serve configuration. Reader reachability follows the user's tailnet policy. Every reachable live reader can read and permanently delete individual documents, just as on loopback and LAN. Deletion needs no startup grant or separate reader login. Publishing and process control stay in the local CLI.
 

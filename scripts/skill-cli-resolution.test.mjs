@@ -113,11 +113,11 @@ function registerShellTests(shell) {
       const fixture = await createExecutables(t, { version });
       const result = await runResolvedCli(resolution, ["--version"], { ...fixture, shell });
       assert.equal(result.code, 0, result.stderr);
-      assert.equal(result.stdout.trim(), version ?? "0.5.0");
+      assert.equal(result.stdout.trim(), version ?? "0.7.1");
 
       const commands = await fixture.commands();
       assert.equal(commands.length, 2);
-      const prefix = version ? [] : ["--yes", "html-inbox@0.5.0"];
+      const prefix = version ? [] : ["--yes", "html-inbox@0.7.1"];
       assert.deepEqual(commands.at(-1).args, [...prefix, "--version"]);
     }
   });
@@ -133,7 +133,7 @@ function registerShellTests(shell) {
         assert.equal(result.code, 0, result.stderr);
 
         const operations = (await fixture.commands()).slice(-2).map(({ args }) => args);
-        const prefix = version ? [] : ["--yes", "html-inbox@0.5.0"];
+        const prefix = version ? [] : ["--yes", "html-inbox@0.7.1"];
         assert.deepEqual(operations, [
           [...prefix, "viewer", "--port", "4321"],
           [...prefix, "viewer", "--port", "4322"],
@@ -156,8 +156,8 @@ function registerShellTests(shell) {
       const commands = await fixture.commands();
       const npmCommands = commands.filter(({ executable }) => executable === "npx");
       assert.deepEqual(npmCommands.map(({ args }) => args), [
-        ["--yes", "html-inbox@0.5.0", "--version"],
-        ["--yes", "html-inbox@0.5.0", ...args],
+        ["--yes", "html-inbox@0.7.1", "--version"],
+        ["--yes", "html-inbox@0.7.1", ...args],
       ]);
       assert.equal(commands.filter(({ executable, args }) => executable === "html-inbox" && args[0] !== "--version").length, 0);
       assertPreservedEnvironment(commands, fixture.env);
@@ -184,8 +184,8 @@ function registerShellTests(shell) {
       const commands = await fixture.commands();
       const npmCommands = commands.filter(({ executable }) => executable === "npx");
       const expectedCommands = operations.flatMap((args) => [
-        ["npx", "--yes", "html-inbox@0.5.0", "--version"],
-        ["npx", "--yes", "html-inbox@0.5.0", ...args],
+        ["npx", "--yes", "html-inbox@0.7.1", "--version"],
+        ["npx", "--yes", "html-inbox@0.7.1", ...args],
       ]);
       assert.deepEqual(npmCommands.map(({ executable, args }) => [executable, ...args]), expectedCommands);
       assert.equal(commands.filter(({ executable, args }) => executable === "html-inbox" && args[0] !== "--version").length, 0);
@@ -198,7 +198,7 @@ function registerShellTests(shell) {
     const result = await runResolvedCli(resolution, ["publish", "report.html"], { ...fixture, shell });
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stderr, /installed executable failed/);
-    assert.deepEqual((await fixture.commands()).at(-1).args, ["--yes", "html-inbox@0.5.0", "publish", "report.html"]);
+    assert.deepEqual((await fixture.commands()).at(-1).args, ["--yes", "html-inbox@0.7.1", "publish", "report.html"]);
   });
 
   test(`${path.basename(shell)} preserves npm failure and never attempts publishing`, async (t) => {
@@ -207,11 +207,11 @@ function registerShellTests(shell) {
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, /npm error ECONNREFUSED original-registry-failure/);
     assert.equal(result.stdout, "");
-    assert.deepEqual((await fixture.commands()).map(({ args }) => args), [["--yes", "html-inbox@0.5.0", "--version"]]);
+    assert.deepEqual((await fixture.commands()).map(({ args }) => args), [["--yes", "html-inbox@0.7.1", "--version"]]);
   });
 
   test(`${path.basename(shell)} rejects an unexpected fallback version before publishing`, async (t) => {
-    for (const fallbackVersion of ["0.2.2", "0.3.0", "0.4.0", "0.5.1", "0.6.0", ...compatibilityVersions, "0.5.00", "0.5.0-beta.1", "0.5.0+build", "v0.5.0", "0.5.0\nunexpected"]) {
+    for (const fallbackVersion of ["0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", ...compatibilityVersions, "0.7.01", "0.7.1-beta.1", "0.7.1+build", "v0.7.1", "0.7.1\nunexpected"]) {
       const fixture = await createExecutables(t, { version: null, fallbackVersion });
       const result = await runResolvedCli(resolution, ["publish", "report.html"], { ...fixture, shell });
       assert.notEqual(result.code, 0);
@@ -225,9 +225,9 @@ function registerShellTests(shell) {
     test(`${path.basename(shell)} ${skillName} resolves installed 0.7.0 according to its release gate`, async (t) => {
       const skill = await readResolution(skillName);
       const args = ["viewer", "status", "--inbox", "development"];
-      const probes = [["html-inbox", "--version"], ["npx", "--yes", "html-inbox@0.5.0", "--version"]];
+      const probes = [["html-inbox", "--version"], ["npx", "--yes", "html-inbox@0.7.1", "--version"]];
 
-      for (const fallbackVersion of ["0.5.0", "0.7.0"]) {
+      for (const fallbackVersion of ["0.7.1", "0.7.0"]) {
         const fixture = await createExecutables(t, { version: "0.7.0", fallbackVersion });
         const result = await runResolvedCli(skill, args, { ...fixture, shell });
         const commands = (await fixture.commands()).map(({ executable, args }) => [executable, ...args]);
@@ -235,9 +235,9 @@ function registerShellTests(shell) {
         if (isCompatibilityMinorQualified) {
           assert.equal(result.code, 0, result.stderr);
           assert.deepEqual(commands, [["html-inbox", "--version"], ["html-inbox", ...args]]);
-        } else if (fallbackVersion === "0.5.0") {
+        } else if (fallbackVersion === "0.7.1") {
           assert.equal(result.code, 0, result.stderr);
-          assert.deepEqual(commands, [...probes, ["npx", "--yes", "html-inbox@0.5.0", ...args]]);
+          assert.deepEqual(commands, [...probes, ["npx", "--yes", "html-inbox@0.7.1", ...args]]);
         } else {
           assert.notEqual(result.code, 0);
           assert.match(result.stderr, /Unexpected HTML Inbox fallback version: 0\.7\.0/);
@@ -268,8 +268,8 @@ function registerShellTests(shell) {
       const result = await runResolvedCli(shadowed, args, { ...fixture, shell });
       assert.equal(result.code, 0, result.stderr);
       assert.deepEqual((await fixture.commands()).map(({ args }) => args), [
-        ["--yes", "html-inbox@0.5.0", "--version"],
-        ["--yes", "html-inbox@0.5.0", ...args],
+        ["--yes", "html-inbox@0.7.1", "--version"],
+        ["--yes", "html-inbox@0.7.1", ...args],
       ]);
     });
   }
@@ -329,7 +329,7 @@ test("Windows PowerShell falls back for an unsupported installed shim without ru
   await assert.rejects(readFile(marker), { code: "ENOENT" });
 });
 
-async function createExecutables(t, { version, installedFailure = false, npmFailure = false, fallbackVersion = "0.5.0" }) {
+async function createExecutables(t, { version, installedFailure = false, npmFailure = false, fallbackVersion = "0.7.1" }) {
   const cwd = await mkdtemp(path.join(tmpdir(), "html-inbox skill resolution "));
   // Windows can briefly retain an executable lock after its child process closes.
   t.after(() => rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

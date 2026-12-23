@@ -2,6 +2,10 @@
 
 All notable changes to HTML Inbox will be documented here.
 
+## Unreleased
+
+- Move both skills' npm fallback from 0.5.0 to 0.7.1, so agents without an installed CLI get the current design and, on Linux and macOS, managed sync. A viewer already running from the 0.5.0 fallback keeps the old design until it is restarted.
+
 ## 0.7.1 - 2026-12-23
 
 - Show the library as a wall of document previews that scroll under the pointer, with day labels and a size slider whose smallest setting is a list. Previews never run document scripts, so pages drawn by Tailwind, Mermaid or their own script can look plain until opened.

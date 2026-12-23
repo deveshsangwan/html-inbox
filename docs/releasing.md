@@ -8,7 +8,7 @@ This patch release redesigns the library, reader, website and documentation, and
 
 Merging deploys the website and makes the new skill available to `npx skills` before npm has 0.7.1. Publish soon after the merge commit passes Verify.
 
-Keep both skill fallbacks at 0.5.0 until npm serves 0.7.1. Pinning an unpublished version would break every skill user without a CLI. Move the fallback to 0.7.1 in a separate change after the public package passes its checks. `pnpm test:skills:package` downloads the fallback, so it cannot pass earlier.
+Both skill fallbacks stayed at 0.5.0 until npm served 0.7.1, because pinning an unpublished version would break every skill user without a CLI. A separate change then moved them to 0.7.1. Follow the same order when moving the pin again. `pnpm test:skills:package` downloads the fallback, so it cannot pass before publication.
 
 ## Prepare 0.7.0
 
