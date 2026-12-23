@@ -160,8 +160,8 @@
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
-          The skill fallback is published 0.5.0, including deletion, copying and
-          named inboxes but no managed sync. Review saved exposure and hub mounts,
+          The skill fallback is published 0.7.1, including deletion, copying,
+          named inboxes and managed sync on Linux and macOS. Review saved exposure and hub mounts,
           the <a href="named-inboxes.html#upgrade-050">0.5.0 permission change</a>,
           and <a href="named-inboxes.html#upgrade-060">0.6.0 opt-in enrollment</a>
           before upgrading.
@@ -232,12 +232,12 @@
           stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x version selects the installed executable. A missing,
           failed, malformed, older, prerelease, or newer minor or major version
           selects the tested npm fallback. The skill checks that the fallback
-          reports exactly 0.5.0 before continuing. The
+          reports exactly 0.7.1 before continuing. The
           <a href="https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/cli-resolution.md">CLI resolution reference</a>
           defines the exact accepted version forms and pin.
         </p>
         <div class="docs-code">
-          <pre role="region" tabindex="0" aria-label="Pinned fallback verification command"><code>npx --yes html-inbox@0.5.0 --version</code></pre>
+          <pre role="region" tabindex="0" aria-label="Pinned fallback verification command"><code>npx --yes html-inbox@0.7.1 --version</code></pre>
         </div>
         <p>
           The fallback runs the package through npm without installing a global
@@ -278,9 +278,9 @@ html-inbox list --json
 html-inbox viewer status --json</code></pre>
         </div>
         <p>
-          The published 0.5.0 fallback supports named selection, hubs, the picker,
+          The published 0.7.1 fallback supports named selection, hubs, the picker,
           publish JSON, viewer/service JSON flags, and
-          <a href="viewer.html#copy">reader copy controls</a>. It has live-reader deletion but no managed sync. Check actual help
+          <a href="viewer.html#copy">reader copy controls</a>. It also has live-reader deletion, and managed sync on Linux and macOS. Check actual help
           before using each capability, including <code>inbox list --running</code>.
           Published 0.2.x viewer status/stop and service commands return JSON
           without a flag. A missing feature does not authorize changing the
@@ -296,7 +296,7 @@ html-inbox viewer status --json</code></pre>
         </p>
         <p>
           The agent checks whether the selected CLI supports
-          <code>preferences</code> before saving the choice. The pinned 0.5.0
+          <code>preferences</code> before saving the choice. The pinned 0.7.1
           fallback supports this command; an older installed CLI such as 0.2.0
           may not. A CLI with preference support can save a different default:
         </p>

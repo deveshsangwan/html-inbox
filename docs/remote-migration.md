@@ -1,6 +1,6 @@
 # Moving a local inbox to Cloudflare Pages
 
-Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.5.0, with deletion, copying and named-inbox support but no managed sync. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
+Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.7.1, with deletion, copying, named-inbox support and managed sync on Linux and macOS. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
 
 Remote publishing does not move or mutate the local library. Each remote update is a generated snapshot of eligible local originals. Unenrolled originals live under `documents/`; enrolled storage uses its managed ledger and immutable bodies. All origin-provenance records are excluded from public export, including synced imports, detached imports and fork-inherited originals.
 

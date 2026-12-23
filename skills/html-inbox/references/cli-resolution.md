@@ -6,9 +6,9 @@ Resolve once before the first command in an operation. A global CLI installation
 
 Check `node --version` first. Use Node.js 20 or newer. The fallback also needs npm and access to its configured registry, or a cached copy of the pinned package. If a prerequisite is missing, report it and stop before publishing. These runtime requirements apply to an already-installed skill. Installing or updating it with the current `npx skills` installer requires Node.js 22.20.0 or newer.
 
-Use an installed `html-inbox` only when `--version` succeeds and its trimmed output matches `^0\.(2|3|4|5|6|7)\.(0|[1-9][0-9]*)$`. This accepts stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x releases. Missing executables, failed checks, malformed versions, older versions, prereleases, and other minor or major versions select `npx --yes html-inbox@0.5.0`. Check that fallback's `--version` succeeds and prints exactly `0.5.0` before using it. Keep the version pinned; `latest` and unversioned npx are not this fallback.
+Use an installed `html-inbox` only when `--version` succeeds and its trimmed output matches `^0\.(2|3|4|5|6|7)\.(0|[1-9][0-9]*)$`. This accepts stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x releases. Missing executables, failed checks, malformed versions, older versions, prereleases, and other minor or major versions select `npx --yes html-inbox@0.7.1`. Check that fallback's `--version` succeeds and prints exactly `0.7.1` before using it. Keep the version pinned; `latest` and unversioned npx are not this fallback.
 
-The fallback uses the published and independently verified 0.5.0 package. It supports named inboxes, the terminal picker, running-only catalog listing, local hubs, revised human/JSON output, reader copying and always-available live-reader deletion. It has no managed-sync commands. Check help before managed work; an unavailable capability requires an authorized CLI upgrade, never another inbox, target or fallback pin. Installed stable 0.6.x and 0.7.x are accepted. The CLI version does not prove that an existing reader or worker has loaded compatible code.
+The fallback uses the published and independently verified 0.7.1 package. It supports named inboxes, the terminal picker, running-only catalog listing, local hubs, revised human/JSON output, reader copying and always-available live-reader deletion. It also has the managed-sync commands on Linux and macOS. Check help before managed work; an unavailable capability requires an authorized CLI upgrade, never another inbox, target or fallback pin. Installed stable 0.6.x and 0.7.x are accepted. The CLI version does not prove that an existing reader or worker has loaded compatible code.
 
 Check actual help before dispatching a feature-dependent command. For reader features, inspect the running reader or generated snapshot. A CLI version check does not prove that an existing viewer or snapshot has the copy dialog.
 
@@ -18,9 +18,9 @@ Keep `HTML_INBOX_HOME`, `HTML_INBOX_NAME`, `HTML_INBOX_CATALOG_HOME`, `HTML_INBO
 
 Run the resolver block by itself before issuing the first library command. Inspect the selected prefix in that shell. In Bash or zsh, use `printf '%s\n' "${inbox_cli[@]}"` and check for `npx`. In PowerShell, check whether `$inboxPrefix.Count` is nonzero.
 
-Before using the 0.5.0 fallback **or an installed 0.2.x through 0.5.x CLI**, confirm that the selected library is unenrolled. Check every mounted source before using a hub. A genuinely new library or one known to have been used only with the 0.5.0 fallback is unenrolled. A missing executable, inaccessible path or failed status command does not establish that history.
+Before using **an installed 0.2.x through 0.5.x CLI**, confirm that the selected library is unenrolled. Check every mounted source before using a hub. A genuinely new library or one known to have been used only with those versions or the earlier 0.5.0 fallback is unenrolled. A missing executable, inaccessible path or failed status command does not establish that history.
 
-If setup history is insufficient, first verify the intended existing home and the exact same inbox binding. Only an authorized, trusted, compatible 0.6.x or 0.7.x CLI can perform this check. On that home, `sync status` exits 1 with the diagnostic `html-inbox: Sync command requires an enrolled inbox` when unenrolled. It does not return a successful unenrolled status. Successful sync status means enrolled. Any other error, missing home or uncertainty about the binding leaves enrollment unknown. Stop on enrolled or unknown sources. The version resolver, a rejected development build and the fallback cannot establish enrollment.
+If setup history is insufficient, first verify the intended existing home and the exact same inbox binding. Only a compatible 0.6.x or 0.7.x CLI can perform this check. The pinned 0.7.1 fallback qualifies on Linux and macOS. On that home, `sync status` exits 1 with the diagnostic `html-inbox: Sync command requires an enrolled inbox` when unenrolled. It does not return a successful unenrolled status. Successful sync status means enrolled. Any other error, missing home or uncertainty about the binding leaves enrollment unknown. With an older CLI, stop on enrolled or unknown sources. The version resolver and a rejected development build cannot establish enrollment.
 
 ## Bash or zsh
 
@@ -33,10 +33,10 @@ inbox_cli=(html-inbox)
 if inbox_version=$(command html-inbox --version) && [[ $inbox_version =~ ^[[:space:]]*0[.](2|3|4|5|6|7)[.](0|[1-9][0-9]*)[[:space:]]*$ ]]; then
   inbox_cli=(html-inbox)
 else
-  inbox_cli=(npx --yes html-inbox@0.5.0)
+  inbox_cli=(npx --yes html-inbox@0.7.1)
   inbox_version=$(command "${inbox_cli[@]}" --version) || exit 1
 
-  if [[ ! $inbox_version =~ ^[[:space:]]*0[.]5[.]0[[:space:]]*$ ]]; then
+  if [[ ! $inbox_version =~ ^[[:space:]]*0[.]7[.]1[[:space:]]*$ ]]; then
     printf 'Unexpected HTML Inbox fallback version: %s\n' "$inbox_version" >&2
     exit 1
   fi
@@ -92,19 +92,21 @@ if ($inboxInstalled) {
 
 if (-not $inboxExecutable) {
   $inboxExecutable = (Get-Command npx.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-  $inboxPrefix = @('--yes', 'html-inbox@0.5.0')
+  $inboxPrefix = @('--yes', 'html-inbox@0.7.1')
   $inboxVersion = ((inbox --version) -join "`n").Trim()
 
   if ($LASTEXITCODE -ne 0) { throw "HTML Inbox npm fallback failed; see the original npm error above" }
-  if ($inboxVersion -cne '0.5.0') { throw "Unexpected HTML Inbox fallback version: $inboxVersion" }
+  if ($inboxVersion -cne '0.7.1') { throw "Unexpected HTML Inbox fallback version: $inboxVersion" }
 }
 ```
 
-Use `inbox publish ...`, `inbox viewer`, `inbox viewer status`, `inbox viewer stop`, and `inbox remote ...` throughout the operation. The skill's command examples use this wrapper. In a new shell or later operation, resolve again with the same inbox environment. Inspect or stop a detached viewer through the selected CLI even when the earlier npx invocation has exited. Bash/zsh commands can also use the complete selected prefix directly, including `--yes html-inbox@0.5.0` for the fallback. In Windows PowerShell, retain the `inbox` dispatcher for every invocation so argument transport stays intact.
+Use `inbox publish ...`, `inbox viewer`, `inbox viewer status`, `inbox viewer stop`, and `inbox remote ...` throughout the operation. The skill's command examples use this wrapper. In a new shell or later operation, resolve again with the same inbox environment. Inspect or stop a detached viewer through the selected CLI even when the earlier npx invocation has exited. Bash/zsh commands can also use the complete selected prefix directly, including `--yes html-inbox@0.7.1` for the fallback. In Windows PowerShell, retain the `inbox` dispatcher for every invocation so argument transport stays intact.
 
 Service status can use the selected prefix. Boot service installation and removal are separate, explicitly requested administrator operations through stable absolute Node and CLI paths in the [self-hosting guide](https://github.com/deveshsangwan/html-inbox/blob/main/docs/self-hosting.md#start-at-boot). An npx cache path is not a durable service installation. A persistent CLI installation is needed only when the user chooses a boot service.
 
 ## Failures and older viewers
+
+Earlier versions of this skill used a 0.5.0 fallback. A viewer it started keeps running its old code, and the 0.7.1 fallback can publish to it, check it and stop it. The new library design appears after that viewer restarts.
 
 An upgrade from 0.2.x, 0.3.x, or 0.4.x to 0.5.0 changes live reader permissions after restart. Explain that every reachable loopback, LAN, Tailscale, and hub reader can permanently delete documents, including every mounted hub inbox regardless of filters. Before an authorized upgrade, review saved exposure and frozen hub membership. Existing session authorization covers the upgrade when it includes that permission change; ask only if authorization is missing. Stop old viewers with their original CLI and the same inbox binding, and confirm `stopped` before switching versions. Use Ctrl-C for foreground viewers and hubs. Keep the old executable until shutdown is verified, then upgrade and restart the intended viewers and hubs. Deletion is always available in 0.5.x. Publishing and process control remain CLI operations; original source files and existing read-only static snapshots remain unchanged.
 

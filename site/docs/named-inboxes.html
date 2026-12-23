@@ -156,8 +156,8 @@
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
-          The skill fallback is published 0.5.0, including deletion, copying and
-          named inboxes but no managed sync. Review saved exposure and hub mounts,
+          The skill fallback is published 0.7.1, including deletion, copying,
+          named inboxes and managed sync on Linux and macOS. Review saved exposure and hub mounts,
           the <a href="named-inboxes.html#upgrade-050">0.5.0 permission change</a>,
           and <a href="named-inboxes.html#upgrade-060">0.6.0 opt-in enrollment</a>
           before upgrading.
@@ -370,8 +370,8 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
           Versions 0.2.x through 0.7.x share private control protocol 3. Installing
           a new executable does not reload a running viewer. Restart each
           authorized viewer and hub to load 0.5.0. Package publication does not
-          upgrade a running installation. The skill fallback stays pinned to
-          published 0.5.0 and has live-reader deletion but no managed sync.
+          upgrade a running installation. The skill fallback is pinned to
+          published 0.7.1, with live-reader deletion and managed sync on Linux and macOS.
         </p>
         <h2 id="upgrade">Upgrade humans and agents from 0.2.x</h2>
         <p>
@@ -398,9 +398,9 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
             binding, or a deliberate default. No entries preserves legacy behavior.</li>
           <li>Update skills separately. The skill accepts stable installed 0.2.x,
             0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x CLIs and keeps its fallback on published
-            <code>npx --yes html-inbox@0.5.0</code>. That fallback supports named
+            <code>npx --yes html-inbox@0.7.1</code>. That fallback supports named
             selection, hubs, the picker, publish JSON, viewer/service JSON
-            flags, and reader copying, but has live-reader deletion but no managed sync. Check actual help for each capability, including
+            flags, reader copying, live-reader deletion, and managed sync on Linux and macOS. Check actual help for each capability, including
             <code>inbox list --running</code>. Older viewer and service commands
             already output JSON without the new flag. Preserve the intended
             destination when a feature is unavailable.</li>
