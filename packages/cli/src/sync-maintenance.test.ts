@@ -22,7 +22,7 @@ async function fixture(t: TestContext, worker: boolean, viewer: boolean, cleanup
   await store.enroll();
   await store.publish({ originalBytes: html, title: "Fixture", type: "report", sourceFileName: "fixture.html" }, "fixture");
   const ledger = await store.snapshot();
-  ledger.ownerAnchor.dev += 1;
+  ledger.ownerAnchor.ino += 1;
   const ledgerPath = path.join(home, "sync", "ledger.json");
   await fs.writeFile(ledgerPath, JSON.stringify(ledger));
   const paths = workerPaths(home);
@@ -45,7 +45,7 @@ async function fixture(t: TestContext, worker: boolean, viewer: boolean, cleanup
 }
 
 for (const [worker, viewer] of [[true, false], [false, true], [true, true]]) {
-  test(`dev change permits deliberate quarantine with dead worker=${worker} viewer=${viewer}`, async (t) => {
+  test(`inode change permits deliberate quarantine with dead worker=${worker} viewer=${viewer}`, async (t) => {
     const f = await fixture(t, worker, viewer);
     const result = await maintainSyncIdentity(f.home, f.ledger.inboxId, "quarantine");
     assert.equal(result.quarantined, true);
@@ -157,7 +157,7 @@ test("CLI quarantine and deliberate fork preserve bodies and never contact saved
   const cli = (args: string[]) => run(process.execPath, [path.join(__dirname, "index.js"), ...args, "--home", f.home, "--json"], { env, timeout: 10000 });
   const inspection = JSON.parse((await cli(["sync", "restore", "inspect"])).stdout);
   assert.equal(inspection.anchorMatches, false);
-  assert.equal(inspection.currentAnchor.dev + 1, inspection.ownerAnchor.dev);
+  assert.equal(inspection.currentAnchor.ino + 1, inspection.ownerAnchor.ino);
   await cli(["sync", "restore", "quarantine", "--expect-inbox", f.ledger.inboxId, "--yes"]);
   const quarantined = await f.store.snapshot();
   assert.equal(quarantined.worker.enabled, false);
@@ -178,10 +178,10 @@ test("CLI quarantine and deliberate fork preserve bodies and never contact saved
   assert.equal(contacts, 0);
 });
 
-test("ordinary publication still rejects a dev-only mismatch and explains the differing field", async (t) => {
+test("ordinary publication still rejects an inode-only mismatch and explains the differing field", async (t) => {
   const f = await fixture(t, false, false);
   const before = await snapshot(f.home);
-  await assert.rejects(f.store.publish({ originalBytes: html, title: "Blocked", type: "report", sourceFileName: "fixture.html" }, "blocked"), /ownership anchor changed \(dev\)/);
+  await assert.rejects(f.store.publish({ originalBytes: html, title: "Blocked", type: "report", sourceFileName: "fixture.html" }, "blocked"), /ownership anchor changed \(ino\)/);
   assert.deepEqual(await snapshot(f.home), before);
 });
 
@@ -192,7 +192,7 @@ for (const scenario of ["dead-lifetime-only", "matching-anchor", "copied-home"])
       await fs.rm(f.paths.record);
     } else {
       if (scenario === "matching-anchor") {
-        f.ledger.ownerAnchor.dev -= 1;
+        f.ledger.ownerAnchor.ino -= 1;
       } else {
         f.ledger.ownerAnchor.home = path.join(f.home, "synthetic-former-home");
       }

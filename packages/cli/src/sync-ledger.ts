@@ -1,3 +1,4 @@
+import type { OwnerAnchor } from "./owner-anchor";
 import { parseRuntimeConfig, parseSyncTarget, type SyncRuntimeConfig, type SyncTarget } from "./sync-runtime-config";
 import { type OriginState, type OriginGrant, type SyncRoute, type CompleteInventory, SYNC_LIMITS, parseOriginState, parseOriginGrant, parseRoute, parseCompleteInventory, canonicalKey, stateFingerprint,
   parseObject, assertExactKeys, parseArray, parseUuid, parseSafeId, parseString, parseInteger, parseBoolean, parseChoice, parseNullableString, parseReference } from "./sync-model";
@@ -14,12 +15,6 @@ export interface ManagedRecord extends OriginState {
   contributions: Contribution[];
   suppressed: boolean;
   provenance: { peerId: string; routeId: string; receivedAt: string }[];
-}
-
-export interface OwnerAnchor {
-  home: string;
-  dev: number;
-  ino: number;
 }
 
 export interface OutboxEntry {

@@ -121,7 +121,7 @@ test("POSIX viewer ownership rejects copied homes, changed UUIDs and missing or 
     await assert.rejects(verifyViewerLocalOwner(home, { ...record, localOwner: undefined }), /ambiguous/);
     await assert.rejects(verifyViewerLocalOwner(home, { ...record, localOwner: { ...owner, home: copiedHome } }), /copied/);
     await assert.rejects(verifyViewerLocalOwner(home, { ...record, localOwner: { ...owner, ino: owner.ino === 0 ? 1 : 0 } }), /copied/);
-    await assert.rejects(verifyViewerLocalOwner(home, { ...record, localOwner: { ...owner, dev: owner.dev === 0 ? 1 : 0 } }), /copied/);
+    assert.equal(await verifyViewerLocalOwner(home, { ...record, localOwner: { ...owner, dev: owner.dev + 1 } }), "live", "a restart can renumber the disk");
     assert.throws(() => parseViewerLocalOwner({ ...owner, ino: Number.MAX_SAFE_INTEGER + 1 }), /bounded integer/);
     assert.throws(() => parseViewerLocalOwner({ ...owner, dev: -1 }), /bounded integer/);
 

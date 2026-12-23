@@ -2,6 +2,8 @@
 
 HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
 
+Version 0.7.2 opens managed inboxes again after a restart changes their disk's device number, and replaces the library's toolbar with the inbox names as the heading. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them. See the [0.7.2 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-072).
+
 Version 0.7.1 redesigns the library as a wall of document previews, adds previous and next links to the reader, and returns you to the same place in the library when you go back. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them to load the new design. See the [0.7.1 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-071).
 
 Version 0.7.0 improves viewer navigation, large library listings, CLI startup, managed exports and repeated sync. Stop verified viewers, hubs and sync workers with the old executable before upgrading. Restart them afterward to load the changes. See the [0.7.0 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-070).

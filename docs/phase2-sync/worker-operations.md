@@ -61,7 +61,7 @@ After manual setup, use `sync worker supervisor status --inbox research --defini
 
 ## Offline copies, restore quarantine and fork
 
-Ordinary managed entry points validate ledger/format barrier, reader UUID and canonical home/device/inode before credentials or endpoints. An ownership anchor change, a barrier missing its ledger or an unexplained UUID mismatch blocks safely. An anchor change does not establish that copying or moving occurred. Never copy a runtime record elsewhere and use its PID or endpoint to find the original process.
+Ordinary managed entry points validate ledger/format barrier, reader UUID and canonical home/inode before credentials or endpoints. A device number that changed on its own, as a restart can cause, is accepted unless the home is a mount root. An ownership anchor change, a barrier missing its ledger or an unexplained UUID mismatch blocks safely. An anchor change does not establish that copying or moving occurred. Never copy a runtime record elsewhere and use its PID or endpoint to find the original process.
 
 ```sh
 html-inbox sync restore inspect --home /canonical/copied-home --json

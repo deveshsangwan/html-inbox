@@ -2,6 +2,10 @@
 
 The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
 
+## Prepare 0.7.2
+
+This patch release accepts a changed device number for an otherwise unchanged managed inbox and replaces the library's toolbar. Use `main`, version `0.7.2` and tag `latest`. It keeps the 0.7.1 commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2. Both skill fallbacks stay pinned to the published 0.7.1. Include the [0.7.2 upgrade notes](../CHANGELOG.md#upgrade-to-072).
+
 ## Prepare 0.7.1
 
 This patch release redesigns the library, reader, website and documentation, and gives the skill new design guidance. Use `main`, version `0.7.1` and tag `latest`. It keeps the 0.7.0 commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2. The version stays in the 0.7 line because installed skills accept only 0.2.x through 0.7.x. Those skills would ignore an installed 0.8.0 and run their pinned fallback. Include the [0.7.1 upgrade notes](../CHANGELOG.md#upgrade-to-071).
