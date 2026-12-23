@@ -257,3 +257,40 @@ test("a long library loads only the previews near the screen", { timeout: 60_000
   });
   assert((await page.locator(".doc__preview iframe").count()) < 40);
 });
+
+test("deleting a document reached through the strip returns to the search", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {
+    const documents = [];
+
+    for (const title of ["Audit one", "Audit two", "Audit three", "Release notes"]) {
+      documents.push(await publishBrowserDocument(backend, title, "report.html", `<!doctype html><html><body><h1>${title}</h1></body></html>`));
+    }
+
+    return documents;
+  });
+  await openLibrary(page, `${inboxUrl}?q=audit`);
+  await page.waitForFunction(() => document.readyState === "complete");
+  await page.getByRole("link", { name: "Audit three", exact: true }).click();
+  await page.locator(".filmstrip").getByRole("link", { name: /^Next/ }).click();
+  await page.getByRole("heading", { name: "Audit two", exact: true }).waitFor();
+  await page.locator(".filmstrip__frames > a").last().click();
+  await page.getByRole("heading", { name: "Audit one", exact: true }).waitFor();
+
+  await page.waitForFunction(() => document.querySelector("[data-delete-review]")?.getAttribute("href")?.includes("q=audit"));
+});
+
+test("a detached copy with earlier versions keeps both labels readable in the list", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", publishRepeatedReports);
+  await openLibrary(page, inboxUrl);
+  await page.getByRole("slider", { name: "Preview size" }).press("Home");
+
+  const [origin, earlier] = await page.locator(".doc[data-has-earlier]").evaluate((row) => {
+    const label = document.createElement("span");
+    label.className = "doc__origin";
+    label.textContent = "Detached";
+    row.querySelector(".doc__meta").append(label);
+
+    return [label, row.querySelector(".doc__earlier")].map((element) => element.getBoundingClientRect().toJSON());
+  });
+  assert.ok(origin.right <= earlier.left, `Detached ends at ${origin.right}, earlier starts at ${earlier.left}`);
+});

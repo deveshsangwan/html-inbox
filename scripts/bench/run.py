@@ -699,7 +699,7 @@ def run_workloads(args, runner, root, builds=None):
     runner.interrupts.check()
 
 
-EXPORT_FONTS = ('barlow-500.woff2', 'barlow-semi-condensed-600.woff2')
+EXPORT_FONTS = ('BARLOW-LICENSE.txt', 'barlow-500.woff2', 'barlow-semi-condensed-600.woff2')
 
 
 def check_export_report(result, expected_ids, *, fonts_required=False):

@@ -16,6 +16,7 @@ import {
   VIEWER_SCRIPT,
   VIEWER_STYLES,
 } from "./viewer-assets";
+import { BARLOW_LICENSE } from "./viewer-fonts";
 import { renderDocumentShell, renderIndex } from "./viewer-render";
 import type { Appearance } from "./preferences";
 
@@ -118,6 +119,8 @@ export async function exportStaticSnapshot(
       for (const font of VIEWER_FONTS) {
         await writeFile(`${inboxPath.slice(1)}/assets/${font.fileName}`, font.bytes);
       }
+
+      await writeFile(`${inboxPath.slice(1)}/assets/BARLOW-LICENSE.txt`, BARLOW_LICENSE);
 
       for (const metadata of documents) {
         await addDocumentFiles(writeFile, reader, metadata, inboxPath, options.appearance);

@@ -272,6 +272,18 @@ async function assertNoOuterOverflow(page) {
   assert(dimensions.scrollHeight <= dimensions.height, `Outer page scrolls: ${JSON.stringify(dimensions)}`);
 }
 
+// Previews load documents in their own frames. Search must add no request from the page itself.
+function recordPageRequests(page) {
+  const urls = [];
+  page.on("request", (request) => {
+    if (request.frame() === page.mainFrame()) {
+      urls.push(request.url());
+    }
+  });
+
+  return urls;
+}
+
 test("static inbox restores the URL search after returning from a document", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl } = await createBrowserFixture(t, "static", publishReports);
   await page.goto(inboxUrl);
@@ -299,11 +311,11 @@ test("static inbox restores the URL search after returning from a document", { t
 });
 
 test("static search follows Back and Forward across the skip link", { timeout: 30_000 }, async (t) => {
-  const { page, inboxUrl, requests } = await createBrowserFixture(t, "static", publishReports);
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishReports);
+  const pageRequests = recordPageRequests(page);
   await page.goto(inboxUrl);
-  const countPageRequests = () => requests.filter((pathname) => !pathname.endsWith("/content/")).length;
   await page.waitForLoadState("networkidle");
-  const requestCount = countPageRequests();
+  const requestCount = pageRequests.length;
   const search = page.getByRole("searchbox");
   await search.fill("note");
   await page.getByRole("link", { name: "Skip to content" }).press("Enter");
@@ -319,19 +331,19 @@ test("static search follows Back and Forward across the skip link", { timeout: 3
   assert.equal(await search.inputValue(), "missing");
   assert.match(await page.locator("[data-client-empty]").innerText(), /Nothing matches "missing"/);
   assert.equal(await page.locator("[data-search-text]:visible").count(), 0);
-  assert.equal(countPageRequests(), requestCount);
+  assert.equal(pageRequests.length, requestCount);
 });
 
 test("generated static inbox searches title, type, and file without server queries", { timeout: 30_000 }, async (t) => {
-  const { page, inboxUrl, requests } = await createBrowserFixture(t, "static", publishReports);
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishReports);
+  const pageRequests = recordPageRequests(page);
   await page.goto(`${inboxUrl}?q=REPORT%20REPORT`);
   assert.equal(await page.locator("[data-search-text]:visible").count(), 1);
   assert.equal(await page.getByRole("link", { name: "Quarterly Report", exact: true }).isVisible(), true);
   const search = page.getByRole("searchbox", { name: "Search documents" });
   assert.equal(await search.inputValue(), "REPORT REPORT");
-  const countPageRequests = () => requests.filter((pathname) => !pathname.endsWith("/content/")).length;
   await page.waitForLoadState("networkidle");
-  const requestCount = countPageRequests();
+  const requestCount = pageRequests.length;
 
   for (const [query, title] of [["qUaRtErLy", "Quarterly Report"], ["note", "Deployment notes"], ["operations.html", "Deployment notes"]]) {
     await search.fill(query);
@@ -351,7 +363,7 @@ test("generated static inbox searches title, type, and file without server queri
   assert.equal(await page.locator("[data-client-empty]").isVisible(), false);
   assert.equal(new URL(page.url()).searchParams.has("q"), false);
   assert.equal(await search.inputValue(), "");
-  assert.equal(countPageRequests(), requestCount);
+  assert.equal(pageRequests.length, requestCount);
 
   await search.fill("operations.html");
   await page.waitForURL(`${inboxUrl}?q=operations.html`);

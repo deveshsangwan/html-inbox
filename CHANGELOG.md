@@ -9,17 +9,17 @@ All notable changes to HTML Inbox will be documented here.
 - Add a strip of nearby documents, with previous and next links, under a document opened from the library.
 - Return to the opened document's place in the library, with the search kept, when using Back to inbox.
 - Replace the origin inbox ID beside synced titles with a label on detached copies only. Document details and search still include the origin.
-- Embed the Barlow typeface under the SIL Open Font License. Static exports contain two more asset files.
+- Embed the Barlow typeface under the SIL Open Font License. Static exports contain the two font files and their licence.
 - Redesign the website and documentation to match.
 - Have the skill design each document around its subject. A new design reference covers the finding, picture and look, and the template no longer supplies a finished style to copy. The previous template page is now `examples/appearance.html`.
 
 ### Upgrade to 0.7.1
 
-Install the compatibility line with `npm install -g html-inbox@0.7`. Node.js 20 and newer remain supported. Commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2 are unchanged from 0.7.0. Stored documents, saved exposure and sync enrollment stay as they are.
+Node.js 20 and newer remain supported. Commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2 are unchanged from 0.7.0. Stored documents, saved exposure and sync enrollment stay as they are.
 
-Stop running viewers, mounted hubs and independent sync workers with their original executable, confirm shutdown, then upgrade and restart the components you use. A running viewer keeps the old design until it restarts. Regenerate and republish static exports to give them the new design.
+Stop running viewers, mounted hubs and independent sync workers with their original executable, and confirm shutdown. Then install the compatibility line with `npm install -g html-inbox@0.7` and restart the components you use. A running viewer keeps the old design until it restarts. Regenerate and republish static exports to give them the new design.
 
-The skill updates separately from the CLI with `npx skills update html-inbox`. See [Update skills and the CLI](README.md#update-skills-and-the-cli).
+The skill updates separately from the CLI with `npx skills update html-inbox -g` for a global installation, or `-p` from the project for a project installation. See [Update skills and the CLI](README.md#update-skills-and-the-cli).
 
 ## 0.7.0 - 2026-12-15
 

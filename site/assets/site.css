@@ -214,8 +214,9 @@ img {
   color: var(--muted);
   font-size: 15px;
 }
+/* Kept in the accessibility tree so its first message is announced. */
 .copy-status:empty {
-  display: none;
+  margin: 0;
 }
 
 h2 {

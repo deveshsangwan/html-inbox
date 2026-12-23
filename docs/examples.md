@@ -40,18 +40,18 @@ The examples use inline CSS, native HTML controls, and scripts registered with
 or data service. All examples include light and dark styles and follow the
 viewer's selected appearance. System follows the reader's OS; Light and Dark
 override it. The Mermaid chart keeps its authored light palette while the
-surrounding document changes theme. The reusable template also demonstrates an
-intentional white paper preview. Open an example standalone to try its OS fallback.
+surrounding document changes theme. The appearance example also demonstrates
+an intentional white paper preview. Open an example standalone to try its OS fallback.
 
 ## In the viewer
 
-These Chromium captures show the actual local viewer with the examples and
-reusable appearance template above. Desktop captures use a 1280 × 900 viewport;
+These Chromium captures show the actual local viewer with the
+examples above. Desktop captures use a 1280 × 900 viewport;
 the mobile capture uses 320 × 900. An extra report with a longer title checks
 that the compact toolbar truncates the title with an ellipsis. The full title
 remains available in Viewer options with the document metadata.
 
-![HTML Inbox library with previews of the examples and appearance template](assets/viewer-inbox.png)
+![HTML Inbox library with previews of the examples](assets/viewer-inbox.png)
 
 ![Migration report open inside the local viewer](assets/viewer-report.png)
 

@@ -298,13 +298,13 @@ h1 { margin: 0; color: var(--text-strong); }
 .document-type { grid-area: type; min-width: 0; max-width: 12rem; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .doc[data-earlier] .doc__title { color: var(--muted); }
 @media (min-width: 64rem) {
-  html:not(.has-previews) .doc { grid-template-columns: minmax(0, 1fr) 2.5rem 5rem 12rem 6rem 10.5rem; grid-template-areas: "title new earlier source type date"; }
-  html:not(.has-previews) .doc--deletable { grid-template-columns: minmax(0, 1fr) 2.5rem 5rem 12rem 6rem 10.5rem auto; grid-template-areas: "title new earlier source type date action"; }
+  html:not(.has-previews) .doc { grid-template-columns: minmax(0, 1fr) auto 2.5rem 5rem 12rem 6rem 10.5rem; grid-template-areas: "title origin new earlier source type date"; }
+  html:not(.has-previews) .doc--deletable { grid-template-columns: minmax(0, 1fr) auto 2.5rem 5rem 12rem 6rem 10.5rem auto; grid-template-areas: "title origin new earlier source type date action"; }
   html:not(.has-previews) .doc { min-height: 3rem; padding-block: 0.15rem; }
   html:not(.has-previews) .doc__meta { display: contents; }
   html:not(.has-previews) :is(.doc__new, .doc__earlier, .doc__source, .document-type, .document-date, .doc__origin) { font-size: 0.875rem; color: var(--muted); }
   html:not(.has-previews) .doc__new { color: var(--mark); }
-  html:not(.has-previews) .doc__origin { grid-area: earlier; }
+  html:not(.has-previews) .doc__origin { grid-area: origin; }
 }
 .has-previews .document-list { --preview-size: 14rem; max-width: none; grid-template-columns: repeat(auto-fill, minmax(min(var(--preview-size), 100%), 1fr)); gap: 3.75rem 2.25rem; padding: 3rem 0.75rem 3rem 0; border: 0; }
 .has-previews[data-preview-size="small"] .document-list { --preview-size: 9.5rem; gap: 3.5rem 1.75rem; }

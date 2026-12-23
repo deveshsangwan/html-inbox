@@ -35,7 +35,8 @@ function animate(duration, update) {
 function onceVisible(element, threshold, callback) {
   const observer = new IntersectionObserver(
     (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) {
+      // The first report can come from an element that is barely in view.
+      if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= threshold)) {
         return;
       }
 
@@ -416,6 +417,7 @@ function enhanceFrame() {
 
   const scuffs = new Map();
   let token;
+  let impactTimer;
 
   function markImpact(name, [x, y], width, height) {
     const mark = scuffs.get(name) ?? document.createElement("span");
@@ -470,7 +472,8 @@ function enhanceFrame() {
       ],
       { duration },
     );
-    setTimeout(
+    clearTimeout(impactTimer);
+    impactTimer = setTimeout(
       () => markImpact(name, direction, width, height),
       duration * impactAt,
     );
@@ -486,6 +489,7 @@ function enhanceFrame() {
   });
 
   new ResizeObserver(() => {
+    clearTimeout(impactTimer);
     token?.remove();
     scuffs.forEach((mark) => mark.remove());
   }).observe(arena);

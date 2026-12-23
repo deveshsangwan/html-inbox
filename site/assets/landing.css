@@ -188,7 +188,7 @@ main p {
   margin-block: 14px;
   background: #2a3238;
 }
-.story-text .copy-status {
+.story-text .copy-status:not(:empty) {
   margin-top: -6px;
 }
 .story-text .fine {

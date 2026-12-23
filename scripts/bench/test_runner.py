@@ -76,7 +76,7 @@ if command == 'export':
     digest = hashlib.sha256()
     for name in sorted(['index.html', '__html-inbox/ownership.json', inbox + '/index.html',
                         inbox + '/assets/viewer.js', inbox + '/assets/viewer.css',
-                        inbox + '/assets/barlow-500.woff2', inbox + '/assets/barlow-semi-condensed-600.woff2',
+                        inbox + '/assets/BARLOW-LICENSE.txt', inbox + '/assets/barlow-500.woff2', inbox + '/assets/barlow-semi-condensed-600.woff2',
                         inbox + '/security-headers.json']):
         path = Path(out, name)
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -94,6 +94,17 @@ export function initializeDocumentDeletion(): void {
 
     review.href = destination;
 
+    if (returnPath) {
+      // The strip leads to another reader, which needs the same way back.
+      document.addEventListener("click", (event) => {
+        const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(".filmstrip a") : null;
+
+        if (link && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          saveNavigation(returnKey, { ...returnContext, documentPath: link.pathname });
+        }
+      });
+    }
+
     if (!isReader) {
       document.querySelectorAll<HTMLAnchorElement>(".doc__title").forEach((link) => {
         link.addEventListener("click", (event) => {
