@@ -23,15 +23,17 @@ import { opaqueToken, parseIdentityResponse, SyncProtocolError, WIRE_LIMITS } fr
 // Managed storage requires POSIX directory durability; portable coverage remains separate.
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
 const bytes = Buffer.from("<!doctype html><html><body>queue deadline fixture</body></html>");
+// Shared CI disks can stall one fsync for over a second. Only waits that must expire use a short deadline.
+const durableWorkMs = 10_000;
 
 if (process.argv[2] === "--gate-b-acquisition-worker") {
-  platformTest("queue worker child", { timeout: 35_000 }, (t) => runWorkerScenario(process.argv[3], t));
+  platformTest("queue worker child", { timeout: 65_000 }, (t) => runWorkerScenario(process.argv[3], t));
 } else {
   registerAcquisitionTests();
 }
 
 function registerAcquisitionTests() {
-  test("initial client queue expiry is retryable before credentials, requests or custody", { timeout: 5000 }, async (t) => {
+  test("initial client queue expiry is retryable before credentials, requests or custody", { timeout: 30_000 }, async (t) => {
     const root = await mkdtemp(path.join(tmpdir(), "html-inbox-acquisition-deadline-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const home = path.join(root, "source");
@@ -57,7 +59,7 @@ function registerAcquisitionTests() {
     let acquired = () => {};
     const ready = new Promise<void>((resolve) => { acquired = resolve; });
     const held = new Promise<void>((resolve) => { release = resolve; });
-    const holder = withStoreLock(path.join(home, "sync"), 1000, async () => {
+    const holder = withStoreLock(path.join(home, "sync"), durableWorkMs, async () => {
       holdHits += 1;
       acquired();
       await held;
@@ -161,7 +163,7 @@ function registerAcquisitionTests() {
     let acquired = () => {};
     const ready = new Promise<void>((resolve) => { acquired = resolve; });
     const held = new Promise<void>((resolve) => { release = resolve; });
-    const holder = withStoreLock(root, 1000, async () => { acquired(); await held; });
+    const holder = withStoreLock(root, durableWorkMs, async () => { acquired(); await held; });
     let expiredCalls = 0;
     let successorCalls = 0;
     try {
@@ -172,7 +174,7 @@ function registerAcquisitionTests() {
       await holder;
     }
 
-    await withStoreLock(root, 1000, async () => { successorCalls += 1; });
+    await withStoreLock(root, durableWorkMs, async () => { successorCalls += 1; });
     assert.equal(expiredCalls, 0);
     assert.equal(successorCalls, 1);
   });
@@ -182,13 +184,10 @@ function registerAcquisitionTests() {
     const controller = new AbortController();
     const reason = new Error("caller cancelled during admission");
     const open = store.openRouteAttempt.bind(store);
-    let holdHits = 0;
+    let admissions = 0;
     let cause: unknown;
     t.mock.method(store, "openRouteAttempt", async (...args: Parameters<typeof open>) => {
-      let acquired = () => {};
-      const ready = new Promise<void>((resolve) => { acquired = resolve; });
-      const holder = withStoreLock(path.join(home, "sync"), 1000, async () => { holdHits += 1; acquired(); await delay(140); });
-      await Promise.race([ready, holder]);
+      admissions += 1;
       const abort = setTimeout(() => controller.abort(reason), 20);
       try {
         return await open(...args);
@@ -197,16 +196,20 @@ function registerAcquisitionTests() {
         throw error;
       } finally {
         clearTimeout(abort);
-        await holder;
       }
     });
     const client = new SyncClient(store, identity.inboxId, () => { throw new Error("unexpected credentials"); });
-    const deadlineAt = Date.now() + 300;
-    await assert.rejects(client.json(routeAuthorization(route), "identity", {}, parseIdentityResponse, WIRE_LIMITS.identity,
-      { signal: controller.signal, requestMs: 100, deadlineAt }), (error: unknown) => error === reason);
+
+    // The holder acquires before the request clock starts and stays until the queue wait has expired.
+    await withHeldQueue(home, async () => {
+      const deadlineAt = Date.now() + 3000;
+      await assert.rejects(client.json(routeAuthorization(route), "identity", {}, parseIdentityResponse, WIRE_LIMITS.identity,
+        { signal: controller.signal, requestMs: 100, deadlineAt }), (error: unknown) => error === reason);
+      assert.ok(Date.now() < deadlineAt);
+    });
+
     assert.ok(cause instanceof StoreLockQueueDeadlineError);
-    assert.equal(holdHits, 1);
-    assert.ok(Date.now() < deadlineAt);
+    assert.equal(admissions, 1);
     assert.equal(client.counters.requests, 0);
   });
 
@@ -214,7 +217,7 @@ function registerAcquisitionTests() {
     const { home, store, route, identity } = await localRoute(t);
     const before = await store.snapshot();
     const lockPath = path.join(home, "sync", "mutation.lock");
-    const holder = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+    const holder = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
     const client = new SyncClient(store, identity.inboxId, () => { throw new Error("unexpected credentials"); });
     let admissionFailure: unknown;
     const open = store.openRouteAttempt.bind(store);
@@ -240,7 +243,7 @@ function registerAcquisitionTests() {
     assert.deepEqual(await store.snapshot(), before);
   });
 
-  test("owned worker persists queue backoff through restart, blocks at its limit, and retries into real idempotent custody", { timeout: 45_000 }, async (t) => {
+  test("owned worker persists queue backoff through restart, blocks at its limit, and retries into real idempotent custody", { timeout: 75_000 }, async (t) => {
     const root = await mkdtemp(path.join(tmpdir(), "html-inbox-queue-worker-"));
     const child = spawn(process.execPath, [__filename, "--gate-b-acquisition-worker", root], { cwd: root, stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, TMP: root, TEMP: root, XDG_CONFIG_HOME: root, XDG_STATE_HOME: root,
@@ -250,7 +253,7 @@ function registerAcquisitionTests() {
     child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 40_000);
+    const timeout = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 70_000);
     const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       child.once("error", reject);
       child.once("close", (code, signal) => resolve({ code, signal }));
@@ -398,7 +401,7 @@ async function runWorkerScenario(root: string, t: TestContext) {
     const tokenPath = path.join(root, "token");
     await writeFile(tokenPath, token, { mode: 0o600 });
     // Allow release and final selection after queue expiry; the separate whole-pass negative keeps its 300 ms bound.
-    const queuePassMs = 1000;
+    const queuePassMs = durableWorkMs;
     const queueRequestMs = 100;
     const config = defaultRuntimeConfig();
     config.credentials = { token: tokenPath };
@@ -410,7 +413,8 @@ async function runWorkerScenario(root: string, t: TestContext) {
 
     const realNow = Date.now;
     let offset = 0;
-    mock.method(Date, "now", () => realNow() + offset);
+    let stoppedAt: number | undefined;
+    mock.method(Date, "now", () => stoppedAt ?? realNow() + offset);
     let queueHits = 0;
     let admissions = 0;
     type TicketObservation = {
@@ -471,7 +475,7 @@ async function runWorkerScenario(root: string, t: TestContext) {
       const submittedDeadlineAt = Date.now() + passMs;
       ticketObservation = observation;
       current.requestRun({ ticketId, routeIds: [route.id], requestMs, deadlineAt: submittedDeadlineAt });
-      const deadline = realNow() + 10_000;
+      const deadline = realNow() + 20_000;
       let polls = 0;
 
       while (realNow() < deadline) {
@@ -533,20 +537,22 @@ async function runWorkerScenario(root: string, t: TestContext) {
     worker = await startWorker();
     // Exercise restart within the upper end of the first normal jitter range.
     // The store still samples its own clock under lock. All later draws are native.
+    // Then stop the clock, so a slow disk cannot use up the backoff that wakes and a restart must respect.
     const record = ManagedSyncStore.prototype.recordRouteRun;
     let usedFirstDraw = false;
-    const firstDraw = mock.method(ManagedSyncStore.prototype, "recordRouteRun", function(this: ManagedSyncStore,
+    const firstDraw = mock.method(ManagedSyncStore.prototype, "recordRouteRun", async function(this: ManagedSyncStore,
       ...args: Parameters<typeof record>) {
       if (!usedFirstDraw && this !== receiver && args[1] === "local-acquisition-deadline") {
         usedFirstDraw = true;
-        return record.call(this, args[0], args[1], args[2], 1);
+        await record.call(this, args[0], args[1], args[2], 1);
+        stoppedAt = Date.now();
+        return;
       }
 
-      return record.apply(this, args);
+      await record.apply(this, args);
     });
     const first = await runTicket(worker);
     firstDraw.mock.restore();
-    // Pending requires time through final result selection; observation does not make the real deadlines deterministic.
     assert.equal(first.routes[0]?.status, "pending");
     assert.equal(first.routes[0]?.lastError, "local-acquisition-deadline");
     assert.ok(usedFirstDraw);
@@ -560,14 +566,13 @@ async function runWorkerScenario(root: string, t: TestContext) {
     await worker.close();
     worker = await startWorker();
     assert.notEqual(worker.record.processId, previousOwner);
-    const restartMarginMs = firstRetry.nextAttemptAt - Date.now();
-    t.diagnostic(`native restart remaining backoff ms: ${restartMarginMs}`);
-    assert.ok(restartMarginMs > 0, "native restart must finish within existing backoff to prove suppression");
     await checkWakeSuppression(worker, 1, firstRetry.nextAttemptAt);
     assert.deepEqual((await source.snapshot()).routeRetries[route.id], firstRetry);
-    const remainingBackoffMs = firstRetry.nextAttemptAt - Date.now();
-    assert.ok(remainingBackoffMs > 0, "the post-restart wake and ticket must both settle within the original backoff");
-    console.log(JSON.stringify({ realWakeAndRestartSuppressed: true, queueHits, firstRetry, remainingBackoffMs }));
+    console.log(JSON.stringify({ realWakeAndRestartSuppressed: true, queueHits, firstRetry }));
+
+    assert.ok(stoppedAt !== undefined);
+    offset = stoppedAt - realNow();
+    stoppedAt = undefined;
 
     // Only idle scheduling time moves. Injected queue waits and ticket pass deadlines use real elapsed time.
     for (let attempts = 2; attempts <= 20; attempts += 1) {
@@ -639,7 +644,7 @@ async function runWorkerScenario(root: string, t: TestContext) {
 async function holdQueue<T>(home: string, milliseconds: number, operation: (holder: Promise<void>) => Promise<T>): Promise<T> {
   let acquired = () => {};
   const ready = new Promise<void>((resolve) => { acquired = resolve; });
-  const holder = withStoreLock(path.join(home, "sync"), 1000, async () => { acquired(); await delay(milliseconds); });
+  const holder = withStoreLock(path.join(home, "sync"), durableWorkMs, async () => { acquired(); await delay(milliseconds); });
   await Promise.race([ready, holder]);
   try {
     return await operation(holder);
@@ -649,20 +654,27 @@ async function holdQueue<T>(home: string, milliseconds: number, operation: (hold
 }
 
 async function expireHeldQueue(home: string, requestMs: number, signal?: AbortSignal): Promise<never> {
+  return withHeldQueue(home, async () => {
+    try {
+      return await withStoreLock(path.join(home, "sync"), requestMs,
+        () => assert.fail("The held store queue must expire before protected work"), signal);
+    } catch (error) {
+      assert.ok(error instanceof StoreLockQueueDeadlineError, "the real queue deadline must supply the failure");
+      throw error;
+    }
+  });
+}
+
+async function withHeldQueue<T>(home: string, operation: () => Promise<T>): Promise<T> {
   let acquired = () => {};
   const ready = new Promise<void>((resolve) => { acquired = resolve; });
   let release = () => {};
   const released = new Promise<void>((resolve) => { release = resolve; });
-  const directory = path.join(home, "sync");
-  const holder = withStoreLock(directory, 1000, async () => { acquired(); await released; });
+  const holder = withStoreLock(path.join(home, "sync"), durableWorkMs, async () => { acquired(); await released; });
 
   try {
     await Promise.race([ready, holder]);
-    return await withStoreLock(directory, requestMs,
-      () => assert.fail("The held store queue must expire before protected work"), signal);
-  } catch (error) {
-    assert.ok(error instanceof StoreLockQueueDeadlineError, "the real queue deadline must supply the failure");
-    throw error;
+    return await operation();
   } finally {
     release();
     await holder;

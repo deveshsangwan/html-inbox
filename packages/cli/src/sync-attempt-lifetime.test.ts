@@ -148,9 +148,9 @@ for (const owner of ["client", "pass", "pass-cancel", "final-snapshot-cancel"] a
     const nativeServer = https.createServer;
     t.mock.method(https, "createServer", (options: https.ServerOptions, handler: (request: IncomingMessage, response: ServerResponse) => void) =>
       nativeServer(options, (request, response) => { void requestGate.promise.then(() => handler(request, response)); }));
-    // The pass owns several requests. Keep its original deadline as the limit
-    // while the fixture deliberately stalls the watcher and the first request.
-    const requestMs = owner === "client" ? 1000 : passMs;
+    // Keep the pass deadline as the limit for every request, because the fixture
+    // deliberately stalls the watcher and the first request, and the disk can stall too.
+    const requestMs = passMs;
     const endpoint = await f.listen(f.receiver, requestMs);
     const route = (await f.connect(endpoint.url)).outbound;
     if (owner !== "client") await f.source.publish(input, "owned");

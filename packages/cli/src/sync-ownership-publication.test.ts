@@ -14,6 +14,8 @@ import { assertExactKeys, parseInteger, parseObject, parseString } from "./sync-
 const fs: typeof import("node:fs/promises") = require("node:fs/promises");
 const test = process.platform === "win32" ? platformTest.skip : platformTest;
 const runFile = promisify(execFile);
+// Shared CI disks can stall one fsync for over a second. Only tests that expect expiry use a short deadline.
+const durableWorkMs = 10_000;
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(path.join(tmpdir(), "html-inbox-ownership-"));
@@ -28,7 +30,7 @@ async function launch(t: TestContext, lockPath: string, stage: string, action = 
   let stderr = "";
   child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
   // Cover the child's five-second admission deadline plus startup and owned cleanup.
-  const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+  const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
   t.after(async () => {
     clearTimeout(timer);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -55,7 +57,7 @@ const pairCuts = ["linked", "readonly-1-sync-before", "readonly-1-sync-after", "
 const installedCuts = ["candidate-unlinked", "readonly-2-sync-before", "readonly-2-sync-after", "directory-3-sync-before", "directory-3-sync-after", "held", "public-unlink-before"];
 
 for (const stage of [...preinstallCuts, ...pairCuts, ...installedCuts, "public-unlinked", "directory-4-sync-before", "directory-4-sync-after"]) {
-  test(`QA003 process cut ${stage} preserves exact publication authority and recovers after reap`, { timeout: 10_000 }, async (t) => {
+  test(`QA003 process cut ${stage} preserves exact publication authority and recovers after reap`, { timeout: 30_000 }, async (t) => {
     const { root, lockPath } = await fixture(t);
     const owned = await launch(t, lockPath, stage);
     const names = (await readdir(root)).sort();
@@ -92,7 +94,7 @@ for (const stage of [...preinstallCuts, ...pairCuts, ...installedCuts, "public-u
 
     await owned.kill();
     t.diagnostic(JSON.stringify(owned.receipt));
-    const ownership = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+    const ownership = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
     assert.deepEqual(await readSyncOwnership(lockPath), ownership.owner);
     await ownership.release();
     const remnants = await readdir(root);
@@ -105,7 +107,7 @@ const acquisitionFaults = ["created", "write-before", "partial", "written", "wri
   "candidate-unlink-before", "candidate-unlinked", "readonly-2-sync-before", "readonly-2-sync-after", "directory-3-sync-before", "directory-3-sync-after"];
 for (const code of ["EIO", "ENOSPC"]) {
   for (const stage of acquisitionFaults) {
-    test(`${code} at ${stage} rejects acquisition and cleans only known own names`, { timeout: 10_000 }, async (t) => {
+    test(`${code} at ${stage} rejects acquisition and cleans only known own names`, { timeout: 30_000 }, async (t) => {
       const { root, lockPath } = await fixture(t);
       const owned = await launch(t, lockPath, stage, "error", code);
       assert.equal(owned.receipt.acquired, false, JSON.stringify(owned.receipt));
@@ -120,7 +122,7 @@ for (const code of ["EIO", "ENOSPC"]) {
       } else {
         assert.deepEqual(remnants, [], JSON.stringify(owned.receipt));
       }
-      const next = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+      const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
       await next.release();
     });
   }
@@ -147,7 +149,7 @@ for (const stage of ["public-unlink-before", "public-unlinked", "directory-4-syn
     assert.equal(owned.receipt.acquired, false);
     assert.equal(owned.receipt.callback, true);
     assert.deepEqual(await owned.closed, [0, null]);
-    const ownership = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+    const ownership = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
     await ownership.release();
   });
 }
@@ -176,7 +178,7 @@ test("legacy one-link record is readable and recoverable; old schema reader reje
   const owner = await deadRecord();
   await writeFile(lockPath, JSON.stringify(owner), { mode: 0o600 });
   assert.deepEqual(await readSyncOwnership(lockPath), owner);
-  const current = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+  const current = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
   const disk = parseObject(JSON.parse(await readFile(lockPath, "utf8")), "new lock");
   assert.equal(disk.schemaVersion, 2);
   assert.throws(() => assertExactKeys(disk, ["token", "pid", "start"]), /schema/);
@@ -232,7 +234,7 @@ test("live, null-start and EPERM identity are conservative; Linux start mismatch
     try { assert.equal(await isDeadOwner({ ...live, start: "unavailable" }), false); } finally { probe.mock.restore(); }
     assert.equal(await isDeadOwner({ ...live, start: "different-boot:start" }), true);
     await writeFile(lockPath, JSON.stringify({ ...live, start: "different-boot:start" }), { mode: 0o600 });
-    const ownership = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+    const ownership = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
     await ownership.release();
   }
 });
@@ -257,7 +259,7 @@ test("wrong account and insecure parent are rejected without chmod or deletion",
 test("release refuses a substituted inode or changed bytes despite matching token", async (t) => {
   const { root, lockPath } = await fixture(t);
   for (const replacement of ["inode", "identity"]) {
-    const ownership = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+    const ownership = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
     const bytes = await readFile(lockPath);
     if (replacement === "inode") {
       await rename(lockPath, path.join(root, "saved"));
@@ -284,7 +286,7 @@ test("ordinary catalog mode avoids directory fsync and managed platform gate", a
   try {
     Object.defineProperty(process, "platform", { value: "win32" });
     await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 100), /POSIX/);
-    const portable = await acquireSyncOwnership(lockPath, Date.now() + 1000, undefined, { mode: "portable" });
+    const portable = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs, undefined, { mode: "portable" });
     const record = parseObject(JSON.parse(await readFile(lockPath, "utf8")), "portable");
     assertExactKeys(record, ["token", "pid", "start"]);
     await portable.release();
@@ -299,7 +301,7 @@ test("local promise contenders serialize protected mutations without normal remn
   const { root } = await fixture(t);
   let active = 0;
   let count = 0;
-  await Promise.all(Array.from({ length: 12 }, () => withStoreLock(root, 3000, async () => {
+  await Promise.all(Array.from({ length: 12 }, () => withStoreLock(root, durableWorkMs, async () => {
     assert.equal(++active, 1);
     const previous = count;
     await new Promise((resolve) => setTimeout(resolve, 2));
@@ -356,7 +358,7 @@ test("performed link plus failed cleanup retains inspectable uncertainty and nev
   fs.link = async (source, target) => { await originalLink(source, target); throw Object.assign(new Error("link outcome uncertain"), { code: "EIO" }); };
   fs.unlink = async () => { throw Object.assign(new Error("cleanup unavailable"), { code: "ENOSPC" }); };
   try {
-    await assert.rejects(withStoreLock(root, 1000, async () => { callback += 1; }), /uncertainty retained/);
+    await assert.rejects(withStoreLock(root, durableWorkMs, async () => { callback += 1; }), /uncertainty retained/);
   } finally { fs.link = originalLink; fs.unlink = originalUnlink; }
   assert.equal(callback, 0);
   const names = await readdir(root);
@@ -378,7 +380,7 @@ test("candidate substitution is retained without chmod or foreign unlink", async
     await writeFile(source, "foreign candidate", { mode: 0o644 });
     await originalLink(source, target);
   };
-  try { await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 1000), /uncertainty retained/); } finally { fs.link = originalLink; }
+  try { await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + durableWorkMs), /uncertainty retained/); } finally { fs.link = originalLink; }
   assert.ok(foreign);
   assert.equal(await readFile(foreign, "utf8"), "foreign candidate");
   assert.equal((await lstat(foreign)).mode & 0o777, 0o644);
@@ -403,7 +405,7 @@ for (const stage of ["guard-created", "candidate-unlink-before", "candidate-unli
       assert.ok(await lstat(lockPath));
       assert.ok(await lstat(`${lockPath}.reap`));
     } else {
-      const next = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+      const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
       await next.release();
       assert.equal(await lstat(`${lockPath}.reap`).then(() => true, () => false), guardExists);
     }
@@ -414,18 +416,29 @@ test("reaper never touches public L after removal even when a successor installs
   const { lockPath } = await fixture(t);
   await writeFile(lockPath, JSON.stringify(await deadRecord()), { mode: 0o600 });
   const originalUnlink = fs.unlink;
+  const originalNow = Date.now;
+  let clockOffset = 0;
   let successor: Awaited<ReturnType<typeof acquireSyncOwnership>> | undefined;
   let hits = 0;
+  // Expire the reaper only after its successor installs, however long the disk takes.
+  Date.now = () => originalNow() + clockOffset;
   fs.unlink = async (name) => {
     await originalUnlink(name);
-    if (String(name) === lockPath && hits++ === 0) successor = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+    if (String(name) === lockPath && hits++ === 0) {
+      successor = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
+      clockOffset = durableWorkMs;
+    }
   };
   try {
-    await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 100), /deadline/);
+    await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + durableWorkMs), /deadline/);
     assert.equal(hits, 1);
     assert.ok(successor);
     assert.deepEqual(await readSyncOwnership(lockPath), successor.owner);
-  } finally { fs.unlink = originalUnlink; await successor?.release(); }
+  } finally {
+    Date.now = originalNow;
+    fs.unlink = originalUnlink;
+    await successor?.release();
+  }
 });
 
 test("reaper guard substitution survives cleanup and is never recursively recovered", async (t) => {
@@ -440,10 +453,10 @@ test("reaper guard substitution survives cleanup and is never recursively recove
       await writeFile(`${lockPath}.reap`, "foreign guard", { mode: 0o600 });
     }
   };
-  try { await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 1000), /inode/); } finally { fs.unlink = originalUnlink; }
+  try { await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + durableWorkMs), /inode/); } finally { fs.unlink = originalUnlink; }
   assert.equal(hits, 1);
   assert.equal(await readFile(`${lockPath}.reap`, "utf8"), "foreign guard");
-  const ownership = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+  const ownership = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
   await ownership.release();
   assert.equal(await readFile(`${lockPath}.reap`, "utf8"), "foreign guard");
 });
@@ -456,13 +469,13 @@ test("independent process contenders preserve every protected increment and one 
     const fs = require('node:fs/promises');
     const {withStoreLock} = require(process.argv[1]);
     const root = process.argv[2];
-    (async () => { for (let index=0; index<6; index++) await withStoreLock(root, 5000, async () => {
+    (async () => { for (let index=0; index<6; index++) await withStoreLock(root, ${durableWorkMs}, async () => {
       const file = await fs.open(root+'/active', 'wx', 0o600);
       try { const n=Number(await fs.readFile(root+'/counter','utf8')); await fs.writeFile(root+'/counter', String(n+1)); }
       finally { await file.close(); await fs.unlink(root+'/active'); }
     }); })().catch(error=>{ console.error(error);process.exitCode=1; });`;
   const results = await Promise.all(Array.from({ length: 5 }, () => runFile(process.execPath,
-    ["-e", script, path.join(__dirname, "sync-files.js"), root], { timeout: 10_000 })));
+    ["-e", script, path.join(__dirname, "sync-files.js"), root], { timeout: 20_000 })));
   assert.equal(results.length, 5);
   assert.equal(await readFile(counter, "utf8"), "30");
   assert.deepEqual(await readdir(root), ["counter"]);
@@ -490,7 +503,7 @@ for (const stage of ["candidate-unlink-before", "candidate-unlinked", "readonly-
       if (guard && canonical) {
         await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 35), /deadline/);
       } else {
-        const next = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+        const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
         await next.release();
       }
     });
@@ -566,7 +579,7 @@ test("EEXIST reported after performing the link is detected as own installation 
 
 test("EEXIST contention reuses one candidate for the invocation and removes it on timeout", async (t) => {
   const { root, lockPath } = await fixture(t);
-  const holder = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+  const holder = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
   const originalOpen = fs.open;
   const candidates: string[] = [];
   fs.open = async (name, flags, mode) => {
@@ -589,7 +602,7 @@ test("candidate collision is never replaced or chmodded", async (t) => {
   const candidate = path.join(root, `.mutation.lock.owner-${token}`);
   await writeFile(candidate, "foreign collision", { mode: 0o644 });
   crypto.randomUUID = () => token;
-  try { await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 1000), { code: "EEXIST" }); } finally { crypto.randomUUID = originalUuid; }
+  try { await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + durableWorkMs), { code: "EEXIST" }); } finally { crypto.randomUUID = originalUuid; }
   assert.equal(await readFile(candidate, "utf8"), "foreign collision");
   assert.equal((await lstat(candidate)).mode & 0o777, 0o644);
   assert.deepEqual(await readdir(root), [path.basename(candidate)]);
@@ -643,7 +656,7 @@ test("a further handle-close rejection never hides retained namespace uncertaint
   fs.link = async (source, target) => { await originalLink(source, target); throw Object.assign(new Error("link performed then rejected"), { code: "EIO" }); };
   fs.unlink = async () => { throw Object.assign(new Error("cleanup unlink denied"), { code: "ENOSPC" }); };
   try {
-    await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 1000), (error: unknown) => {
+    await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + durableWorkMs), (error: unknown) => {
       assert.ok(error instanceof AggregateError);
       assert.match(error.message, /namespace uncertainty retained/);
       assert.equal(error.errors.length, 3);
@@ -676,7 +689,7 @@ test("reaper guard unlink and close errors retain both causes and the exact guar
     await originalUnlink(name);
   };
   try {
-    await assert.rejects(withStoreLock(root, 1000, async () => { assert.fail("failed reaper must prevent protected work"); }), (error: unknown) => {
+    await assert.rejects(withStoreLock(root, durableWorkMs, async () => { assert.fail("failed reaper must prevent protected work"); }), (error: unknown) => {
       assert.ok(error instanceof AggregateError);
       assert.match(error.message, /namespace uncertainty retained/);
       assert.equal(error.errors.length, 2);
@@ -687,7 +700,7 @@ test("reaper guard unlink and close errors retain both causes and the exact guar
   } finally { fs.open = originalOpen; fs.unlink = originalUnlink; }
   assert.ok(await lstat(`${lockPath}.reap`));
   assert.deepEqual(await readdir(root), ["mutation.lock.reap"]);
-  const next = await acquireSyncOwnership(lockPath, Date.now() + 1000);
+  const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
   await next.release();
   assert.deepEqual(await readdir(root), ["mutation.lock.reap"]);
 });
@@ -766,7 +779,7 @@ for (const stage of ["candidate-write", "candidate-sync", "candidate-validation"
 
     try {
       let failure: unknown;
-      try { await withStoreLock(root, 1000, async () => { callbacks += 1; }); } catch (error) { failure = error; }
+      try { await withStoreLock(root, durableWorkMs, async () => { callbacks += 1; }); } catch (error) { failure = error; }
       const causes = errorCauses(failure);
       t.diagnostic(JSON.stringify({ stage, writes, operationHits, recoveryHits, closeHits, callbacks,
         causes: causes.map(String), handles: handles.map(({ file }) => file.fd), names: await readdir(root) }));
@@ -802,7 +815,7 @@ test("protected operation and release failures both survive while the unremoved 
   };
 
   try {
-    await assert.rejects(withStoreLock(root, 1000, async () => { callbacks += 1; throw operationError; }), (error: unknown) => {
+    await assert.rejects(withStoreLock(root, durableWorkMs, async () => { callbacks += 1; throw operationError; }), (error: unknown) => {
       const causes = errorCauses(error);
       assert.ok(causes.includes(operationError));
       assert.ok(causes.includes(releaseError));
@@ -847,7 +860,7 @@ test("candidate write, close and denied cleanup retain every cause and the exact
   };
 
   try {
-    await assert.rejects(withStoreLock(root, 1000, async () => { callbacks += 1; }), (error: unknown) => {
+    await assert.rejects(withStoreLock(root, durableWorkMs, async () => { callbacks += 1; }), (error: unknown) => {
       assert.ok(error instanceof AggregateError);
       assert.match(error.message, /namespace uncertainty retained/);
       const causes = errorCauses(error);

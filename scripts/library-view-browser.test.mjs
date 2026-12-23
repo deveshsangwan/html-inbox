@@ -422,9 +422,28 @@ test("going back shows the library kept in memory until its documents change", {
 
   await openFrom("Plan 12");
 
+  // One step once led nowhere on CI. This tells a lost click from a page that never arrived.
+  const navigation = [];
+  const recordRequest = (event) => (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      navigation.push(`${event} ${request.url()}`);
+    }
+  };
+  page.on("request", recordRequest("requested"));
+  page.on("requestfailed", recordRequest("failed"));
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) {
+      navigation.push(`arrived ${frame.url()}`);
+    }
+  });
+
   for (const next of ["Plan 11", "Plan 10", "Plan 9", "Plan 8", "Plan 7"]) {
+    navigation.push(`next ${next}`);
     await page.locator(".filmstrip").getByRole("link", { name: /^Next/ }).click();
-    await page.getByRole("heading", { name: next, exact: true }).waitFor();
+    await page.getByRole("heading", { name: next, exact: true }).waitFor().catch((error) => {
+      t.diagnostic(JSON.stringify({ url: page.url(), navigation }));
+      throw error;
+    });
     await page.locator(".filmstrip").waitFor();
   }
 

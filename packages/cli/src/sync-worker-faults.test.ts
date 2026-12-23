@@ -532,7 +532,7 @@ test("copied managed home and runtime records block before control or credential
   const sentinel = await startOwnedSentinel(f);
   const endpoint = await startRecordingEndpoint(f);
   const copiedHome = path.join(f.root, "copied");
-  await cp(f.source.home, copiedHome, { recursive: true });
+  await copyLiveHome(f.source.home, copiedHome);
   const copiedRecord = path.join(copiedHome, "sync", "worker", "runtime.json");
   await writePrivateJson(copiedRecord, { ...owner, pid: sentinel.pid, controlOrigin: endpoint.url });
   const token = f.sourceConfig.credentials.token;
@@ -829,3 +829,18 @@ test("injected scheduling gap makes actual owned worker catch up before its long
   assert.equal(worker.messages.filter((message) => message.type === "gap").length, 1);
   await assertReceiverCommitted(f.destination, f.sourceId, record.originDocumentId);
 });
+
+async function copyLiveHome(source: string, destination: string) {
+  // A running worker can remove its lock files while the copy is reading that directory.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await cp(source, destination, { recursive: true });
+      return;
+    } catch (error) {
+      const isMissing = error instanceof Error && "code" in error && error.code === "ENOENT";
+      if (!isMissing || attempt === 10) throw error;
+
+      await rm(destination, { recursive: true, force: true });
+    }
+  }
+}

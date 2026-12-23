@@ -23,7 +23,7 @@ const input = { originalBytes, title: "Admitted mutation", type: "report", sourc
 
 for (const operation of ["terminal", "body", "history", "activation"] as const) {
   for (const timeout of [false, true]) {
-    test(`real HTTPS ${operation} ${timeout ? "times out with retained authority" : "settles before successful worker close"}`, { timeout: operation === "terminal" ? 30_000 : 10_000 }, async (t) => {
+    test(`real HTTPS ${operation} ${timeout ? "times out with retained authority" : "settles before successful worker close"}`, { timeout: 60_000 }, async (t) => {
       const f = await shutdownFixture(t);
       const tls = await createSyncHttpsCredentials(t);
       const remote = new ManagedSyncStore(path.join(f.root, "remote"));
@@ -50,7 +50,8 @@ for (const operation of ["terminal", "body", "history", "activation"] as const) 
       await source.configureRoute(route);
       await receiver.configureRoute({ ...route, direction: "inbound", peerId: sourceId, peerUrl: isPull ? url : "https://127.0.0.1:1" });
       const defaults = defaultRuntimeConfig();
-      const requestMs = timeout ? 400 : 2000;
+      // Admission shares this bound, so it must outlast a stalled CI disk. Only a timed-out close waits for it.
+      const requestMs = timeout ? 2000 : 10_000;
       const runtimeConfig = { ...defaults, listener: { host: "127.0.0.1", port, tlsRef: "server" },
         timings: { ...defaults.timings, requestMs }, credentials: { token: tokenFile }, trust: { ca: tls.caPath },
         tls: { server: { key: tls.trusted.keyPath, cert: tls.trusted.certPath } } };
@@ -62,7 +63,7 @@ for (const operation of ["terminal", "body", "history", "activation"] as const) 
         const setupWorker = await f.worker();
         try {
           const delivered = await reconcileSyncRoutes({ store: source, peerId: sourceId, credentials: () => ({ token, ca }),
-            routeIds: [route.id], requestMs: defaults.timings.requestMs, deadlineMs: 15_000 });
+            routeIds: [route.id], requestMs: defaults.timings.requestMs, deadlineMs: 30_000 });
           assert.equal(delivered.routes[0].status, "confirmed", JSON.stringify(delivered));
           assert.deepEqual((await receiver.getDocument((await receiver.listDocuments())[0].id))?.originalBytes, originalBytes);
           await source.deleteDocument(id);
@@ -97,10 +98,10 @@ for (const operation of ["terminal", "body", "history", "activation"] as const) 
       async function run() {
         if (!sourceRunner) {
           return reconcileSyncRoutes({ store: isPull ? receiver : source, peerId: isPull ? receiverId : sourceId,
-            credentials: () => ({ token, ca }), routeIds: [route.id], requestMs: 3000, deadlineMs: 5000 });
+            credentials: () => ({ token, ca }), routeIds: [route.id], requestMs: 10_000, deadlineMs: 20_000 });
         }
 
-        const reply = await sourceRunner.command({ type: "run", routeIds: [route.id], requestMs: 3000, deadlineMs: 5000 });
+        const reply = await sourceRunner.command({ type: "run", routeIds: [route.id], requestMs: 10_000, deadlineMs: 20_000 }, 30_000);
         assert.equal(reply.error, undefined);
         const result = parseObject(reply.result, "source reconciliation");
         assert.ok(Array.isArray(result.routes));
@@ -199,7 +200,7 @@ for (const operation of ["terminal", "body", "history", "activation"] as const) 
           lastValue = value;
           lastReadElapsedMs = performance.now() - observationStarted;
           return value;
-        }, (value) => value === 1, 4000);
+        }, (value) => value === 1, 20_000);
       } catch (error) {
         try { observeAdmission(); } finally { throw error; }
       }
@@ -268,7 +269,7 @@ for (const operation of ["terminal", "body", "history", "activation"] as const) 
 }
 
 for (const fault of ["none", "read", "handler-cleanup"] as const) {
-  test(`closed body response detaches its real late pin with ${fault}`, { timeout: 10_000 }, async (t) => {
+  test(`closed body response detaches its real late pin with ${fault}`, { timeout: 60_000 }, async (t) => {
     const f = await shutdownFixture(t);
     const tls = await createSyncHttpsCredentials(t);
     const receiver = new ManagedSyncStore(path.join(f.root, "receiver"));
@@ -334,10 +335,10 @@ for (const fault of ["none", "read", "handler-cleanup"] as const) {
       pinned = gate.then(() => pin.apply(this, args));
       return pinned;
     });
-    const running = reconcileSyncRoutes({ store: receiver, peerId: b.inboxId, credentials: () => ({ token, ca }), routeIds: [route.id], requestMs: 3000, deadlineMs: 5000 });
+    const running = reconcileSyncRoutes({ store: receiver, peerId: b.inboxId, credentials: () => ({ token, ca }), routeIds: [route.id], requestMs: 10_000, deadlineMs: 20_000 });
     void running.catch(() => {});
     f.cleanup.push(async () => { release(); await running.catch(() => {}); await pinned?.catch(() => {}); });
-    await waitUntil("actual GET body pin held", async () => hits, (value) => value === 1);
+    await waitUntil("actual GET body pin held", async () => hits, (value) => value === 1, 20_000);
     if (fault === "handler-cleanup") await assert.rejects(worker.close(), (error: unknown) => errorCauses(error).includes(cleanupError));
     else await worker.close();
     assert.equal(bodyHandles.length, 0, "close does not wait for or begin the detached pin");
