@@ -125,6 +125,28 @@ test("only documents that arrive after the first visit are marked new", { timeou
   assert.equal(await page.locator(".doc__new").count(), 0);
 });
 
+test("marking all as seen moves focus to something the search still shows", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishRepeatedReports);
+  const search = page.getByRole("searchbox", { name: "Search documents" });
+  await openLibrary(page, inboxUrl);
+  const firstTitle = await page.locator(".doc__title").first().textContent();
+  const otherTitle = firstTitle === "Release notes" ? "Status report" : "Release notes";
+
+  for (const [query, expected] of [[otherTitle, otherTitle], ["missing", null]]) {
+    await page.evaluate((key) => {
+      localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).slice(0, 1)));
+    }, readKey);
+    await openLibrary(page, `${inboxUrl}?q=${encodeURIComponent(query)}`);
+    await page.getByRole("button", { name: "Mark all as seen" }).click();
+
+    if (expected) {
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), expected);
+    } else {
+      assert.equal(await search.evaluate((input) => input === document.activeElement), true);
+    }
+  }
+});
+
 test("the reader offers the documents around the one opened from the library", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl, documents } = await createBrowserFixture(t, "local", publishRepeatedReports);
   await page.goto(`${inboxUrl}documents/${documents[0].id}`);
@@ -237,6 +259,106 @@ for (const mode of ["local", "static"]) {
   });
 }
 
+test("a library opened with a search does not animate its heading", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishRepeatedReports);
+  await page.addInitScript(() => {
+    window.transitions = 0;
+    document.addEventListener("transitionrun", () => {
+      window.transitions += 1;
+    });
+  });
+  const countTransitions = async () => {
+    await page.waitForLoadState();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+    return page.evaluate(() => window.transitions);
+  };
+
+  await openLibrary(page, `${inboxUrl}?q=audit`);
+  assert.equal(await countTransitions(), 0);
+
+  await openLibrary(page, inboxUrl);
+  await page.keyboard.press("/");
+  assert.ok(await countTransitions() > 0, "opening the search still animates");
+});
+
+test("a return holds its place while the page settles and gives way to the reader", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", async (backend) => {
+    const documents = [];
+
+    for (let index = 0; index < 24; index += 1) {
+      documents.push(await publishBrowserDocument(backend, `Plan ${index}`, "page.html", "<!doctype html><html><body>Page</body></html>"));
+    }
+
+    return documents;
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Stands in for a late typeface and a browser that restores its own offset late.
+  await page.addInitScript(() => window.addEventListener("load", () => window.setTimeout(() => {
+    const list = document.querySelector(".document-list");
+
+    if (list) {
+      list.style.marginTop = "60px";
+      window.setTimeout(() => window.scrollBy(0, -200), 50);
+      window.setTimeout(() => {
+        window.isSettled = true;
+      }, 200);
+    }
+  }, 50)));
+  const link = page.getByRole("link", { name: "Plan 6", exact: true });
+  const settle = () => page.waitForFunction(() => window.isSettled);
+  const top = async () => (await link.boundingBox()).y;
+
+  await openLibrary(page, inboxUrl);
+  await settle();
+  await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+  let place = await top();
+  await link.click();
+
+  // The second return comes back to where the reader had scrolled on to.
+  for (const goBack of [() => page.getByRole("link", { name: "Back to inbox" }).click(), () => page.goBack()]) {
+    await page.locator(".filmstrip").waitFor();
+    await goBack();
+    await settle();
+    assert.ok(Math.abs(await top() - place) < 2, `Plan 6 returned to ${await top()}, not ${place}`);
+
+    place -= 150;
+    await page.mouse.wheel(0, 150);
+    await page.waitForFunction((expected) => {
+      const row = Array.from(document.querySelectorAll(".doc__title")).find((title) => title.textContent === "Plan 6");
+
+      return Math.abs(row.getBoundingClientRect().top - expected) < 2;
+    }, place);
+    await page.goForward();
+  }
+});
+
+test("going back to a deleted document keeps the browser's own place", { timeout: 30_000 }, async (t) => {
+  let backend;
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+    const documents = [];
+
+    for (let index = 0; index < 24; index += 1) {
+      documents.push(await publishBrowserDocument(backend, `Plan ${index}`, "page.html", "<!doctype html><html><body>Page</body></html>"));
+    }
+
+    return documents;
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLibrary(page, inboxUrl);
+  const link = page.getByRole("link", { name: "Plan 6", exact: true });
+  await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+  await link.click();
+  await page.locator(".filmstrip").waitFor();
+
+  await backend.deleteDocument(documents[6].id);
+  await page.goBack();
+  await page.locator(".document-list").waitFor();
+  assert.equal(await link.count(), 0);
+  await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 5_000 });
+});
+
 test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {
   let backend;
   const publish = (title) => publishBrowserDocument(backend, title, "page.html", "<!doctype html><html><body>Page</body></html>");
@@ -264,8 +386,11 @@ test("going back shows the library kept in memory until its documents change", {
   const openFrom = async (name, link = title(name)) => {
     // Opened at once, so some previews are still loading.
     await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+    const { y } = await link.boundingBox();
     await link.click();
     await page.locator(".filmstrip").waitFor();
+
+    return y;
   };
 
   await openLibrary(page, inboxUrl);
@@ -331,7 +456,7 @@ test("going back shows the library kept in memory until its documents change", {
     await openLibrary(page, inboxUrl);
     assert.equal(await olderPlan.isVisible(), false);
     await page.locator(".doc__earlier").click();
-    await openFrom("Plan 3", olderPlan);
+    const openedAt = await openFrom("Plan 3", olderPlan);
     assert.equal(new URL(page.url()).pathname, `/documents/${documents[3].id}`);
     const arrival = `Arrived ${await page.evaluate(() => crypto.randomUUID())}`;
     await publish(arrival);
@@ -339,7 +464,7 @@ test("going back shows the library kept in memory until its documents change", {
     await title(arrival).waitFor();
     await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
     const { y } = await olderPlan.boundingBox();
-    assert.ok(Math.abs(y - 400) < 2, `The older Plan 3 returned to 400 after the reload, not ${y}`);
+    assert.ok(Math.abs(y - openedAt) < 2, `The older Plan 3 returned to ${openedAt} after the reload, not ${y}`);
   }
 });
 

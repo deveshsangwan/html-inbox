@@ -4,8 +4,19 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-23
+
+- Replace the library's toolbar. The inbox names are now the heading, each with its number of documents, in place of the inbox dropdown. Search opens in the heading's place. A light and dark switch replaces the Appearance menu on this page and sits beside the size slider. Switching to the look the device already uses returns to System.
 - Open a managed inbox after a restart gives its disk a different device number. Earlier versions refused the inbox with `Managed ownership anchor changed (dev)`, which stopped publishing, reading and sync until the number happened to match again. Affected inboxes work again after the upgrade, with the same identity and routes. The device number is still required when the inbox home is itself the root of a mounted volume. An inbox whose path or inode changed, as copying or moving normally causes, is still refused.
 - Move both skills' npm fallback from 0.5.0 to 0.7.1, so agents without an installed CLI get the current design and, on Linux and macOS, managed sync. A viewer already running from the 0.5.0 fallback keeps the old design until it is restarted.
+- Keep the opened document's place more reliably when going back to a library that is still loading.
+- Land a press on the control under the pointer when it closes an empty search on a narrow screen.
+
+### Upgrade to 0.7.2
+
+Node.js 20 and newer remain supported. Commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2 are unchanged from 0.7.1. Stored documents, saved exposure, reader preferences and sync enrollment stay as they are.
+
+Stop running viewers, mounted hubs and independent sync workers with their original executable, and confirm shutdown. Then install the compatibility line with `npm install -g html-inbox@0.7` and restart the components you use. If an inbox was refused only because of its device number, first make sure its disk was not replaced, cloned or restored from a backup. The upgrade opens it without a quarantine or fork.
 
 ## 0.7.1 - 2026-12-23
 

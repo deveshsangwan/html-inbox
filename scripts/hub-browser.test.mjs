@@ -7,25 +7,23 @@ import { getInboxInstanceId } from "../packages/cli/dist/viewer-records.js";
 import { isolationHtml } from "./browser-fixtures.mjs";
 import { createHubBrowserFixture } from "./hub-browser-fixture.mjs";
 
-test("hub dropdown applies filters immediately and preserves query, history and keyboard focus", { timeout: 30_000 }, async (t) => {
+test("hub inbox links keep the query and history", { timeout: 30_000 }, async (t) => {
   const { page, context, origin } = await createFilterFixture(t);
-  const inbox = page.getByRole("combobox", { name: "Inbox", exact: true });
   const search = page.getByRole("searchbox", { name: "Search documents" });
 
   await page.goto(origin);
   await assertFilterResults(page, "", "", ["home note", "home report", "office report"], "3 documents");
-  await waitForReload(page, () => inbox.selectOption("home"));
+  await waitForReload(page, () => chooseInbox(page, "home"));
   await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
-  assert.equal(await inbox.evaluate((element) => element === document.activeElement), true);
 
-  // A dropdown change also submits text that has not yet been searched.
+  // Changing the inbox also submits text that has not yet been searched.
   await search.fill("report");
-  await waitForReload(page, () => inbox.selectOption("office"));
+  await waitForReload(page, () => chooseInbox(page, "office"));
   await assertFilterResults(page, "office", "report", ["office report"], "1 of 1 documents");
   const sharedUrl = page.url();
-  await waitForReload(page, () => inbox.selectOption(""));
+  await waitForReload(page, () => chooseInbox(page, "Everything"));
   await assertFilterResults(page, "", "report", ["home report", "office report"], "2 of 3 documents");
-  await waitForReload(page, () => inbox.selectOption("scratch"));
+  await waitForReload(page, () => chooseInbox(page, "scratch"));
   await assertFilterResults(page, "scratch", "report", [], "0 of 0 documents");
   assert.equal(await page.getByRole("heading", { name: "No matching documents in scratch.", exact: true }).count(), 1);
 
@@ -43,110 +41,151 @@ test("hub dropdown applies filters immediately and preserves query, history and 
   await assertFilterResults(sharedPage, "office", "report", ["office report"], "1 of 1 documents");
   await sharedPage.close();
 
-  await inbox.focus();
-  // Typeahead uses real keys without opening a macOS native popup that CDP cannot drive.
-  await waitForReload(page, () => inbox.press("h"));
+  await waitForReload(page, () => inboxLink(page, "home").press("Enter"));
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
-  assert.equal(await inbox.evaluate((element) => element === document.activeElement), true);
-  await inbox.press("Tab");
-  assert.equal(await search.evaluate((element) => element === document.activeElement), true);
   await search.fill("");
-  await waitForReload(page, () => inbox.selectOption("scratch"));
+  await waitForReload(page, () => chooseInbox(page, "scratch"));
   await assertFilterResults(page, "scratch", "", [], "0 documents");
   assert.equal(await page.getByRole("heading", { name: "No documents in scratch.", exact: true }).count(), 1);
 
-  const description = await inbox.evaluate((element) => element.getAttribute("aria-describedby")
+  const description = await search.evaluate((element) => element.getAttribute("aria-describedby")
     .split(/\s+/).map((id) => document.getElementById(id).textContent).join(" "));
-  assert.match(description, /Changing the inbox reloads the page automatically/);
   assert.match(description, /0 documents/);
   assert.match(description, /No documents in scratch\./);
 
   await search.fill("note");
   await waitForReload(page, () => page.getByRole("button", { name: "Search", exact: true }).click());
   await assertFilterResults(page, "scratch", "note", [], "0 of 0 documents");
-  await waitForReload(page, () => inbox.selectOption("home"));
+  await waitForReload(page, () => chooseInbox(page, "home"));
   await assertFilterResults(page, "home", "note", ["home note"], "1 of 2 documents");
   await search.fill("report");
   await waitForReload(page, () => search.press("Enter"));
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
 });
 
-test("hub Appearance closes when keyboard focus leaves in either direction", { timeout: 30_000 }, async (t) => {
+test("a document menu closes when keyboard focus leaves in either direction", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t);
-  const appearance = page.locator(".library__bar details");
-  const summary = appearance.locator("summary");
-  await page.goto(`${origin}/?inbox=home&q=report`);
+  const menu = page.locator(".doc__actions").first();
+  const summary = menu.locator("summary");
+  const titles = page.locator(".doc__title");
+  await page.goto(`${origin}/?inbox=home`);
 
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 700 });
     await summary.press("Enter");
-    assert(await appearance.evaluate((menu) => menu.open));
-
-    for (const selector of [".search__clear", ".search__button"]) {
-      await page.keyboard.press("Shift+Tab");
-      const visibleFocus = await page.locator(selector).evaluate((control) => {
-        const bounds = control.getBoundingClientRect();
-        const center = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-
-        return document.activeElement === control && control.contains(center);
-      });
-      assert(visibleFocus, `Appearance obscured ${selector} at ${width}px`);
-      assert.equal(await appearance.evaluate((menu) => menu.open), false);
-    }
+    assert(await menu.evaluate((details) => details.open));
+    await page.keyboard.press("Shift+Tab");
+    assert(await titles.first().evaluate((link) => link === document.activeElement));
+    assert.equal(await menu.evaluate((details) => details.open), false);
 
     await summary.press("Enter");
     await page.keyboard.press("Tab");
-    assert(await appearance.locator("input:checked").evaluate((radio) => radio === document.activeElement));
+    assert(await menu.getByRole("button").evaluate((button) => button === document.activeElement));
     await page.keyboard.press("Tab");
-    assert(await page.getByRole("slider", { name: "Preview size" }).evaluate((slider) => slider === document.activeElement));
-    assert.equal(await appearance.evaluate((menu) => menu.open), false);
+    assert(await titles.nth(1).evaluate((link) => link === document.activeElement));
+    assert.equal(await menu.evaluate((details) => details.open), false);
   }
 });
 
-test("hub filter submission leaves no stale focus target on the search form", { timeout: 30_000 }, async (t) => {
+test("the theme switch returns to the device appearance and stays out of the way on a small phone", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  const themeSwitch = page.getByRole("switch", { name: "Dark appearance" });
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(origin);
+  assert.equal(await themeSwitch.isChecked(), false);
+
+  await themeSwitch.click();
+  await page.reload();
+  assert.equal(await theme(), "dark");
+  assert.equal(await themeSwitch.isChecked(), true);
+
+  await themeSwitch.press("Space");
+  assert.equal(await theme(), "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(await themeSwitch.isChecked(), true);
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.reload();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test("a hub page restored from memory drops an unsent search", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  await page.goto(`${origin}/?inbox=home&q=report`);
+
+  // Playwright disables the back/forward cache by default, so raise its restore event.
+  await page.getByRole("searchbox").fill("draft");
+  assert.match(await inboxLink(page, "office").getAttribute("href"), /q=draft/);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+  assert.match(await inboxLink(page, "office").getAttribute("href"), /q=report/);
+});
+
+test("clearing a draft with Escape also takes it out of the inbox links", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t);
   await page.goto(origin);
-  const form = page.getByRole("search");
-  const originalAction = await form.evaluate((element) => element.action);
-
-  // Keep the document alive as it would be when restored from the back/forward cache.
-  await form.evaluate((element) => element.addEventListener("submit", (event) => event.preventDefault(), { once: true }));
-  await page.locator("#inbox-filter").selectOption("home");
-  assert.equal(await form.evaluate((element) => element.action), originalAction);
-
   const search = page.getByRole("searchbox");
-  await search.fill("report");
-  await waitForReload(page, () => search.press("Enter"));
-  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
-  assert.equal(new URL(page.url()).hash, "");
 
-  // Playwright disables the back/forward cache by default. Exercise its restore event too.
   await search.fill("draft");
-  await page.locator("#inbox-filter").evaluate((select) => {
-    select.value = "office";
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-  });
-  await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
+  assert.match(await inboxLink(page, "office").getAttribute("href"), /q=draft/);
+  await search.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  assert.doesNotMatch(await inboxLink(page, "office").getAttribute("href"), /q=/);
+});
+
+test("pressing a control during an empty search lands on it", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(origin);
+    const fontSize = () => page.locator(".inbox-links").evaluate((links) => parseFloat(getComputedStyle(links).fontSize));
+    const headlineSize = await fontSize();
+    await page.keyboard.press("/");
+    await page.waitForFunction((size) => parseFloat(getComputedStyle(document.querySelector(".inbox-links")).fontSize) < size * 0.8, headlineSize);
+    await page.waitForTimeout(250);
+
+    const bounds = await inboxLink(page, "office").boundingBox();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    await waitForReload(page, () => page.mouse.up());
+    await assertFilterResults(page, "office", "", ["office report"], "1 document");
+  }
+
+  await page.keyboard.press("/");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("searchbox").evaluate((input) => input === document.activeElement), false);
+
+  // The search takes its own row on a phone, so closing it moves every document.
+  await page.setViewportSize({ width: 390, height: 700 });
+  const menu = page.locator(".doc__actions").first();
+  await page.keyboard.press("/");
+  const summary = await menu.locator("summary").boundingBox();
+  await page.mouse.move(summary.x + summary.width / 2, summary.y + 4);
+  await page.mouse.down();
+  await page.waitForTimeout(250);
+  await page.mouse.up();
+  assert(await menu.evaluate((details) => details.open));
+  assert(await menu.locator("summary").evaluate((element) => element === document.activeElement));
 });
 
 test("hub GET search works with JavaScript disabled through Search and Enter", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
-  const inbox = page.getByRole("combobox", { name: "Inbox", exact: true });
   const search = page.getByRole("searchbox", { name: "Search documents" });
 
   await page.goto(origin);
   assert.equal(await search.getAttribute("aria-keyshortcuts"), null);
-  await inbox.selectOption("home");
+  await waitForReload(page, () => chooseInbox(page, "home"));
   await search.fill("report");
-  assert.equal(await page.locator("[data-search-text]").count(), 3);
   await waitForReload(page, () => page.getByRole("button", { name: "Search", exact: true }).click());
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
 
-  await inbox.selectOption("office");
-  await waitForReload(page, () => search.press("Enter"));
+  await waitForReload(page, () => chooseInbox(page, "office"));
   await assertFilterResults(page, "office", "report", ["office report"], "1 of 1 documents");
-  await inbox.selectOption("");
-  await waitForReload(page, () => search.press("Enter"));
+  await waitForReload(page, () => chooseInbox(page, "Everything"));
   await assertFilterResults(page, "", "report", ["home report", "office report"], "2 of 3 documents");
 });
 
@@ -154,10 +193,11 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
   const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
   const links = page.locator(".doc__title");
 
-  for (const width of [320, 390, 685]) {
+  // A search moves the inbox names to a row of their own, which makes the header taller.
+  for (const [width, query] of [320, 390, 685, 900].flatMap((size) => [[size, ""], [size, "?q=report"]])) {
     await page.setViewportSize({ width, height: 420 });
-    await page.goto(origin);
-    assert.equal(await page.locator(".appearance-control").isVisible(), false);
+    await page.goto(`${origin}/${query}`);
+    assert.equal(await page.locator(".library__controls > :visible").count(), 0);
     // Three compact rows fit on the screen, so extend the page to make it scroll.
     await page.locator(".document-list").evaluate((list) => {
       list.style.paddingBottom = "10rem";
@@ -171,9 +211,11 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
       header: document.querySelector(".library__bar").getBoundingClientRect().height,
     }));
     assert(layout.scrollY > 0, "The fixture must scroll beneath the sticky bar");
-    assert(layout.padding >= layout.header, `Sticky header exceeds scroll padding at ${width}px`);
+    assert(layout.padding >= layout.header, `Sticky header exceeds scroll padding at ${width}px ${query}: ${layout.header} over ${layout.padding}`);
 
-    for (let index = 0; index < 4; index += 1) {
+    const stepsToFirst = (await links.count() - 1) * 2;
+
+    for (let index = 0; index < stepsToFirst; index += 1) {
       await page.keyboard.press("Shift+Tab");
       const visible = await page.evaluate(() => {
         const focused = document.activeElement.getBoundingClientRect();
@@ -226,7 +268,7 @@ test("the hub publish command fits a maximum-length inbox without automatic sizi
       element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight);
     assert(fits, `Publish command is clipped at ${width}px`);
 
-    await page.locator(".library__bar summary").focus();
+    await page.getByRole("searchbox").focus();
     await page.keyboard.press("Tab");
     assert(await command.evaluate((element) => element === document.activeElement));
     assert.equal(await command.evaluate((element) => element.value.slice(element.selectionStart, element.selectionEnd)), expected);
@@ -235,7 +277,6 @@ test("the hub publish command fits a maximum-length inbox without automatic sizi
 
 test("hub keyboard search and clear preserve the selected inbox on a narrow screen", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t, { viewport: { width: 390, height: 700 } });
-  const inbox = page.getByRole("combobox", { name: "Inbox", exact: true });
   const search = page.getByRole("searchbox", { name: "Search documents" });
   await page.goto(`${origin}/?inbox=home&q=report`);
   await assertFilterResults(page, "home", "report", ["home report"], "1 of 2 documents");
@@ -264,9 +305,6 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
   await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
   assert.equal(page.url(), clearUrl);
   assert.equal(await search.evaluate((element) => element === document.activeElement), true);
-  await inbox.focus();
-  await inbox.press("/");
-  assert.equal(await inbox.evaluate((element) => element === document.activeElement), true, "search shortcuts must not steal combobox focus");
 
   const query = "x".repeat(200);
   await search.fill(query);
@@ -274,7 +312,7 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
   await assertFilterResults(page, "home", query, [], "0 of 2 documents");
   const empty = page.locator(".empty-state");
   assert.match(await empty.innerText(), /Nothing matches/);
-  const description = await inbox.evaluate((element) => element.getAttribute("aria-describedby")
+  const description = await search.evaluate((element) => element.getAttribute("aria-describedby")
     .split(/\s+/).map((id) => document.getElementById(id).textContent).join(" "));
   assert.match(description, /0 of 2 documents/);
   assert.match(description, /No matching documents in home\./);
@@ -301,12 +339,20 @@ test("hub keyboard search and clear preserve the selected inbox on a narrow scre
   await assertFilterResults(page, "home", "", ["home note", "home report"], "2 documents");
 });
 
+function inboxLink(page, name) {
+  return page.locator(".inbox-link").filter({ has: page.getByText(name, { exact: true }) });
+}
+
+async function chooseInbox(page, name) {
+  await inboxLink(page, name).click();
+}
+
 async function waitForReload(page, change) {
   await Promise.all([page.waitForEvent("load"), change()]);
 }
 
 async function assertFilterResults(page, inbox, query, titles, count) {
-  assert.equal(await page.getByRole("combobox", { name: "Inbox", exact: true }).inputValue(), inbox);
+  assert.equal(await page.locator(".inbox-link[aria-current] .inbox-link__name").textContent(), inbox || "Everything");
   assert.equal(await page.getByRole("searchbox", { name: "Search documents" }).inputValue(), query);
   assert.equal(new URL(page.url()).searchParams.get("inbox") ?? "", inbox);
   assert.equal(new URL(page.url()).searchParams.get("q") ?? "", query);

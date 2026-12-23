@@ -244,6 +244,22 @@ async function publishAppearanceDocument(backend) {
 }
 
 async function chooseAppearance(page, appearance) {
+  const themeSwitch = page.getByRole("switch", { name: "Dark appearance" });
+
+  if (await themeSwitch.count() > 0) {
+    const deviceTheme = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "Dark" : "Light");
+
+    if (appearance === "System") {
+      // Switching back to the device's own theme clears an explicit choice.
+      await themeSwitch.setChecked(deviceTheme === "Light");
+      await themeSwitch.setChecked(deviceTheme === "Dark");
+    } else {
+      await themeSwitch.setChecked(appearance === "Dark");
+    }
+
+    return;
+  }
+
   const menu = page.locator("details[data-viewer-menu]").filter({ has: page.locator("[data-theme-option]") });
 
   if (await menu.getAttribute("open") === null) {
@@ -390,9 +406,8 @@ for (const mode of ["local", "static"]) {
     assert.equal(await search.inputValue(), "");
     assert.equal(page.url(), inboxUrl, "clearing a draft must not submit a new query");
 
-    await page.locator(".library__bar summary").click();
+    await page.getByRole("switch", { name: "Dark appearance" }).focus();
     await page.keyboard.press("/");
-    assert.equal(await page.locator(".library__bar details[open]").count(), 0);
     assert.equal(await search.evaluate((element) => element === document.activeElement), true);
     await search.fill("missing");
 
@@ -433,6 +448,8 @@ for (const mode of ["local", "static"]) {
       }
 
       assert.equal(await page.locator("[data-search-text]:visible").count(), 1);
+      const count = await page.locator("[data-document-count]").evaluate((element) => [element.textContent, element.clientWidth > 1]);
+      assert.deepEqual(count, ["1 of 2 documents", true], "a search shows how many documents it found");
       const visibleLink = page.locator(".doc:not([hidden]) > .doc__title");
       await search.press("ArrowDown");
       assert.equal(await visibleLink.evaluate((element) => element === document.activeElement), true);
@@ -483,7 +500,7 @@ for (const mode of ["local", "static"]) {
     assert.equal(await command.isEditable(), false);
     assert(await command.evaluate((element) =>
       element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight));
-    await page.locator(".library__bar summary").focus();
+    await search.focus();
     await page.keyboard.press("Tab");
     assert.equal(await command.evaluate((element) => element === document.activeElement), true);
     assert.equal(await selectedText(), expected);

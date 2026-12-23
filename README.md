@@ -2,6 +2,8 @@
 
 HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](docs/release-policy.md).
 
+Version 0.7.2 opens managed inboxes again after a restart changes their disk's device number, and replaces the library's toolbar with the inbox names as the heading. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them. See the [0.7.2 upgrade notes](CHANGELOG.md#upgrade-to-072).
+
 Version 0.7.1 redesigns the library as a wall of document previews, adds previous and next links to the reader, and returns you to the same place in the library when you go back. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them to load the new design. See the [0.7.1 upgrade notes](CHANGELOG.md#upgrade-to-071).
 
 Version 0.7.0 improves viewer navigation, large library listings, CLI startup, managed exports and repeated sync. Stop verified viewers, hubs and sync workers with the old executable before upgrading. Restart them afterward to load the changes. See the [0.7.0 upgrade notes](CHANGELOG.md#upgrade-to-070).
@@ -170,7 +172,7 @@ Copy text comes from the saved HTML, so scripted changes, edited form values, an
 
 If text stays fully selected after **Select all**, close and reopen the dialog before selecting a smaller portion.
 
-Appearance defaults to **System**, with **Light** and **Dark** overrides in the reader. The selected appearance applies to the inbox, frame, and documents that support it. Browser choices persist on that origin and device; they do not write to the CLI's preferences or sync across devices. Selecting System follows the reader's OS.
+Appearance defaults to **System**, with **Light** and **Dark** overrides in the reader. The selected appearance applies to the inbox, frame, and documents that support it. Browser choices persist on that origin and device; they do not write to the CLI's preferences or sync across devices. Selecting System follows the reader's OS. The inbox page has a light and dark switch, and switching to the look the device already uses returns to System.
 
 Set the initial appearance for readers without a browser override:
 

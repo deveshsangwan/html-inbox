@@ -1,6 +1,10 @@
 import { type DocumentMetadata } from "./documents";
 import { type Appearance } from "./preferences";
 
+const SEARCH_ICON = '<svg class="search__icon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5.5"/><path d="M11.7 11.7 16.5 16.5"/></svg>';
+const PENCIL_LINE = '<svg class="pencil pencil--line" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M.5 6.5C18 2.5 34 8 55 4.5S88 3 99.5 5.5"/></svg>';
+const PENCIL_RING = '<svg class="pencil pencil--ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1"/></svg>';
+
 export interface ViewerRenderOptions {
   appearance?: Appearance;
   basePath?: string;
@@ -148,6 +152,7 @@ function renderLibrary(
           )
           .join("")}</ol>`;
 
+  const libraryTitle = `<h1 class="library__title">${escapeHtml(options.inboxName ?? "Inbox")}</h1>`;
   const isCompleteListing = !query && !hub?.inbox && !hasUnavailableInboxes;
   const countLabel = query
     ? `${documents.length} of ${allDocuments.length} documents`
@@ -156,13 +161,23 @@ function renderLibrary(
   return page(
     options.inboxName ? `${options.inboxName} | HTML Inbox` : "HTML Inbox",
     `<main class="library" id="main-content" data-library-listing="${isCompleteListing ? "complete" : "partial"}">
-      <header class="library__bar">
+      <header class="library__masthead">
         ${renderBrand(homePath)}
-        <h1 class="library__title">${escapeHtml(options.inboxName ?? "Inbox")}</h1>
+        ${hub ? libraryTitle : ""}
+        <div class="library__controls">
+        ${documents.length > 0 ? renderPreviewSizeControl() : ""}
+        ${renderThemeSwitch()}
+        </div>
+      </header>
+      <div class="library__bar">
+        ${hub
+          ? renderInboxLinks(hub.sources, hub.inbox, query)
+          : `<div class="library__heading">${libraryTitle}<span class="inbox-link__count" aria-hidden="true">${allDocuments.length}</span></div>`}
         <form class="search" role="search" method="get" action="${homePath}" autocomplete="off" ${options.clientSearch ? "data-client-search" : ""}>
           <label class="visually-hidden" for="document-search">Search documents</label>
           <div class="search__control">
-            ${hub ? `${renderInboxFilter(hub.sources, hub.inbox, documents.length === 0)}\n            ` : ""}<input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Search title, type, or file" maxlength="200">
+            ${hub?.inbox ? `<input type="hidden" name="inbox" value="${escapeHtml(hub.inbox)}">\n            ` : ""}${SEARCH_ICON}
+            <input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Find" enterkeyhint="search" maxlength="200" aria-describedby="document-count${documents.length === 0 ? " empty-title" : ""}">
             <button class="search__button" type="submit" data-search-submit>Search</button>
             ${
               options.clientSearch
@@ -175,11 +190,10 @@ function renderLibrary(
             }
           </div>
         </form>
-        ${renderAppearanceMenu()}
-      </header>
+      </div>
       ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<div class="library__status">
-        <p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count>${countLabel}</p>
-        ${documents.length > 0 ? renderListingControls() : ""}
+        <p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count${query ? "" : " data-total"}>${countLabel}</p>
+        ${documents.length > 0 ? renderUnreadSummary() : ""}
       </div>
       ${
         options.clientSearch
@@ -322,13 +336,19 @@ function renderCopyDialog(copyUrl: string): string {
       </dialog>`;
 }
 
-function renderInboxFilter(sources: HubInboxListing[], selected: string, isEmpty: boolean): string {
-  return `<label class="visually-hidden" for="inbox-filter">Inbox</label>
-            <span class="visually-hidden" id="inbox-filter-help">Changing the inbox reloads the page automatically. If it does not reload, use Search.</span>
-            <select id="inbox-filter" name="inbox" aria-label="Inbox" aria-describedby="inbox-filter-help document-count${isEmpty ? " empty-title" : ""}">
-              <option value="">All selected inboxes</option>
-              ${sources.map((source) => `<option value="${escapeHtml(source.name)}"${source.name === selected ? " selected" : ""}>${escapeHtml(source.name)}</option>`).join("")}
-            </select>`;
+function renderInboxLinks(sources: HubInboxListing[], selected: string, query: string): string {
+  const renderLink = (name: string, label: string, count: number | undefined) => {
+    const parameters = new URLSearchParams([...(name ? [["inbox", name]] : []), ...(query ? [["q", query]] : [])]);
+    const search = parameters.size > 0 ? `?${parameters}` : "";
+
+    return `<a class="inbox-link" href="${escapeHtml(`/${search}`)}"${name === selected ? ' aria-current="page"' : ""}><span class="inbox-link__name">${escapeHtml(label)}</span>${count === undefined ? "" : ` <span class="inbox-link__count">${count}</span>`}${name === selected ? PENCIL_LINE : ""}</a>`;
+  };
+  const total = sources.reduce((sum, source) => sum + source.documents.length, 0);
+
+  return `<nav class="inbox-links" aria-label="Inboxes">
+          ${renderLink("", "Everything", total)}
+          ${sources.map((source) => renderLink(source.name, source.name, source.available ? source.documents.length : undefined)).join("\n          ")}
+        </nav>`;
 }
 
 function renderAvailability(sources: HubInboxListing[]): string {
@@ -375,25 +395,41 @@ function renderBrand(homePath: string): string {
   </a>`;
 }
 
-function renderListingControls(): string {
-  return `<p class="unread-summary" data-unread-summary hidden><span data-unread-count></span> <button class="text-button" type="button">Mark all as seen</button></p>
-        <label class="preview-size" data-preview-size-control hidden><span>Preview size</span><input type="range" min="0" max="3" step="1"></label>`;
+function renderUnreadSummary(): string {
+  return '<p class="unread-summary" data-unread-summary hidden><span data-unread-count></span> <button class="text-button" type="button">Mark all as seen</button></p>';
 }
 
-function renderAppearanceMenu(): string {
-  return `<details class="viewer-menu" data-viewer-menu hidden>
-    <summary class="toolbar-control appearance-control">Appearance</summary>
-    <div class="viewer-menu__panel">${renderAppearanceOptions()}</div>
-  </details>`;
+function renderPreviewSizeControl(): string {
+  return `<label class="preview-size" title="Preview size" data-preview-size-control hidden>
+          <span class="visually-hidden">Preview size</span>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M0 1h14v2H0zM0 6h14v2H0zM0 11h14v2H0z"/></svg>
+          <input type="range" min="0" max="3" step="1">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M0 0h14v14H0z"/></svg>
+        </label>`;
+}
+
+function renderThemeSwitch(): string {
+  return `<button class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Dark appearance" title="Dark appearance" data-theme-switch hidden>
+          <span class="theme-switch__track" aria-hidden="true">
+            <svg class="theme-switch__sun" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="2.4" fill="currentColor"/><path d="M7 .9v1.4M7 11.7v1.4M.9 7h1.4M11.7 7h1.4M2.7 2.7l1 1M10.3 10.3l1 1M2.7 11.3l1-1M10.3 3.7l1-1"/></svg>
+            <svg class="theme-switch__moon" width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><path d="M11.9 8.9A5.6 5.6 0 0 1 5.1 2.1a5.6 5.6 0 1 0 6.8 6.8z"/></svg>
+          </span>
+        </button>`;
 }
 
 function renderAppearanceOptions(): string {
-  return `<fieldset class="theme-switch">
+  const renderSwatch = (fill: string, shade = "") =>
+    `<svg width="28" height="22" viewBox="0 0 28 22" aria-hidden="true"><path d="M.5.5h27v21H.5z" fill="${fill}" stroke="#505d66"/>${shade}</svg>`;
+  const options = [
+    ["system", "System", renderSwatch("#fff", '<path d="M27.5.5v21H.5z" fill="#22272b"/>')],
+    ["light", "Light", renderSwatch("#fff")],
+    ["dark", "Dark", renderSwatch("#22272b")],
+  ];
+
+  return `<fieldset class="choices">
     <legend>Appearance</legend>
-    <div class="theme-switch__options">
-      <label class="theme-switch__option"><input type="radio" name="appearance" value="system" data-theme-option checked><span>System</span></label>
-      <label class="theme-switch__option"><input type="radio" name="appearance" value="light" data-theme-option><span>Light</span></label>
-      <label class="theme-switch__option"><input type="radio" name="appearance" value="dark" data-theme-option><span>Dark</span></label>
+    <div class="choices__options">
+      ${options.map(([value, label, icon]) => `<label class="choice"><input type="radio" name="appearance" value="${value}" data-theme-option${value === "system" ? " checked" : ""}><span>${icon}${label}${PENCIL_RING}</span></label>`).join("\n      ")}
     </div>
   </fieldset>`;
 }
