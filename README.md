@@ -2,11 +2,15 @@
 
 HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](docs/release-policy.md).
 
+Version 0.7.1 redesigns the library as a wall of document previews, adds previous and next links to the reader, and returns you to the same place in the library when you go back. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them to load the new design. See the [0.7.1 upgrade notes](CHANGELOG.md#upgrade-to-071).
+
 Version 0.7.0 improves viewer navigation, large library listings, CLI startup, managed exports and repeated sync. Stop verified viewers, hubs and sync workers with the old executable before upgrading. Restart them afterward to load the changes. See the [0.7.0 upgrade notes](CHANGELOG.md#upgrade-to-070).
 
 Version 0.6.2 repairs explicit offline quarantine and interrupted maintenance after ownership-anchor changes. Ordinary publication and signing still fail closed; quarantine does not restore the old identity or publication. Stop verified viewers, hubs and independent sync workers with the old executable before updating, then restart them. If ownership checks prevent normal lifecycle commands, follow the recovery guidance instead of bypassing them. See the [0.6.2 upgrade notes](CHANGELOG.md#upgrade-to-062).
 
 [Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [npm](https://www.npmjs.com/package/html-inbox)
+
+![HTML Inbox library showing generated reports, plans and dashboards as page previews grouped by day](docs/assets/library.png)
 
 HTML Inbox is a local library for generated HTML reports, notes, and dashboards. The CLI validates and stores each document, then opens it through a viewer with an isolated document frame and a restrictive Content Security Policy. The viewer listens on loopback by default, with explicit LAN and Tailscale reader modes for self-hosting.
 
@@ -178,7 +182,7 @@ html-inbox preferences --json
 
 The saved default lives in `<HTML_INBOX_HOME>/preferences.json`, or `~/.html-inbox/preferences.json` with the default home. Static exports capture it when created. Explicit agent setup offers this choice once and can be skipped; ordinary publishing never waits for an appearance question. Older CLIs, including 0.2.0, lack `preferences`; the skill checks command support before using it.
 
-New documents generated with the skill include light and dark styles and follow viewer appearance, with an OS fallback when opened standalone. Existing HTML remains unchanged; hardcoded colors may need adaptation. Intentional white paper previews and chart or image colors stay authored. See the [document appearance contract](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/document-appearance.md) and [reusable template](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/assets/document-template.html).
+New documents generated with the skill include light and dark styles and follow viewer appearance, with an OS fallback when opened standalone. Existing HTML remains unchanged; hardcoded colors may need adaptation. Intentional white paper previews and chart or image colors stay authored. See the [document appearance contract](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/document-appearance.md) and the skill's [design reference](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/document-design.md).
 
 ## Serve the live inbox on a home server
 

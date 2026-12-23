@@ -1,6 +1,6 @@
 # Release lines and activation gates
 
-Version 0.7.0 keeps Node >=20 and the existing library format. The planned 1.x line covers modern runtime and storage work. The `node20` npm tag is reserved for the 1.0 transition.
+Version 0.7.x keeps Node >=20 and the existing library format. The planned 1.x line covers modern runtime and storage work. The `node20` npm tag is reserved for the 1.0 transition.
 
 ## Branches and publication
 
