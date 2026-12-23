@@ -12,7 +12,8 @@ import { readInboxIdentity } from "./inbox-home";
 import { writeAtomicPrivateFileIfAbsent } from "./private-storage";
 import { isOwnedDirectory } from "./local-storage-checks";
 import { DurableFiles, checkDirectory, createStorageCounters, hasCode, openPrivateFile, optionalStat, readPrivateFile, withStoreLock, type StorageTestHooks } from "./sync-files";
-import { type SyncLedger, type ManagedRecord, type DurableReceipt, type OwnerAnchor, parseLedger, parseReceipt, outboxKey, receiptKey } from "./sync-ledger";
+import { findAnchorChanges, type OwnerAnchor } from "./owner-anchor";
+import { type SyncLedger, type ManagedRecord, type DurableReceipt, parseLedger, parseReceipt, outboxKey, receiptKey } from "./sync-ledger";
 import { readManagedLedgerBytes } from "./sync-ledger-reader";
 import { type OriginState, type OriginGrant, type SyncRoute, type RouteAuthorization, type CompleteInventory, SYNC_LIMITS, SYNC_DEFAULTS, IncompleteSyncHistoryError, canonicalKey, metadataEncoding, metadataProjection,
   parseOriginState, parseOriginalMetadata, parseAuthorization, parseRoute, parseCompleteInventory, sha256, signOriginState, stateFingerprint, sameImmutableDescriptor, verifyOriginState,
@@ -1463,7 +1464,7 @@ export class ManagedSyncStore {
 
     await readPrivateFile(path.join(this.home, "instance-id"), 128);
     const ledger = await this.readLedger();
-    if (ledger.inboxId !== identity.inboxId || ledger.ownerAnchor.home !== identity.home || ledger.ownerAnchor.dev !== identity.dev || ledger.ownerAnchor.ino !== identity.ino) {
+    if (ledger.inboxId !== identity.inboxId || (await findAnchorChanges(ledger.ownerAnchor, identity)).length > 0) {
       throw new ManagedDeletionIdentityError("Managed ledger does not match the captured deletion identity");
     }
 
@@ -1669,9 +1670,8 @@ export class ManagedSyncStore {
   }
 
   private async assertAnchor(ledger: SyncLedger): Promise<void> {
-    const anchor = await this.currentAnchor();
-    if (anchor.home !== ledger.ownerAnchor.home || anchor.dev !== ledger.ownerAnchor.dev || anchor.ino !== ledger.ownerAnchor.ino) {
-      const changed = (["home", "dev", "ino"] as const).filter((field) => anchor[field] !== ledger.ownerAnchor[field]);
+    const changed = await findAnchorChanges(ledger.ownerAnchor, await this.currentAnchor());
+    if (changed.length > 0) {
       throw new Error(`Managed ownership anchor changed (${changed.join(", ")}); original ownership is unproven. Explicit restore inspection is required; quarantine disables signing and a fork creates a new identity`);
     }
   }

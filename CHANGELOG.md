@@ -4,6 +4,7 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
+- Open a managed inbox after a restart gives its disk a different device number. Earlier versions refused the inbox with `Managed ownership anchor changed (dev)`, which stopped publishing, reading and sync until the number happened to match again. Affected inboxes work again after the upgrade, with the same identity and routes. The device number is still required when the inbox home is itself the root of a mounted volume. An inbox whose path or inode changed, as copying or moving normally causes, is still refused.
 - Move both skills' npm fallback from 0.5.0 to 0.7.1, so agents without an installed CLI get the current design and, on Linux and macOS, managed sync. A viewer already running from the 0.5.0 fallback keeps the old design until it is restarted.
 
 ## 0.7.1 - 2026-12-23

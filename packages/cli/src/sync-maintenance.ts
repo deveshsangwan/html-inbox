@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { readInboxIdentity } from "./inbox-home";
 import { readCatalogIdentityTransition, withCatalogIdentityTransition } from "./inbox-catalog";
+import { findAnchorChanges } from "./owner-anchor";
 import { parseLedger } from "./sync-ledger";
 import { checkDirectory, createStorageCounters, DurableFiles, acquireSyncOwnership, isDeadOwner, optionalStat, readPrivateFile, readSyncOwnership } from "./sync-files";
 import { assertExactKeys, parseObject, parseString, parseUuid } from "./sync-model";
@@ -18,11 +19,12 @@ export async function inspectSyncRestore(home: string) {
   await assertCanonicalMaintenanceHome(home);
   const ledger = parseLedger(JSON.parse((await readPrivateFile(path.join(home, "sync", "ledger.json"), 64 * 1024 * 1024)).toString("utf8")));
   const info = await checkDirectory(home);
-  const anchorMatches = ledger.ownerAnchor.home === home && ledger.ownerAnchor.dev === info.dev && ledger.ownerAnchor.ino === info.ino;
+  const currentAnchor = { home, dev: info.dev, ino: info.ino };
+  const anchorMatches = (await findAnchorChanges(ledger.ownerAnchor, currentAnchor)).length === 0;
   const identity = await readInboxIdentity(home);
   return {
     schemaVersion: 1, inboxId: ledger.inboxId, peerId: ledger.inboxId, storageIncarnation: ledger.storageIncarnation,
-    home, ownerAnchor: ledger.ownerAnchor, currentAnchor: { home, dev: info.dev, ino: info.ino }, anchorMatches,
+    home, ownerAnchor: ledger.ownerAnchor, currentAnchor, anchorMatches,
     readerIdentity: identity, readerIdentityMatches: identity === ledger.inboxId,
     migration: ledger.migration.phase, quarantined: ledger.worker.ownerQuarantined, trustedOwnerRecoveryAvailable: false,
   };
