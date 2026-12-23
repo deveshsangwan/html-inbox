@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { chromium } from "playwright";
 import { createBrowserFixture, publishBrowserDocument } from "./browser-fixtures.mjs";
 
 const readKey = "html-inbox-read-documents";
@@ -235,6 +236,83 @@ for (const mode of ["local", "static"]) {
     await earlier.waitFor({ state: "visible" });
   });
 }
+
+test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {
+  let backend;
+  const publish = (title) => publishBrowserDocument(backend, title, "page.html", "<!doctype html><html><body>Page</body></html>");
+  // Playwright turns the back/forward cache off, and its headless shell has none.
+  const browserType = {
+    launch: (options) => chromium.launch({ ...options, channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] }),
+  };
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+    const documents = [];
+
+    for (let index = 0; index < 24; index += 1) {
+      documents.push(await publish(`Plan ${index}`));
+    }
+
+    return documents;
+  }, { browserType });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const title = (name) => page.getByRole("link", { name, exact: true });
+  const backLink = page.getByRole("link", { name: "Back to inbox" });
+  const isKept = () => page.evaluate(() => window.keptInMemory === true);
+
+  const openFrom = async (name) => {
+    // Opened at once, so some previews are still loading.
+    await title(name).evaluate((link) => window.scrollBy(0, link.getBoundingClientRect().top - 400));
+    await title(name).click();
+    await page.locator(".filmstrip").waitFor();
+  };
+
+  await openLibrary(page, inboxUrl);
+  await page.evaluate(() => {
+    window.keptInMemory = true;
+  });
+
+  await openFrom("Plan 12");
+  const theme = await page.evaluate(() => {
+    window.localStorage.setItem("html-inbox-theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+    return window.localStorage.getItem("html-inbox-theme");
+  });
+  await backLink.click();
+  await page.locator(".document-list").waitFor();
+  assert.equal(await isKept(), true, "the page's own link");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+  await page.waitForFunction(() => Array.from(document.querySelectorAll(".doc__preview")).every((preview) => {
+    const { top, bottom } = preview.getBoundingClientRect();
+
+    return bottom < 0 || top > window.innerHeight || preview.dataset.loaded === "";
+  }));
+  assert.ok(Math.abs((await title("Plan 12").boundingBox()).y - 400) < 2);
+
+  await openFrom("Plan 12");
+  await page.goBack({ waitUntil: "commit" });
+  await page.locator(".document-list").waitFor();
+  assert.equal(await isKept(), true, "the browser's Back button");
+
+  await openFrom("Plan 12");
+
+  for (const next of ["Plan 11", "Plan 10", "Plan 9", "Plan 8", "Plan 7"]) {
+    await page.locator(".filmstrip").getByRole("link", { name: /^Next/ }).click();
+    await page.getByRole("heading", { name: next, exact: true }).waitFor();
+    await page.locator(".filmstrip").waitFor();
+  }
+
+  await backLink.click();
+  await page.locator(".document-list").waitFor();
+  assert.equal(await isKept(), true, "the link after the strip");
+  const lastTop = (await title("Plan 7").boundingBox()).y;
+  assert.ok(lastTop > 0 && lastTop < 844, "the last document read is on screen");
+
+  await openFrom("Plan 12");
+  await publish("Arrived meanwhile");
+  await backLink.click();
+  await title("Arrived meanwhile").waitFor();
+  assert.equal(await isKept(), false);
+});
 
 test("a long library loads only the previews near the screen", { timeout: 60_000 }, async (t) => {
   const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {

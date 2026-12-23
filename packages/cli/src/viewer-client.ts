@@ -407,13 +407,22 @@ export function initializeViewer(): void {
   media.addEventListener("change", () => {
     if (mode === "system") applyMode(mode);
   });
-  window.addEventListener("storage", (event) => {
-    if (event.key !== storageKey && event.key !== null) {
-      return;
-    }
 
+  const refreshMode = () => {
     mode = readMode();
     applyMode(mode);
+  };
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === storageKey || event.key === null) {
+      refreshMode();
+    }
+  });
+  window.addEventListener("pageshow", (event) => {
+    // A page kept in memory hears nothing about changes made on the next one.
+    if (event.persisted) {
+      refreshMode();
+    }
   });
 
   document.addEventListener("DOMContentLoaded", initialize, { once: true });

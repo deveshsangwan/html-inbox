@@ -253,13 +253,13 @@ async function routeReaderRequest(
           return { name, available: false, documents: [] };
         }
       }));
-      sendHtml(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+      sendLibrary(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
       return;
     }
 
     const preferences = await readViewerPreferences(reader.preferencesHome);
     const renderOptions = { ...reader.renderOptions, ...preferences };
-    sendHtml(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    sendLibrary(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
     return;
   }
 
@@ -435,6 +435,19 @@ function sendHtml(response: ServerResponse, body: string | Buffer, csp: string):
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": csp,
   }));
+  response.end(body);
+}
+
+// Safari never keeps a no-store HTTPS page in memory, so going back to the library
+// would load it again. Only the listing is relaxed, documents stay uncached.
+function sendLibrary(response: ServerResponse, body: string, csp: string): void {
+  response.writeHead(200, {
+    ...securityHeaders({
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": csp,
+    }),
+    "Cache-Control": "private, no-cache",
+  });
   response.end(body);
 }
 

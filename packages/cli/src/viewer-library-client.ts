@@ -350,6 +350,29 @@ export function initializeLibraryView(): void {
     }, { rootMargin: "50% 0px" });
     previews.forEach((preview) => visibility.observe(preview));
 
+    list.addEventListener("click", (event) => {
+      const link = event.target instanceof Element ? event.target.closest(".doc__title") : null;
+
+      if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+
+      // Browsers keep a page in memory only when none of its frames are loading.
+      loading.forEach((frame) => {
+        const preview = frame.closest<HTMLElement>(".doc__preview");
+
+        if (preview) {
+          unload(preview);
+          waiting.add(preview);
+        }
+      });
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) {
+        loadNext();
+      }
+    });
+
     new ResizeObserver(() => {
       const width = previews.find((preview) => preview.clientWidth > 0)?.clientWidth;
 
@@ -430,6 +453,7 @@ export function initializeLibraryView(): void {
         path: `${window.location.pathname}${window.location.search}`,
         key: row?.dataset.documentKey,
         top: row?.getBoundingClientRect().top,
+        historyKey: "navigation" in window ? window.navigation.currentEntry?.key : undefined,
       };
 
       try {
@@ -446,10 +470,10 @@ export function initializeLibraryView(): void {
       return;
     }
 
-    const { path, key, top } = Object.fromEntries(Object.entries(value));
+    const { path, key, top, historyKey } = Object.fromEntries(Object.entries(value));
 
     if (typeof path === "string" && typeof key === "string" && typeof top === "number" && Number.isFinite(top)) {
-      return { path, key, top };
+      return { path, key, top, historyKey: typeof historyKey === "string" ? historyKey : undefined };
     }
   }
 
@@ -459,8 +483,9 @@ export function initializeLibraryView(): void {
     } catch {}
   }
 
-  // The link loads the library again, unlike the browser's own Back button, so
-  // the search and the place in the list have to be carried across.
+  // Stepping back lets the browser show the library it kept in memory. Without a
+  // step to take the link loads it again, so the search and the place in the list
+  // have to be carried across.
   function initializeBackLink(openDocument: string) {
     const link = document.querySelector<HTMLAnchorElement>(".back-link");
     const openedFrom = readOpenedFrom();
@@ -483,7 +508,53 @@ export function initializeLibraryView(): void {
       try {
         window.sessionStorage.setItem(returnFromKey, openDocument);
       } catch {}
+
+      if (stepBackTo(openedFrom.historyKey)) {
+        event.preventDefault();
+      }
     });
+  }
+
+  function stepBackTo(historyKey: string | undefined) {
+    if (!historyKey || !("navigation" in window)) {
+      return false;
+    }
+
+    const { navigation } = window;
+    const target = navigation.entries().find((entry) => entry.key === historyKey);
+
+    if (!target || !navigation.currentEntry || target.index >= navigation.currentEntry.index) {
+      return false;
+    }
+
+    // Another navigation can interrupt this one, which is not an error here.
+    const { committed, finished } = navigation.traverseTo(historyKey);
+    committed?.catch(() => {});
+    finished?.catch(() => {});
+
+    return true;
+  }
+
+  // Going back can show the documents the library had when the reader left it,
+  // from memory or from the browser's own copy.
+  async function reloadIfChanged(rows: HTMLElement[]) {
+    try {
+      const response = await fetch(window.location.href, { cache: "no-store" });
+      const latest = new DOMParser().parseFromString(await response.text(), "text/html");
+
+      if (!response.ok || !latest.querySelector("[data-library-listing]")) {
+        return;
+      }
+
+      const latestKeys = Array.from(latest.querySelectorAll<HTMLElement>(".doc"), (row) => row.dataset.documentKey);
+      const shownKeys = new Set(rows.map((row) => row.dataset.documentKey));
+
+      if (latestKeys.length !== shownKeys.size || latestKeys.some((key) => !shownKeys.has(key))) {
+        window.location.reload();
+      }
+    } catch {
+      // The viewer may be out of reach. The list already on screen stays usable.
+    }
   }
 
   function restorePlace(rows: HTMLElement[], reveal: (row: HTMLElement) => void) {
@@ -520,13 +591,41 @@ export function initializeLibraryView(): void {
       });
     };
 
-    let returnedFrom: string | null = null;
+    const takeReturnedFrom = () => {
+      try {
+        const returnedFrom = window.sessionStorage.getItem(returnFromKey);
+        window.sessionStorage.removeItem(returnFromKey);
 
-    try {
-      returnedFrom = window.sessionStorage.getItem(returnFromKey);
-      window.sessionStorage.removeItem(returnFromKey);
-    } catch {}
+        return returnedFrom;
+      } catch {
+        return null;
+      }
+    };
 
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted) {
+        return;
+      }
+
+      const lastKey = takeReturnedFrom();
+      const lastRow = lastKey && lastKey !== readOpenedFrom()?.key ? findRow(lastKey) : undefined;
+
+      if (lastRow) {
+        reveal(lastRow);
+        lastRow.scrollIntoView({ block: "nearest" });
+      }
+
+      void reloadIfChanged(rows);
+    });
+
+    const [navigation] = window.performance.getEntriesByType("navigation");
+    const isHistoryNavigation = navigation instanceof PerformanceNavigationTiming && navigation.type === "back_forward";
+
+    if (isHistoryNavigation) {
+      void reloadIfChanged(rows);
+    }
+
+    const returnedFrom = takeReturnedFrom();
     const openedFrom = readOpenedFrom();
 
     if (returnedFrom && openedFrom) {
@@ -535,8 +634,6 @@ export function initializeLibraryView(): void {
       return;
     }
 
-    const [navigation] = window.performance.getEntriesByType("navigation");
-    const isHistoryNavigation = navigation instanceof PerformanceNavigationTiming && navigation.type === "back_forward";
     const historyState: unknown = window.history.state;
     const historyPlace = typeof historyState === "object" && historyState !== null && "openedFrom" in historyState
       ? parseOpenedFrom(historyState.openedFrom)

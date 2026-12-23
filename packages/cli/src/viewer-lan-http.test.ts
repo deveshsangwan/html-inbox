@@ -196,11 +196,12 @@ test("a source-only LAN adapter rejects HTTP mutations and preserves document pr
   for (const route of ["/", "/health", "/assets/viewer.js", "/assets/viewer.css", `/documents/${document.id}`, `/documents/${document.id}/content`]) {
     const response = await requestUrl(`${url}${route}`);
     assert.equal(response.status, 200, route);
-    assertSecurityHeaders(response.headers);
+    const cacheControl = route === "/" ? "private, no-cache" : "no-store";
+    assertSecurityHeaders(response.headers, cacheControl);
     const head = await requestUrl(`${url}${route}`, { method: "HEAD" });
     assert.equal(head.status, 200, route);
     assert.equal(head.body, "");
-    assertSecurityHeaders(head.headers);
+    assertSecurityHeaders(head.headers, cacheControl);
   }
 
   for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"]) {
@@ -543,8 +544,8 @@ function networkAddress(address: string): os.NetworkInterfaceInfo {
   };
 }
 
-function assertSecurityHeaders(headers: http.IncomingHttpHeaders): void {
-  assert.equal(headers["cache-control"], "no-store");
+function assertSecurityHeaders(headers: http.IncomingHttpHeaders, cacheControl = "no-store"): void {
+  assert.equal(headers["cache-control"], cacheControl);
   assert.equal(headers["referrer-policy"], "no-referrer");
   assert.equal(headers["x-content-type-options"], "nosniff");
 }

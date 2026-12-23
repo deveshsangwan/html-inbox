@@ -188,8 +188,9 @@ test("hub reader shares Host, GET/HEAD, CSP, and sandbox policies and exposes on
     assert.equal(head.status, 200, route);
     assert.equal(head.body.length, 0, route);
     assert.equal(head.headers["content-security-policy"], get.headers["content-security-policy"]);
-    assertSecurityHeaders(get.headers);
-    assertSecurityHeaders(head.headers);
+    const cacheControl = route === "/" ? "private, no-cache" : "no-store";
+    assertSecurityHeaders(get.headers, cacheControl);
+    assertSecurityHeaders(head.headers, cacheControl);
   }
 
   assert.deepEqual(JSON.parse((await request(baseUrl, { path: "/health" })).body.toString()), { ok: true });
@@ -413,8 +414,8 @@ function request(url: string, options: http.RequestOptions = {}): Promise<{ stat
   });
 }
 
-function assertSecurityHeaders(headers: http.IncomingHttpHeaders): void {
-  assert.equal(headers["cache-control"], "no-store");
+function assertSecurityHeaders(headers: http.IncomingHttpHeaders, cacheControl = "no-store"): void {
+  assert.equal(headers["cache-control"], cacheControl);
   assert.equal(headers["referrer-policy"], "no-referrer");
   assert.equal(headers["x-content-type-options"], "nosniff");
 }

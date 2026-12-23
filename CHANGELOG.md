@@ -8,6 +8,7 @@ All notable changes to HTML Inbox will be documented here.
 - Mark documents that arrived since the browser's first visit, and fold documents with the same title behind the newest one.
 - Add a strip of nearby documents, with previous and next links, under a document opened from the library.
 - Return to the opened document's place in the library, with the search kept, when using Back to inbox.
+- Show the library again without reloading it when going back from a document, in browsers that keep pages in memory. It reloads only when documents were added or removed meanwhile. The live library page is now sent with `private, no-cache` instead of `no-store`, so a browser may keep a copy of the list. Documents stay `no-store`.
 - Replace the origin inbox ID beside synced titles with a label on detached copies only. Document details and search still include the origin.
 - Embed the Barlow typeface under the SIL Open Font License. Static exports contain the two font files and their licence.
 - Redesign the website and documentation to match.
