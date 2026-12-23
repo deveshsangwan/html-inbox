@@ -85,6 +85,12 @@ export function initializeLibraryView(): void {
     rememberListOnOpen(list, rows);
 
     document.addEventListener("html-inbox:filter", refresh);
+    window.addEventListener("pageshow", (event) => {
+      // "Today" may have passed while the page was kept in memory.
+      if (event.persisted) {
+        refresh();
+      }
+    });
     refresh();
     restorePlace(rows, reveal);
   };
@@ -537,7 +543,7 @@ export function initializeLibraryView(): void {
 
   // Going back can show the documents the library had when the reader left it,
   // from memory or from the browser's own copy.
-  async function reloadIfChanged(rows: HTMLElement[]) {
+  async function reloadIfChanged(rows: HTMLElement[], lastKey: string | null) {
     try {
       const response = await fetch(window.location.href, { cache: "no-store" });
       const latest = new DOMParser().parseFromString(await response.text(), "text/html");
@@ -550,11 +556,33 @@ export function initializeLibraryView(): void {
       const shownKeys = new Set(rows.map((row) => row.dataset.documentKey));
 
       if (latestKeys.length !== shownKeys.size || latestKeys.some((key) => !shownKeys.has(key))) {
+        rememberPlace(lastKey);
         window.location.reload();
       }
     } catch {
       // The viewer may be out of reach. The list already on screen stays usable.
     }
+  }
+
+  function readHistoryPlace() {
+    const state: unknown = window.history.state;
+
+    return typeof state === "object" && state !== null && "openedFrom" in state
+      ? parseOpenedFrom(state.openedFrom)
+      : undefined;
+  }
+
+  function rememberPlace(lastKey: string | null) {
+    const place = readHistoryPlace();
+
+    if (!place) {
+      return;
+    }
+
+    try {
+      window.sessionStorage.setItem(openedFromKey, JSON.stringify(place));
+      window.sessionStorage.setItem(returnFromKey, lastKey ?? place.key);
+    } catch {}
   }
 
   function restorePlace(rows: HTMLElement[], reveal: (row: HTMLElement) => void) {
@@ -576,18 +604,31 @@ export function initializeLibraryView(): void {
 
       align();
 
-      // Titles can wrap differently once the typeface arrives. Browsers may also
-      // scroll at that point, so only the reader's own input cancels the correction.
+      // The stylesheet can still be on its way, and titles can wrap differently once
+      // the typeface arrives. Browsers may also scroll meanwhile, so only the
+      // reader's own input cancels the correction.
       const input = new AbortController();
       const inputTypes = ["pointerdown", "touchstart", "wheel", "keydown"];
       inputTypes.forEach((type) => {
         window.addEventListener(type, () => input.abort(), { passive: true, signal: input.signal });
       });
-      void document.fonts.ready.then(() => {
+      const loaded = new Promise<void>((resolve) => {
+        if (document.readyState === "complete") {
+          resolve();
+        } else {
+          window.addEventListener("load", () => resolve(), { once: true });
+        }
+      });
+      void loaded.then(() => document.fonts.ready).then(() => {
         if (!input.signal.aborted) {
           align();
           input.abort();
         }
+
+        // Sooner, and the browser still applies its own offset for this load.
+        window.requestAnimationFrame(() => {
+          window.history.scrollRestoration = "auto";
+        });
       });
     };
 
@@ -615,29 +656,27 @@ export function initializeLibraryView(): void {
         lastRow.scrollIntoView({ block: "nearest" });
       }
 
-      void reloadIfChanged(rows);
+      void reloadIfChanged(rows, lastKey);
     });
 
+    const returnedFrom = takeReturnedFrom();
+    const openedFrom = readOpenedFrom();
     const [navigation] = window.performance.getEntriesByType("navigation");
     const isHistoryNavigation = navigation instanceof PerformanceNavigationTiming && navigation.type === "back_forward";
 
     if (isHistoryNavigation) {
-      void reloadIfChanged(rows);
+      void reloadIfChanged(rows, returnedFrom);
     }
 
-    const returnedFrom = takeReturnedFrom();
-    const openedFrom = readOpenedFrom();
-
     if (returnedFrom && openedFrom) {
+      // The browser's own offset is wrong once documents were added above.
+      window.history.scrollRestoration = "manual";
       showRow(openedFrom, returnedFrom);
 
       return;
     }
 
-    const historyState: unknown = window.history.state;
-    const historyPlace = typeof historyState === "object" && historyState !== null && "openedFrom" in historyState
-      ? parseOpenedFrom(historyState.openedFrom)
-      : undefined;
+    const historyPlace = readHistoryPlace();
 
     if (!isHistoryNavigation || !historyPlace) {
       return;

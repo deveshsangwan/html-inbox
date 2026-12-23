@@ -252,10 +252,13 @@ test("going back shows the library kept in memory until its documents change", {
       documents.push(await publish(`Plan ${index}`));
     }
 
+    documents.push(await publish("Plan 3"));
+
     return documents;
   }, { browserType });
   await page.setViewportSize({ width: 390, height: 844 });
-  const title = (name) => page.getByRole("link", { name, exact: true });
+  // The two documents called Plan 3 are folded together, with the older one last.
+  const title = (name) => page.getByRole("link", { name, exact: true }).last();
   const backLink = page.getByRole("link", { name: "Back to inbox" });
   const isKept = () => page.evaluate(() => window.keptInMemory === true);
 
@@ -284,7 +287,7 @@ test("going back shows the library kept in memory until its documents change", {
   await page.waitForFunction(() => Array.from(document.querySelectorAll(".doc__preview")).every((preview) => {
     const { top, bottom } = preview.getBoundingClientRect();
 
-    return bottom < 0 || top > window.innerHeight || preview.dataset.loaded === "";
+    return !preview.checkVisibility() || bottom < 0 || top > window.innerHeight || preview.dataset.loaded === "";
   }));
   assert.ok(Math.abs((await title("Plan 12").boundingBox()).y - 400) < 2);
 
@@ -307,11 +310,33 @@ test("going back shows the library kept in memory until its documents change", {
   const lastTop = (await title("Plan 7").boundingBox()).y;
   assert.ok(lastTop > 0 && lastTop < 844, "the last document read is on screen");
 
+  // Labels are worked out again, because a day can end while the page is kept.
+  await page.evaluate(() => {
+    const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
+
+    window.Date = class extends Date {
+      constructor(...values) {
+        super(...(values.length > 0 ? values : [tomorrow]));
+      }
+    };
+  });
   await openFrom("Plan 12");
-  await publish("Arrived meanwhile");
   await backLink.click();
-  await title("Arrived meanwhile").waitFor();
-  assert.equal(await isKept(), false);
+  await page.waitForFunction(() => document.querySelector(".doc__day").textContent === "Yesterday");
+  assert.equal(await isKept(), true, "the link on the next day");
+
+  for (const goBack of [() => backLink.click(), () => page.goBack({ waitUntil: "commit" })]) {
+    await page.locator(".doc__earlier").click();
+    await openFrom("Plan 3");
+    const arrival = `Arrived ${await page.evaluate(() => crypto.randomUUID())}`;
+    await publish(arrival);
+    await goBack();
+    await title(arrival).waitFor();
+    assert.equal(await isKept(), false);
+    await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
+    const { y } = await title("Plan 3").boundingBox();
+    assert.ok(Math.abs(y - 400) < 2, `Plan 3 returned to 400 after the reload, not ${y}`);
+  }
 });
 
 test("a long library loads only the previews near the screen", { timeout: 60_000 }, async (t) => {

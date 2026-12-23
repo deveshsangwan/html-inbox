@@ -33,17 +33,24 @@ function animate(duration, update) {
 }
 
 function onceVisible(element, threshold, callback) {
+  // On a short screen a tall element can never show the whole share asked for.
+  const isShown = ({ boundingClientRect, intersectionRect }) => {
+    const needed = Math.min(boundingClientRect.height * threshold, window.innerHeight * 0.8);
+
+    return intersectionRect.height > 0 && intersectionRect.height >= needed;
+  };
+  const steps = Array.from({ length: 21 }, (_, index) => (threshold * index) / 20);
+
   const observer = new IntersectionObserver(
     (entries) => {
-      // The first report can come from an element that is barely in view.
-      if (!entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= threshold)) {
+      if (!entries.some(isShown)) {
         return;
       }
 
       observer.disconnect();
       callback();
     },
-    { threshold },
+    { threshold: steps },
   );
   observer.observe(element);
 

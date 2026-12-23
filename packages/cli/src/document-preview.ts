@@ -48,7 +48,8 @@ export function createDocumentPreview(originalBytes: Buffer): Buffer {
 function findDoctypeEnd(bytes: Buffer): number {
   // Latin-1 keeps one character per byte, so match positions are byte offsets.
   const text = bytes.toString("latin1");
-  const spaceOrComment = /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>/y;
+  // Browsers also read "<?...>" and unknown "<!...>" declarations as comments.
+  const spaceOrComment = /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>|<!(?!--|doctype)[^>]*>/iy;
   const doctype = /<!doctype[^>]*>/iy;
   let position = text.startsWith("\u00ef\u00bb\u00bf") ? 3 : 0;
   spaceOrComment.lastIndex = position;

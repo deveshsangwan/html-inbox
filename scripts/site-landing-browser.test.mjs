@@ -65,6 +65,19 @@ test("small screens and reduced motion give every step its own picture", { timeo
   assert.deepEqual(errors, []);
 });
 
+test("a short screen still plays scenes taller than itself", { timeout: 30_000 }, async (t) => {
+  const { page, errors } = await openLanding(t, { viewport: { width: 600, height: 240 } });
+  const scene = page.locator(".scene").nth(1);
+  assert.ok((await scene.boundingBox()).height * 0.45 > 240, "the scene cannot show 45% of itself");
+
+  await scene.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
+  await page.waitForFunction(() => document.querySelectorAll("[data-scene-count]")[1].textContent === "15 documents");
+
+  await page.locator("[data-arena]").evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
+  await page.waitForFunction(() => document.querySelector("[data-escape-result]").textContent.startsWith("Stopped"));
+  assert.deepEqual(errors, []);
+});
+
 test("the install link reaches both commands, also without scripts", { timeout: 30_000 }, async (t) => {
   for (const javaScriptEnabled of [true, false]) {
     const { page } = await openLanding(t, { javaScriptEnabled }, `${landingPage}#install`);

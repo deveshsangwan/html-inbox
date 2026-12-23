@@ -37,6 +37,8 @@ test("the preview script follows the doctype and never lands inside a comment", 
   for (const [before, after] of [
     ["<!DOCTYPE html>", "<html><body>Report</body></html><!--"],
     ["\ufeff\n<!-- saved -- page --><!--> <!doctype html>", "<html></html>"],
+    ["<!report><!doctype html>", "<html></html>"],
+    ["", "<!report"],
     ["<!-- no doctype -->", "<html></html>"],
     ["", "<html><!-- é --></html>"],
     ["", "<!-- never closed <!doctype html><html></html>"],
