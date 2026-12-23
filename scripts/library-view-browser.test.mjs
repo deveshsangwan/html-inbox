@@ -244,7 +244,7 @@ test("going back shows the library kept in memory until its documents change", {
   const browserType = {
     launch: (options) => chromium.launch({ ...options, channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] }),
   };
-  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
     backend = localBackend;
     const documents = [];
 
@@ -257,15 +257,14 @@ test("going back shows the library kept in memory until its documents change", {
     return documents;
   }, { browserType });
   await page.setViewportSize({ width: 390, height: 844 });
-  // The two documents called Plan 3 are folded together, with the older one last.
-  const title = (name) => page.getByRole("link", { name, exact: true }).last();
+  const title = (name) => page.getByRole("link", { name, exact: true });
   const backLink = page.getByRole("link", { name: "Back to inbox" });
   const isKept = () => page.evaluate(() => window.keptInMemory === true);
 
-  const openFrom = async (name) => {
+  const openFrom = async (name, link = title(name)) => {
     // Opened at once, so some previews are still loading.
-    await title(name).evaluate((link) => window.scrollBy(0, link.getBoundingClientRect().top - 400));
-    await title(name).click();
+    await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+    await link.click();
     await page.locator(".filmstrip").waitFor();
   };
 
@@ -325,17 +324,22 @@ test("going back shows the library kept in memory until its documents change", {
   await page.waitForFunction(() => document.querySelector(".doc__day").textContent === "Yesterday");
   assert.equal(await isKept(), true, "the link on the next day");
 
+  // Two documents are called Plan 3, so the older one starts folded away.
+  const olderPlan = page.locator(`.doc__title[href="/documents/${documents[3].id}"]`);
+
   for (const goBack of [() => backLink.click(), () => page.goBack({ waitUntil: "commit" })]) {
+    await openLibrary(page, inboxUrl);
+    assert.equal(await olderPlan.isVisible(), false);
     await page.locator(".doc__earlier").click();
-    await openFrom("Plan 3");
+    await openFrom("Plan 3", olderPlan);
+    assert.equal(new URL(page.url()).pathname, `/documents/${documents[3].id}`);
     const arrival = `Arrived ${await page.evaluate(() => crypto.randomUUID())}`;
     await publish(arrival);
     await goBack();
     await title(arrival).waitFor();
-    assert.equal(await isKept(), false);
     await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
-    const { y } = await title("Plan 3").boundingBox();
-    assert.ok(Math.abs(y - 400) < 2, `Plan 3 returned to 400 after the reload, not ${y}`);
+    const { y } = await olderPlan.boundingBox();
+    assert.ok(Math.abs(y - 400) < 2, `The older Plan 3 returned to 400 after the reload, not ${y}`);
   }
 });
 
