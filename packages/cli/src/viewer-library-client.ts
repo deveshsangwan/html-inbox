@@ -7,10 +7,12 @@ export function initializeLibraryView(): void {
   const openedListKey = "html-inbox-opened-list";
   const openedFromKey = "html-inbox-opened-from";
   const returnFromKey = "html-inbox-return-from";
+  const leftFromKey = "html-inbox-left-from";
   const sizes = ["list", "small", "medium", "large"];
   const sizeLabels = ["List", "Small previews", "Medium previews", "Large previews"];
   const maximumLoadingPreviews = 4;
   const previewWidth = 960;
+  const settlingTime = 500;
 
   const readStorage = (key: string) => {
     try {
@@ -597,6 +599,35 @@ export function initializeLibraryView(): void {
       : undefined;
   }
 
+  // The reader can scroll on after coming back, so the place saved on opening a
+  // document is not always the place the library was left at.
+  function rememberLeaving(findRow: (key: string) => HTMLElement | undefined) {
+    const place = readHistoryPlace();
+    const row = place && findRow(place.key);
+
+    try {
+      if (row && row.getClientRects().length > 0) {
+        window.sessionStorage.setItem(leftFromKey, JSON.stringify({ place, top: row.getBoundingClientRect().top }));
+      } else {
+        window.sessionStorage.removeItem(leftFromKey);
+      }
+    } catch {}
+  }
+
+  function readLeavingTop(historyPlace: { key: string }) {
+    try {
+      const saved: unknown = JSON.parse(window.sessionStorage.getItem(leftFromKey) ?? "null");
+
+      if (typeof saved !== "object" || saved === null || !("place" in saved) || !("top" in saved)) {
+        return;
+      }
+
+      const isSameVisit = JSON.stringify(parseOpenedFrom(saved.place)) === JSON.stringify(historyPlace);
+
+      return isSameVisit && typeof saved.top === "number" ? saved.top : undefined;
+    } catch {}
+  }
+
   function rememberPlace(lastKey: string | null) {
     const place = readHistoryPlace();
 
@@ -627,16 +658,30 @@ export function initializeLibraryView(): void {
         lastRow?.scrollIntoView({ block: "nearest" });
       };
 
-      align();
+      let alignedAt = 0;
+      const hold = () => {
+        align();
+        alignedAt = window.scrollY;
+      };
 
-      // The stylesheet can still be on its way, and titles can wrap differently once
-      // the typeface arrives. Browsers may also scroll meanwhile, so only the
-      // reader's own input cancels the correction.
+      hold();
+
+      // The stylesheet can still be on its way, titles can wrap differently once the
+      // typeface arrives, and browsers apply an offset of their own. Only the
+      // reader's input or a settled page ends the correction.
       const input = new AbortController();
       const inputTypes = ["pointerdown", "touchstart", "wheel", "keydown"];
       inputTypes.forEach((type) => {
         window.addEventListener(type, () => input.abort(), { passive: true, signal: input.signal });
       });
+      window.addEventListener("scroll", () => {
+        if (Math.abs(window.scrollY - alignedAt) >= 1) {
+          hold();
+        }
+      }, { signal: input.signal });
+      const layout = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(hold);
+      layout?.observe(document.body);
+      input.signal.addEventListener("abort", () => layout?.disconnect());
       const loaded = new Promise<void>((resolve) => {
         if (document.readyState === "complete") {
           resolve();
@@ -646,8 +691,8 @@ export function initializeLibraryView(): void {
       });
       void loaded.then(() => document.fonts.ready).then(() => {
         if (!input.signal.aborted) {
-          align();
-          input.abort();
+          hold();
+          window.setTimeout(() => input.abort(), settlingTime);
         }
 
         // Sooner, and the browser still applies its own offset for this load.
@@ -684,6 +729,8 @@ export function initializeLibraryView(): void {
       void reloadIfChanged(rows, lastKey);
     });
 
+    window.addEventListener("pagehide", () => rememberLeaving(findRow));
+
     const returnedFrom = takeReturnedFrom();
     const openedFrom = readOpenedFrom();
     const [navigation] = window.performance.getEntriesByType("navigation");
@@ -704,6 +751,15 @@ export function initializeLibraryView(): void {
     const historyPlace = readHistoryPlace();
 
     if (!isHistoryNavigation || !historyPlace) {
+      return;
+    }
+
+    const leavingTop = readLeavingTop(historyPlace);
+
+    if (leavingTop !== undefined) {
+      window.history.scrollRestoration = "manual";
+      showRow({ ...historyPlace, top: leavingTop });
+
       return;
     }
 

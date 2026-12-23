@@ -237,6 +237,57 @@ for (const mode of ["local", "static"]) {
   });
 }
 
+test("a return holds its place while the page settles and gives way to the reader", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", async (backend) => {
+    const documents = [];
+
+    for (let index = 0; index < 24; index += 1) {
+      documents.push(await publishBrowserDocument(backend, `Plan ${index}`, "page.html", "<!doctype html><html><body>Page</body></html>"));
+    }
+
+    return documents;
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Stands in for a late typeface and a browser that restores its own offset late.
+  await page.addInitScript(() => window.addEventListener("load", () => window.setTimeout(() => {
+    const list = document.querySelector(".document-list");
+
+    if (list) {
+      list.style.marginTop = "60px";
+      window.setTimeout(() => window.scrollBy(0, -200), 50);
+      window.setTimeout(() => {
+        window.isSettled = true;
+      }, 200);
+    }
+  }, 50)));
+  const link = page.getByRole("link", { name: "Plan 6", exact: true });
+  const settle = () => page.waitForFunction(() => window.isSettled);
+  const top = async () => (await link.boundingBox()).y;
+
+  await openLibrary(page, inboxUrl);
+  await settle();
+  await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+  let place = await top();
+  await link.click();
+
+  // The second return comes back to where the reader had scrolled on to.
+  for (const goBack of [() => page.getByRole("link", { name: "Back to inbox" }).click(), () => page.goBack()]) {
+    await page.locator(".filmstrip").waitFor();
+    await goBack();
+    await settle();
+    assert.ok(Math.abs(await top() - place) < 2, `Plan 6 returned to ${await top()}, not ${place}`);
+
+    place -= 150;
+    await page.mouse.wheel(0, 150);
+    await page.waitForFunction((expected) => {
+      const row = Array.from(document.querySelectorAll(".doc__title")).find((title) => title.textContent === "Plan 6");
+
+      return Math.abs(row.getBoundingClientRect().top - expected) < 2;
+    }, place);
+    await page.goForward();
+  }
+});
+
 test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {
   let backend;
   const publish = (title) => publishBrowserDocument(backend, title, "page.html", "<!doctype html><html><body>Page</body></html>");
