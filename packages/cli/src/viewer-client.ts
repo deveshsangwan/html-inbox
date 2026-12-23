@@ -335,10 +335,9 @@ export function initializeViewer(): void {
 
       event.preventDefault();
       input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
 
-      if (isStatic) {
-        searchForm.requestSubmit();
-      } else if (input.defaultValue) {
+      if (!isStatic && input.defaultValue) {
         // Use the same inbox and focus destination as the visible Clear link.
         searchForm.querySelector<HTMLAnchorElement>(".search__clear")?.click();
       }

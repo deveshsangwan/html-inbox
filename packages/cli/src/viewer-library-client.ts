@@ -154,7 +154,11 @@ export function initializeLibraryView(): void {
     summary.querySelector("button")?.addEventListener("click", () => {
       writeStorage(readKey, JSON.stringify([...new Set([...(readDocumentKeys() ?? []), ...listedKeys])]));
       refreshUnread();
-      document.querySelector<HTMLElement>(".doc__title")?.focus({ preventScroll: true });
+
+      const visibleTitle = Array.from(document.querySelectorAll<HTMLElement>(".doc__title"))
+        .find((title) => title.getClientRects().length > 0);
+      const focusTarget = visibleTitle ?? document.querySelector<HTMLElement>("#document-search");
+      focusTarget?.focus({ preventScroll: true });
     });
     window.addEventListener("pageshow", (event) => {
       // Going back can restore a listing from before a document was opened.
@@ -754,16 +758,15 @@ export function initializeLibraryView(): void {
       return;
     }
 
+    const openedRow = findRow(historyPlace.key);
     const leavingTop = readLeavingTop(historyPlace);
 
-    if (leavingTop !== undefined) {
+    if (openedRow && leavingTop !== undefined) {
       window.history.scrollRestoration = "manual";
       showRow({ ...historyPlace, top: leavingTop });
 
       return;
     }
-
-    const openedRow = findRow(historyPlace.key);
 
     if (openedRow) {
       reveal(openedRow);

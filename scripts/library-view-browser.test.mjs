@@ -125,6 +125,28 @@ test("only documents that arrive after the first visit are marked new", { timeou
   assert.equal(await page.locator(".doc__new").count(), 0);
 });
 
+test("marking all as seen moves focus to something the search still shows", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "static", publishRepeatedReports);
+  const search = page.getByRole("searchbox", { name: "Search documents" });
+  await openLibrary(page, inboxUrl);
+  const firstTitle = await page.locator(".doc__title").first().textContent();
+  const otherTitle = firstTitle === "Release notes" ? "Status report" : "Release notes";
+
+  for (const [query, expected] of [[otherTitle, otherTitle], ["missing", null]]) {
+    await page.evaluate((key) => {
+      localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).slice(0, 1)));
+    }, readKey);
+    await openLibrary(page, `${inboxUrl}?q=${encodeURIComponent(query)}`);
+    await page.getByRole("button", { name: "Mark all as seen" }).click();
+
+    if (expected) {
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), expected);
+    } else {
+      assert.equal(await search.evaluate((input) => input === document.activeElement), true);
+    }
+  }
+});
+
 test("the reader offers the documents around the one opened from the library", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl, documents } = await createBrowserFixture(t, "local", publishRepeatedReports);
   await page.goto(`${inboxUrl}documents/${documents[0].id}`);
@@ -309,6 +331,32 @@ test("a return holds its place while the page settles and gives way to the reade
     }, place);
     await page.goForward();
   }
+});
+
+test("going back to a deleted document keeps the browser's own place", { timeout: 30_000 }, async (t) => {
+  let backend;
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+    const documents = [];
+
+    for (let index = 0; index < 24; index += 1) {
+      documents.push(await publishBrowserDocument(backend, `Plan ${index}`, "page.html", "<!doctype html><html><body>Page</body></html>"));
+    }
+
+    return documents;
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLibrary(page, inboxUrl);
+  const link = page.getByRole("link", { name: "Plan 6", exact: true });
+  await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+  await link.click();
+  await page.locator(".filmstrip").waitFor();
+
+  await backend.deleteDocument(documents[6].id);
+  await page.goBack();
+  await page.locator(".document-list").waitFor();
+  assert.equal(await link.count(), 0);
+  await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 5_000 });
 });
 
 test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {

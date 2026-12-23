@@ -70,7 +70,7 @@ export const VIEWER_STYLES = `
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { min-height: 100%; background: var(--canvas); scroll-padding-block-start: var(--library-bar-height, 4.5rem); }
+html { min-height: 100%; background: var(--canvas); scroll-padding-block-start: var(--library-bar-height, var(--library-bar-fallback, 4.5rem)); }
 body {
   min-height: 100dvh;
   margin: 0;
@@ -618,6 +618,8 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
     flex-wrap: wrap;
     & .library__heading, & .inbox-links { flex: 1 0 calc(100% + 0.5rem); max-width: none; }
   }
+  /* The names and the search share the bar on two rows, and only a script can measure it. */
+  html:has(#document-search:is(:focus, :not(:placeholder-shown))) { --library-bar-fallback: 6.25rem; }
 }
 @media (max-width: 42rem) {
   .library { width: calc(100% - 1.5rem); }

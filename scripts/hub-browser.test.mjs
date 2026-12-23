@@ -123,6 +123,18 @@ test("a hub page restored from memory drops an unsent search", { timeout: 30_000
   assert.match(await inboxLink(page, "office").getAttribute("href"), /q=report/);
 });
 
+test("clearing a draft with Escape also takes it out of the inbox links", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createFilterFixture(t);
+  await page.goto(origin);
+  const search = page.getByRole("searchbox");
+
+  await search.fill("draft");
+  assert.match(await inboxLink(page, "office").getAttribute("href"), /q=draft/);
+  await search.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  assert.doesNotMatch(await inboxLink(page, "office").getAttribute("href"), /q=/);
+});
+
 test("pressing a control during an empty search lands on it", { timeout: 30_000 }, async (t) => {
   const { page, origin } = await createFilterFixture(t);
 
@@ -181,9 +193,10 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
   const { page, origin } = await createFilterFixture(t, { javaScriptEnabled: false });
   const links = page.locator(".doc__title");
 
-  for (const width of [320, 390, 685]) {
+  // A search moves the inbox names to a row of their own, which makes the header taller.
+  for (const [width, query] of [320, 390, 685, 900].flatMap((size) => [[size, ""], [size, "?q=report"]])) {
     await page.setViewportSize({ width, height: 420 });
-    await page.goto(origin);
+    await page.goto(`${origin}/${query}`);
     assert.equal(await page.locator(".library__controls > :visible").count(), 0);
     // Three compact rows fit on the screen, so extend the page to make it scroll.
     await page.locator(".document-list").evaluate((list) => {
@@ -198,9 +211,11 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
       header: document.querySelector(".library__bar").getBoundingClientRect().height,
     }));
     assert(layout.scrollY > 0, "The fixture must scroll beneath the sticky bar");
-    assert(layout.padding >= layout.header, `Sticky header exceeds scroll padding at ${width}px`);
+    assert(layout.padding >= layout.header, `Sticky header exceeds scroll padding at ${width}px ${query}: ${layout.header} over ${layout.padding}`);
 
-    for (let index = 0; index < 4; index += 1) {
+    const stepsToFirst = (await links.count() - 1) * 2;
+
+    for (let index = 0; index < stepsToFirst; index += 1) {
       await page.keyboard.press("Shift+Tab");
       const visible = await page.evaluate(() => {
         const focused = document.activeElement.getBoundingClientRect();
