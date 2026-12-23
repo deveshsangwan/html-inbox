@@ -409,7 +409,7 @@ test("hub deletion keeps colliding IDs in their own inbox and preserves list fil
   await page.getByRole("link", { name: /^home report/ }).click();
   await openReaderDeletion(page);
   await confirmDeletion(page, listUrl);
-  assert.equal(await page.getByRole("combobox", { name: "Inbox", exact: true }).inputValue(), "home");
+  assert.equal(await page.locator(".inbox-link[aria-current] .inbox-link__name").textContent(), "home");
   assert.equal(await page.getByRole("searchbox", { name: "Search documents" }).inputValue(), "report");
   assert.equal(await page.locator(".doc").count(), 0);
   assert.equal(await backends.home.getDocumentMetadata("same-id"), null);

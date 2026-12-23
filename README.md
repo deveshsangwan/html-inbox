@@ -170,7 +170,7 @@ Copy text comes from the saved HTML, so scripted changes, edited form values, an
 
 If text stays fully selected after **Select all**, close and reopen the dialog before selecting a smaller portion.
 
-Appearance defaults to **System**, with **Light** and **Dark** overrides in the reader. The selected appearance applies to the inbox, frame, and documents that support it. Browser choices persist on that origin and device; they do not write to the CLI's preferences or sync across devices. Selecting System follows the reader's OS.
+Appearance defaults to **System**, with **Light** and **Dark** overrides in the reader. The selected appearance applies to the inbox, frame, and documents that support it. Browser choices persist on that origin and device; they do not write to the CLI's preferences or sync across devices. Selecting System follows the reader's OS. The inbox page has a light and dark switch, and switching to the look the device already uses returns to System.
 
 Set the initial appearance for readers without a browser override:
 

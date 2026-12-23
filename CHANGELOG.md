@@ -4,6 +4,7 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
+- Replace the library's toolbar. The inbox names are now the heading, each with its number of documents, in place of the inbox dropdown. Search opens in the heading's place. A light and dark switch replaces the Appearance menu on this page and sits beside the size slider. Switching to the look the device already uses returns to System.
 - Move both skills' npm fallback from 0.5.0 to 0.7.1, so agents without an installed CLI get the current design and, on Linux and macOS, managed sync. A viewer already running from the 0.5.0 fallback keeps the old design until it is restarted.
 
 ## 0.7.1 - 2026-12-23

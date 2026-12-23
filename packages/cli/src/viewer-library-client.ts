@@ -152,7 +152,7 @@ export function initializeLibraryView(): void {
     summary.querySelector("button")?.addEventListener("click", () => {
       writeStorage(readKey, JSON.stringify([...new Set([...(readDocumentKeys() ?? []), ...listedKeys])]));
       refreshUnread();
-      document.querySelector<HTMLInputElement>("#document-search")?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>(".doc__title")?.focus({ preventScroll: true });
     });
     window.addEventListener("pageshow", (event) => {
       // Going back can restore a listing from before a document was opened.

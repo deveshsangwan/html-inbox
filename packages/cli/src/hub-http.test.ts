@@ -38,7 +38,7 @@ test("hub reads stopped viewers, namespaces colliding IDs, and preserves origina
   const indexHtml = await index.text();
   assert.match(indexHtml, /<h1 class="library__title">My reports &#60;local&#62;<\/h1>/);
   assert.match(indexHtml, /2 documents/);
-  assert.match(indexHtml, /All selected inboxes/);
+  assert.match(indexHtml, /aria-current="page"><span class="inbox-link__name">Everything<\/span> <span class="inbox-link__count">2</);
 
   for (const source of [work, personal]) {
     const documentPath = `/sources/${source.config.name}/documents/${source.metadata.id}`;
@@ -65,7 +65,7 @@ test("hub reads stopped viewers, namespaces colliding IDs, and preserves origina
 
   const workOnly = await (await fetch(`${baseUrl}/?inbox=work_notes&q=report`)).text();
   assert.match(workOnly, /1 of 1 documents/);
-  assert.match(workOnly, /value="work_notes" selected/);
+  assert.match(workOnly, /href="\/\?inbox=work_notes&#38;q=report" aria-current="page"/);
   assert.match(workOnly, /href="\/\?inbox=work_notes#document-search">Clear/);
   assert.equal(workOnly.includes("Personal chart"), false);
   const combinedSearch = await (await fetch(`${baseUrl}/?q=chart`)).text();
@@ -327,7 +327,7 @@ test("standalone label is optional and preserves legacy URLs and static export r
   assert.match(legacy, /library__title">Inbox<\/h1>/);
   assert.match(legacy, /href="\/documents\/shared-id"/);
   assert.equal(legacy.includes("inbox-badge"), false);
-  assert.equal(legacy.includes("inbox-filter"), false);
+  assert.equal(legacy.includes("inbox-links"), false);
   const exported = renderIndex([source.metadata], "", { basePath: "/i/capability", clientSearch: true });
   assert.match(exported, /href="\/i\/capability\/documents\/shared-id\/"/);
   assert.match(exported, /data-client-search/);

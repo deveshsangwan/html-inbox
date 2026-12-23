@@ -32,9 +32,10 @@ export function initializeViewer(): void {
     }
   };
 
+  const readDeviceTheme = () => media.matches ? "dark" : "light";
+
   const applyMode = (mode: string) => {
-    const resolved =
-      mode === "system" ? (media.matches ? "dark" : "light") : mode;
+    const resolved = mode === "system" ? readDeviceTheme() : mode;
     root.dataset.theme = resolved;
     root.style.colorScheme = resolved;
 
@@ -43,11 +44,24 @@ export function initializeViewer(): void {
       .forEach((option) => {
         option.checked = option.value === mode;
       });
+    document
+      .querySelector("[data-theme-switch]")
+      ?.setAttribute("aria-checked", String(resolved === "dark"));
     notifyDocument();
   };
 
   let mode = readMode();
   applyMode(mode);
+
+  const chooseMode = (chosen: string) => {
+    mode = chosen;
+
+    try {
+      window.localStorage.setItem(storageKey, mode);
+    } catch {}
+
+    applyMode(mode);
+  };
 
   const initialize = () => {
     document
@@ -55,19 +69,24 @@ export function initializeViewer(): void {
       .forEach((option) => {
         option.checked = option.value === mode;
         option.addEventListener("change", () => {
-          if (!option.checked || !modes.has(option.value)) {
-            return;
+          if (option.checked && modes.has(option.value)) {
+            chooseMode(option.value);
           }
-
-          mode = option.value;
-
-          try {
-            window.localStorage.setItem(storageKey, mode);
-          } catch {}
-
-          applyMode(mode);
         });
       });
+
+    const themeSwitch = document.querySelector<HTMLButtonElement>("[data-theme-switch]");
+
+    if (themeSwitch) {
+      themeSwitch.setAttribute("aria-checked", String(root.dataset.theme === "dark"));
+      themeSwitch.hidden = false;
+      themeSwitch.addEventListener("click", () => {
+        const theme = root.dataset.theme === "dark" ? "light" : "dark";
+
+        // Two positions cannot show System, so the one that matches the device follows it.
+        chooseMode(theme === readDeviceTheme() ? "system" : theme);
+      });
+    }
 
     const frame = document.querySelector("[data-document-frame]");
 
@@ -178,15 +197,39 @@ export function initializeViewer(): void {
 
   function initializeLibrary(input: HTMLInputElement, searchForm: HTMLFormElement) {
     const libraryBar = document.querySelector(".library__bar");
-    const appearance = libraryBar?.querySelector<HTMLDetailsElement>("[data-viewer-menu]");
+    const inboxLinks = libraryBar?.querySelector<HTMLElement>(".inbox-links");
+    const currentInbox = inboxLinks?.querySelector<HTMLElement>("[aria-current]");
 
-    if (appearance) {
-      appearance.hidden = false;
+    if (inboxLinks && currentInbox) {
+      inboxLinks.scrollLeft = currentInbox.offsetLeft - inboxLinks.offsetLeft - (inboxLinks.clientWidth - currentInbox.clientWidth) / 2;
     }
+
+    // Losing focus closes an empty search and moves the page, so a press keeps the
+    // focus until its click has landed.
+    const isEmptySearchOpen = () => document.activeElement === input && !input.value;
+
+    document.addEventListener("mousedown", (event) => {
+      if (isEmptySearchOpen() && !(event.target instanceof HTMLInputElement)) {
+        event.preventDefault();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (!isEmptySearchOpen() || !(event.target instanceof Element) || event.target instanceof HTMLInputElement) {
+        return;
+      }
+
+      const control = event.target.closest<HTMLElement>("a, button, summary");
+
+      if (control) {
+        control.focus({ preventScroll: true });
+      } else {
+        input.blur();
+      }
+    });
 
     if (libraryBar && typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
-        const padding = libraryBar.getBoundingClientRect().height + 8;
+        const padding = libraryBar.getBoundingClientRect().height + 12;
         root.style.setProperty("--library-bar-height", `${padding}px`);
       }).observe(libraryBar);
     }
@@ -285,6 +328,8 @@ export function initializeViewer(): void {
       }
 
       if (!input.value && !input.defaultValue) {
+        input.blur();
+
         return;
       }
 
@@ -299,29 +344,28 @@ export function initializeViewer(): void {
       }
     });
 
-    const inboxFilter = document.querySelector("#inbox-filter");
-
-    if (inboxFilter instanceof HTMLSelectElement) {
-      inboxFilter.addEventListener("change", () => {
-        const originalAction = searchForm.action;
-        const action = new URL(originalAction);
-        action.hash = inboxFilter.id;
-        searchForm.action = action.href;
-
-        try {
-          searchForm.requestSubmit();
-        } finally {
-          // History navigation can restore this same form for the next search.
-          searchForm.action = originalAction;
-        }
-      });
-    }
-
     if (!isStatic) {
+      const inboxLinks = document.querySelectorAll<HTMLAnchorElement>(".inbox-link");
+      const carryQuery = () => {
+        inboxLinks.forEach((link) => {
+          const url = new URL(link.href);
+          const query = input.value.trim();
+
+          if (query) {
+            url.searchParams.set("q", query);
+          } else {
+            url.searchParams.delete("q");
+          }
+
+          link.href = url.href;
+        });
+      };
+      input.addEventListener("input", carryQuery);
       window.addEventListener("pageshow", (event) => {
-        // A cached form can still contain the choices that led to the next page.
+        // A cached form can still contain the search that led to the next page.
         if (event.persisted) {
           searchForm.reset();
+          carryQuery();
         }
       });
     } else {

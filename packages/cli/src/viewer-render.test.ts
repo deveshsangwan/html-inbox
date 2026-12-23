@@ -100,12 +100,12 @@ test("formatters are lazy and bounded to one per render, including filtered and 
 
   assert.deepEqual({
     emptyTitle: selectedEmpty.match(/<h2 id="empty-title">(.*?)<\/h2>/)?.[1],
-    filterDescription: selectedEmpty.match(/<select id="inbox-filter"[^>]*\saria-describedby="(.*?)"/)?.[1],
+    searchDescription: selectedEmpty.match(/<input id="document-search"[^>]*\saria-describedby="(.*?)"/)?.[1],
     unavailableTitle: selectedUnavailable.match(/<h2 id="empty-title">(.*?)<\/h2>/)?.[1],
     constructions,
   }, {
     emptyTitle: escapeHtml(`No documents in ${selectedName}.`),
-    filterDescription: "inbox-filter-help document-count empty-title",
+    searchDescription: "document-count empty-title",
     unavailableTitle: "No readable documents",
     constructions: 0,
   });

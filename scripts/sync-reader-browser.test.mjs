@@ -288,6 +288,22 @@ async function assertRendererEscaped(page) {
 }
 
 async function chooseAppearance(page, appearance) {
+  const themeSwitch = page.getByRole("switch", { name: "Dark appearance" });
+
+  if (await themeSwitch.count() > 0) {
+    const deviceTheme = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "Dark" : "Light");
+
+    if (appearance === "System") {
+      // Switching back to the device's own theme clears an explicit choice.
+      await themeSwitch.setChecked(deviceTheme === "Light");
+      await themeSwitch.setChecked(deviceTheme === "Dark");
+    } else {
+      await themeSwitch.setChecked(appearance === "Dark");
+    }
+
+    return;
+  }
+
   const menu = page.locator("details[data-viewer-menu]");
   await menu.locator("summary").click();
   await page.getByRole("radio", { name: appearance, exact: true }).check();

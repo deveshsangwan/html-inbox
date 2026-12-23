@@ -264,8 +264,11 @@ test("going back shows the library kept in memory until its documents change", {
   const openFrom = async (name, link = title(name)) => {
     // Opened at once, so some previews are still loading.
     await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+    const { y } = await link.boundingBox();
     await link.click();
     await page.locator(".filmstrip").waitFor();
+
+    return y;
   };
 
   await openLibrary(page, inboxUrl);
@@ -331,7 +334,7 @@ test("going back shows the library kept in memory until its documents change", {
     await openLibrary(page, inboxUrl);
     assert.equal(await olderPlan.isVisible(), false);
     await page.locator(".doc__earlier").click();
-    await openFrom("Plan 3", olderPlan);
+    const openedAt = await openFrom("Plan 3", olderPlan);
     assert.equal(new URL(page.url()).pathname, `/documents/${documents[3].id}`);
     const arrival = `Arrived ${await page.evaluate(() => crypto.randomUUID())}`;
     await publish(arrival);
@@ -339,7 +342,7 @@ test("going back shows the library kept in memory until its documents change", {
     await title(arrival).waitFor();
     await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
     const { y } = await olderPlan.boundingBox();
-    assert.ok(Math.abs(y - 400) < 2, `The older Plan 3 returned to 400 after the reload, not ${y}`);
+    assert.ok(Math.abs(y - openedAt) < 2, `The older Plan 3 returned to ${openedAt} after the reload, not ${y}`);
   }
 });
 
