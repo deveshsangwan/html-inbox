@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f8fafc" />
+    <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
       content="Start, reuse, inspect, and stop a background viewer, run foreground mode, and preserve inbox and exposure settings."
@@ -36,11 +36,9 @@
           <span>HTML Inbox</span>
         </a>
         <nav class="nav-links" aria-label="Main navigation">
-          <a href="index.html" aria-current="true">Docs</a>
+          <a href="index.html" aria-current="true">Documentation</a>
           <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
-          <a class="nav-cta" href="https://www.npmjs.com/package/html-inbox"
-            >npm package</a
-          >
+          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
           <button
             class="theme-toggle"
             type="button"
@@ -142,7 +140,6 @@
             </div>
           </nav>
         </details>
-        <p class="docs-eyebrow">HTML Inbox documentation</p>
         <h1>Run the live viewer</h1>
         <p class="docs-lead">
           The viewer serves the current local library and runs in the background
@@ -159,6 +156,40 @@
           before upgrading.
         </p>
 
+        <h2 id="library">Find a document by looking</h2>
+        <p>
+          The library shows a small preview of every document, newest first, with
+          a label where each day starts. Move the pointer down a preview to
+          scroll it. Select a preview or its title to open the document.
+        </p>
+        <p>
+          Drag <strong>Preview size</strong> to change how much you see. The
+          smallest setting is a list with titles, file names, types and dates.
+          Your browser remembers the size.
+        </p>
+        <ul>
+          <li>
+            A red outline and the word <strong>New</strong> mark documents that
+            arrived since you first opened this library and that you have not
+            opened yet. <strong>Mark all as seen</strong> clears them. This record
+            stays in your browser, so another device keeps its own.
+          </li>
+          <li>
+            Documents with the same title in the same inbox stack behind the
+            newest one. Select <strong>2 earlier</strong> to spread them out. A
+            search shows every match.
+          </li>
+          <li>
+            When you open a document from the library, a strip under it holds the
+            documents around it, with links to the previous and next one.
+          </li>
+        </ul>
+        <p>
+          Previews do not run a document's scripts or contact a CDN. A page drawn
+          by Tailwind, Mermaid or its own script can look plain or empty in the
+          library and still display correctly when you open it. Previews in a
+          static snapshot do not scroll under the pointer.
+        </p>
         <h2 id="reading">Read with more document space</h2>
         <p>
           Mobile and desktop use the same compact document toolbar. Back returns
@@ -170,7 +201,7 @@
         </p>
         <h2 id="delete">Delete one document</h2>
         <p>
-          Choose <strong>Delete</strong> from a live inbox list row's three-dot
+          Choose <strong>Delete</strong> from a live library entry's three-dot
           menu or the document options menu. The confirmation shows the title, filename,
           and inbox, explains permanent deletion, and defaults to Cancel.
           Confirming removes the stored document from its original inbox.
@@ -470,6 +501,7 @@ html-inbox viewer --loopback</code></pre>
         <nav aria-label="On this page">
           <p class="docs-toc-label">On this page</p>
           <ul>
+            <li><a href="#library">Find a document by looking</a></li>
             <li><a href="#reading">Read with more space</a></li>
             <li><a href="#copy">Copy text and code</a></li>
             <li><a href="#appearance">Choose appearance</a></li>
@@ -485,15 +517,11 @@ html-inbox viewer --loopback</code></pre>
     </div>
     <footer class="site-footer">
       <div class="shell footer-inner">
-        <span
-          >HTML Inbox ·
-          <a
-            href="https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE"
-            >MIT license</a
-          ></span
-        ><a href="https://github.com/deveshsangwan/html-inbox"
-          >Source on GitHub</a
-        >
+        <p>HTML Inbox is free, open source and MIT licensed.</p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/deveshsangwan/html-inbox">Source on GitHub</a>
+          <a href="https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE">License</a>
+        </nav>
       </div>
     </footer>
   </body>

@@ -119,7 +119,7 @@ function loadPage({
 test("system dark theme is applied before page controls are parsed", () => {
   const page = loadPage({ systemDark: true });
   assert.equal(page.root.dataset.theme, "dark");
-  assert.equal(page.metadata.get("content"), "#101827");
+  assert.equal(page.metadata.get("content"), "#22272b");
   assert.equal(page.button.hidden, true);
 
   page.ready();
@@ -161,7 +161,7 @@ test("both toggle directions persist across landing and documentation navigation
   guide.ready();
   guide.click();
   assert.equal(guide.root.dataset.theme, "light");
-  assert.equal(guide.metadata.get("content"), "#f8fafc");
+  assert.equal(guide.metadata.get("content"), "#e6ebee");
   assert.equal(guide.label.textContent, "Dark mode");
   assert.equal(
     loadPage({ storage, systemDark: true }).root.dataset.theme,

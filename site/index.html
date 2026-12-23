@@ -4,15 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f8fafc" />
+    <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Save generated HTML reports, notes and dashboards in one searchable library. Read locally, on your LAN or through Tailscale."
+      content="Keep generated HTML reports, notes and dashboards in one library on your machine, and find them by looking. Free and open source."
     />
-    <title>HTML Inbox | A home for the HTML you make</title>
+    <title>HTML Inbox | See every page your agents made</title>
     <script src="assets/theme.js"></script>
     <link rel="stylesheet" href="assets/site.css" />
+    <link rel="stylesheet" href="assets/landing.css" />
     <script src="assets/site.js" defer></script>
+    <script src="assets/landing.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -34,6 +36,7 @@
         <div class="nav-links">
           <a href="docs/">Documentation</a>
           <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
+          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
           <button
             class="theme-toggle"
             type="button"
@@ -64,453 +67,225 @@
     </header>
 
     <main id="main">
-      <section class="landing-hero shell" aria-labelledby="hero-title">
-        <div class="landing-hero-copy">
-          <h1 id="hero-title">A home for the HTML you make.</h1>
-          <p class="landing-lead">
-            Save generated reports, notes and dashboards in one searchable
-            library. Publish with your agent or from your terminal, then read it
-            in your browser.
+      <section class="hero shell" aria-labelledby="hero-title">
+        <h1 id="hero-title">Every page your agents made, laid out where you can see it.</h1>
+        <div>
+          <p>
+            HTML Inbox keeps generated reports, notes and dashboards in one
+            library on your machine. You find them by looking.
           </p>
-          <p class="landing-install-note">For your agent</p>
-          <div class="command landing-install">
-            <code id="skill-command">npx skills add deveshsangwan/html-inbox --skill html-inbox -g</code>
-            <button
-              class="copy-button"
-              type="button"
-              data-copy-target="skill-command"
-              data-copy-status="skill-status"
-              hidden
-            >
-              Copy command
-            </button>
-          </div>
-          <p class="copy-status" id="skill-status" aria-live="polite"></p>
-          <p class="landing-install-note">
-            Install agent instructions. The skill resolves the CLI on first use.
-            <a href="docs/agent-setup.html">Agent setup guide</a>
-          </p>
-          <p class="landing-install-note">For your terminal</p>
-          <div class="command landing-install">
-            <code id="install-command">npm install --global html-inbox</code>
-            <button
-              class="copy-button"
-              type="button"
-              data-copy-target="install-command"
-              data-copy-status="install-status"
-              hidden
-            >
-              Copy command
-            </button>
-          </div>
-          <p class="copy-status" id="install-status" aria-live="polite"></p>
-          <p class="landing-install-note">
-            Skill installer: Node.js 22.20.0 or newer. CLI: Node.js 20 or newer.
-            Both need npm.
-          </p>
-          <div class="landing-hero-links">
-            <a class="button" href="docs/">Publish your first document</a>
-            <a class="landing-text-link" href="#example"
-              >Try the example inbox</a
-            >
-          </div>
-        </div>
-
-        <div
-          class="landing-example"
-          id="example"
-          aria-labelledby="example-title"
-        >
-          <div class="landing-example-top">
-            <h2 id="example-title">Example inbox</h2>
-            <span class="landing-example-note">Fictional documents</span>
-          </div>
-          <div class="landing-example-library">
-            <div class="landing-example-bar">
-              <h3>Inbox</h3>
-              <p id="example-count" aria-live="polite">3 documents</p>
+          <div>
+            <div class="command">
+              <code id="skill-command">npx skills add deveshsangwan/html-inbox --skill html-inbox -g</code>
+              <button class="copy-button" type="button" data-copy-target="skill-command" data-copy-status="skill-status" hidden>Copy</button>
             </div>
-            <div class="landing-example-search" data-demo-search hidden>
-              <label class="visually-hidden" for="example-search"
-                >Search example documents by title, type or file</label
-              >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 18 18"
-                fill="none"
-                aria-hidden="true"
-              >
-                <circle
-                  cx="7.5"
-                  cy="7.5"
-                  r="4.5"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                />
-                <path
-                  d="m11 11 4 4"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                />
-              </svg>
-              <input
-                id="example-search"
-                type="search"
-                placeholder="Search title, type or file"
-                maxlength="200"
-                autocomplete="off"
-              />
-            </div>
-            <ol class="landing-example-list" aria-label="Example documents">
-              <li
-                data-demo-search-text="sveltekit migration report report report.html"
-              >
-                <a href="#demo-report" data-demo-document="demo-report">
-                  <span class="landing-document-title"
-                    >SvelteKit migration report</span
-                  >
-                  <span class="landing-document-source">report.html</span>
-                  <span class="landing-document-type">report</span>
-                </a>
-              </li>
-              <li
-                data-demo-search-text="support queue dashboard dashboard dashboard.html"
-              >
-                <a href="#demo-dashboard" data-demo-document="demo-dashboard">
-                  <span class="landing-document-title"
-                    >Support queue dashboard</span
-                  >
-                  <span class="landing-document-source">dashboard.html</span>
-                  <span class="landing-document-type">dashboard</span>
-                </a>
-              </li>
-              <li data-demo-search-text="rollout notes note notes.html">
-                <a href="#demo-note" data-demo-document="demo-note">
-                  <span class="landing-document-title">Rollout notes</span>
-                  <span class="landing-document-source">notes.html</span>
-                  <span class="landing-document-type">note</span>
-                </a>
-              </li>
-            </ol>
-            <p class="landing-example-empty" data-demo-empty hidden>
-              No matching documents. Try a title, type or file name.
-            </p>
+            <p class="copy-status" id="skill-status" aria-live="polite"></p>
           </div>
-          <div class="landing-example-previews">
-            <details
-              class="landing-preview"
-              id="demo-report"
-              data-demo-panel
-              open
-            >
-              <summary>SvelteKit migration report</summary>
-              <div class="landing-preview-content">
-                <p class="landing-preview-byline">
-                  Platform team / Demo report
-                </p>
-                <h4>Keep the staged rollout</h4>
-                <p>
-                  Catalog and account pages are ready. Keep checkout on the
-                  current service until payment retries pass review.
-                </p>
-                <dl class="landing-report-progress">
-                  <div>
-                    <dt>Catalog</dt>
-                    <dd>Ready</dd>
-                  </div>
-                  <div>
-                    <dt>Accounts</dt>
-                    <dd>Ready</dd>
-                  </div>
-                  <div>
-                    <dt>Checkout</dt>
-                    <dd>In review</dd>
-                  </div>
-                </dl>
-              </div>
-            </details>
-            <details
-              class="landing-preview"
-              id="demo-dashboard"
-              data-demo-panel
-            >
-              <summary>Support queue dashboard</summary>
-              <div class="landing-preview-content">
-                <p class="landing-preview-byline">
-                  Support team / Demo dashboard
-                </p>
-                <h4>Today's queue</h4>
-                <p>
-                  Billing needs a second reviewer. Platform and Accounts are
-                  ready for the afternoon handoff.
-                </p>
-                <dl class="landing-report-progress">
-                  <div>
-                    <dt>Billing</dt>
-                    <dd>Review</dd>
-                  </div>
-                  <div>
-                    <dt>Platform</dt>
-                    <dd>Ready</dd>
-                  </div>
-                  <div>
-                    <dt>Accounts</dt>
-                    <dd>Ready</dd>
-                  </div>
-                </dl>
-              </div>
-            </details>
-            <details class="landing-preview" id="demo-note" data-demo-panel>
-              <summary>Rollout notes</summary>
-              <div class="landing-preview-content">
-                <p class="landing-preview-byline">Release team / Demo note</p>
-                <h4>Before the next rollout</h4>
-                <ul class="landing-preview-checklist">
-                  <li>Replay duplicate payment callbacks.</li>
-                  <li>Save the order IDs with the test result.</li>
-                  <li>Check account recovery on mobile.</li>
-                </ul>
-              </div>
-            </details>
-          </div>
-          <p class="visually-hidden" data-demo-status aria-live="polite"></p>
-          <div class="landing-example-footer">
-            <span>A small interactive example</span>
-            <a href="docs/publishing.html#examples"
-              >Get the sample HTML files</a
-            >
-          </div>
+          <p class="fine">
+            Installs the agent skill, which finds the CLI on first use. Prefer a
+            terminal? <a href="#install">Install the CLI</a>.
+          </p>
         </div>
       </section>
 
-      <section
-        class="landing-section landing-workflow"
-        aria-labelledby="workflow-title"
-      >
+      <section class="table" data-loupe-table aria-label="A sheet of made-up sample pages">
+        <ul class="sheet">
+            <li><img src="assets/samples/lisbon.webp" width="800" height="1033" alt="Trip plan for Lisbon" /></li>
+            <li><img src="assets/samples/queue.webp" width="800" height="1000" alt="Support queue dashboard" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
+            <li><img src="assets/samples/kitchen.webp" width="800" height="1000" alt="Kitchen quotes compared" /></li>
+            <li><img src="assets/samples/running.webp" width="800" height="1000" alt="Half marathon training plan" /></li>
+            <li><img src="assets/samples/sequence.webp" width="800" height="1000" alt="Checkout callback sequence" /></li>
+            <li data-loupe-rest><img src="assets/samples/migration.webp" width="800" height="1033" alt="SvelteKit migration report" /></li>
+            <li><img src="assets/samples/tokens.webp" width="800" height="1000" alt="Colour tokens" /></li>
+            <li><img src="assets/samples/reliability.webp" width="800" height="1000" alt="Autumn reliability review" /></li>
+            <li><img src="assets/samples/slowquery.webp" width="800" height="1033" alt="Slow query audit" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
+            <li><img src="assets/samples/bundle.webp" width="800" height="1000" alt="Client bundle map" /></li>
+            <li><img src="assets/samples/phone.webp" width="800" height="1000" alt="QR code for the docs" /></li>
+            <li><img src="assets/samples/triage.webp" width="800" height="1000" alt="Pull request triage" /></li>
+            <li><img src="assets/samples/notes.webp" width="800" height="1000" alt="Rollout notes" /></li>
+        </ul>
+        <div class="loupe" data-loupe aria-hidden="true" hidden></div>
+      </section>
+
+      <section class="story" aria-labelledby="story-title">
         <div class="shell">
-          <div class="landing-section-heading">
-            <h2 id="workflow-title">The file is finished. Keep it useful.</h2>
-            <p>
-              Use the HTML your agent or script already produces. Each document
-              keeps its original contents, with a title and type you can search
-              later.
-            </p>
-          </div>
-          <ol class="landing-steps">
-            <li>
-              <h3>Publish a file</h3>
-              <p>
-                Give an HTML file a title and type. HTML Inbox checks
-                compatibility, saves it and prints a document URL.
-              </p>
-              <div class="command landing-publish-command">
-                <pre><code id="publish-command">html-inbox publish ./report.html \
+          <div class="story-grid">
+            <h2 id="story-title">Follow one report from the terminal to the page</h2>
+            <ol class="story-steps">
+              <li class="story-step" id="install">
+                <div class="story-text">
+                  <h3>Your agent publishes it</h3>
+                  <p>
+                    Install the CLI, or let the skill find it. Then you or your
+                    agent hand it a finished HTML file.
+                  </p>
+                  <div class="command">
+                    <code id="install-command">npm install --global html-inbox</code>
+                    <button class="copy-button" type="button" data-copy-target="install-command" data-copy-status="install-status" hidden>Copy</button>
+                  </div>
+                  <p class="copy-status" id="install-status" aria-live="polite"></p>
+                  <div class="command">
+                    <pre><code id="publish-command">html-inbox publish ./report.html \
   --title "Migration report" \
   --type report</code></pre>
-                <button
-                  class="copy-button"
-                  type="button"
-                  data-copy-target="publish-command"
-                  data-copy-status="publish-status"
-                  hidden
-                >
-                  Copy command
-                </button>
-              </div>
-              <p class="copy-status" id="publish-status" aria-live="polite"></p>
-            </li>
-            <li>
-              <h3>Read in your browser</h3>
-              <p>
-                Open the URL to read the document in a sandboxed preview.
-                Reports can include inline styles, scripts and interactive
-                controls.
-              </p>
-              <a class="landing-text-link" href="docs/html-compatibility.html"
-                >Write HTML that works in the viewer</a
-              >
-            </li>
-            <li>
-              <h3>Find it again</h3>
-              <p>
-                Search by title, type or source file. The background viewer
-                survives the launching CLI exiting. Use an explicit
-                <a href="docs/boot-services.html">boot service</a> for links
-                that must survive agent cleanup or reboot.
-              </p>
-              <a class="landing-text-link" href="docs/viewer.html"
-                >Manage the viewer</a
-              >
-            </li>
-          </ol>
-        </div>
-      </section>
-
-      <section class="landing-section" aria-labelledby="hosting-title">
-        <div class="shell">
-          <div class="landing-section-heading">
-            <h2 id="hosting-title">Read locally. Or on your home server.</h2>
-            <p>
-              Choose who can reach the live inbox. Network readers can browse,
-              search, open, and permanently delete documents. Publishing and
-              process management stay in your local CLI.
-            </p>
-          </div>
-          <div
-            class="landing-access-scroll"
-            role="region"
-            aria-label="Viewer access options"
-            tabindex="0"
-          >
-            <table class="landing-access-table">
-              <caption class="visually-hidden">
-                Commands and reader access for each live viewer mode
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Where you read</th>
-                  <th scope="col">Start the viewer</th>
-                  <th scope="col">Who can read</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">
-                    <a href="docs/viewer.html">This machine</a>
-                  </th>
-                  <td><code>html-inbox viewer</code></td>
-                  <td>
-                    Loopback on first startup. Later starts reuse your saved
-                    settings.
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row"><a href="docs/lan.html">Local network</a></th>
-                  <td><code>html-inbox viewer --lan</code></td>
-                  <td>
-                    Everyone who can reach the port. No password or login.
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <a href="docs/tailscale.html">Your tailnet</a>
-                  </th>
-                  <td><code>html-inbox viewer --tailscale</code></td>
-                  <td>
-                    HTTPS through an existing Tailscale client, under your
-                    tailnet policy.
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="landing-access-note">
-            Each mode serves the complete live library. Stop the viewer before
-            changing modes.
-            <a href="docs/security-storage.html"
-              >Understand reader access and storage</a
-            >.
-          </p>
-
-          <p class="landing-access-note">
-            Live deletion is available in supporting 0.5.x, 0.6.x and 0.7.x readers.
-            The skill fallback is published 0.5.0, including copying, deletion and
-            named inboxes but no managed sync. Review the
-            <a href="docs/named-inboxes.html#upgrade-050">reader permission change</a>
-            and <a href="docs/named-inboxes.html#upgrade-060">0.6.0 opt-in managed upgrade</a>.
-            Managed workers run independently; original deletion propagates signed
-            terminal state and imported deletion is local suppression. Bodies remain retained.
-          </p>
-          <p class="landing-access-note">
-            In 0.3.0, name independent libraries and choose each destination
-            explicitly. A local hub reads selected libraries together on this
-            machine without starting their viewers. Every reachable hub reader
-            can read and permanently delete from every selected library in 0.5.0.
-            <a href="docs/named-inboxes.html">Set up named inboxes and a reading hub</a>.
-            Version 0.4.0 also lets readers
-            <a href="docs/viewer.html#copy">copy saved text, selected passages, and code</a>
-            without changing an inbox.
-          </p>
-
-          <div class="landing-hosting-notes">
-            <article>
-              <h3>Start before anyone logs in</h3>
-              <p>
-                Install a systemd system service on Linux or a LaunchDaemon on
-                macOS. Setup needs administrator privileges; the viewer runs as
-                your selected normal user.
-              </p>
-              <a class="landing-text-link" href="docs/boot-services.html"
-                >Set up boot startup</a
-              >
-            </article>
-            <article>
-              <h3>Share a static snapshot</h3>
-              <p>
-                Export eligible local originals or publish them to a Cloudflare Pages project
-                you own. Synced, detached and fork-inherited imports are excluded. The unlisted snapshot URL is a bearer link: anyone with
-                it can read and reshare the snapshot.
-              </p>
-              <a class="landing-text-link" href="docs/remote.html"
-                >Export and publish snapshots</a
-              >
-            </article>
+                    <button class="copy-button" type="button" data-copy-target="publish-command" data-copy-status="publish-status" hidden>Copy</button>
+                  </div>
+                  <p class="copy-status" id="publish-status" aria-live="polite"></p>
+                  <p class="fine">
+                    The CLI needs Node.js 20 or newer. The skill installer needs
+                    Node.js 22.20.0 or newer. Both need npm.
+                    <a href="docs/agent-setup.html">Set up your agent</a>
+                  </p>
+                </div>
+              </li>
+              <li class="story-step">
+                <div class="story-text">
+                  <h3>It lands in your library</h3>
+                  <p>
+                    HTML Inbox checks the file, stores the original bytes and
+                    prints a link. The page goes to the front, marked in red
+                    until you have looked at it.
+                  </p>
+                  <p>
+                    Reports with the same title stack behind the newest one.
+                  </p>
+                  <a href="docs/">Publish your first document</a>
+                </div>
+              </li>
+              <li class="story-step">
+                <div class="story-text">
+                  <h3>You skim it without opening it</h3>
+                  <p>
+                    Move down a page and it scrolls under your pointer. Pages you
+                    half remember are easier to spot than titles.
+                  </p>
+                  <p>
+                    When you would rather read titles, slide the previews down to
+                    a plain list.
+                  </p>
+                  <a href="docs/viewer.html#library">How the library works</a>
+                </div>
+              </li>
+              <li class="story-step">
+                <div class="story-text">
+                  <h3>You open it and read</h3>
+                  <p>
+                    One click and the page fills the window. The strip below it
+                    takes you to the documents on either side, so you can read
+                    through a morning of reports without going back.
+                  </p>
+                  <a href="docs/viewer.html">How the reader works</a>
+                </div>
+              </li>
+            </ol>
+            <div class="story-stage" data-story-stage></div>
           </div>
         </div>
+        <template id="scene-template">
+          <div class="scene" aria-hidden="true">
+            <div class="scene-library" data-scene-library>
+              <div class="scene-bar"><strong>HTML Inbox</strong><span>Inbox</span></div>
+              <p class="scene-status"><span data-scene-count></span><span class="new" data-scene-new>1 new</span></p>
+              <p class="scene-title" data-scene-title><strong>Migration report</strong><span class="new">New</span> Today, 09:12</p>
+              <div class="scene-tile" data-scene-tile><img src="assets/samples/queue.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Support queue dashboard</strong>Today, 08:40</p></div>
+              <div class="scene-tile" data-scene-tile><img src="assets/samples/kitchen.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Kitchen quotes compared</strong>Yesterday, 19:05</p></div>
+              <div class="scene-tile" data-scene-tile><img src="assets/samples/slowquery.webp" width="800" height="1033" alt="" /><p class="scene-title"><strong>Slow query audit</strong>Yesterday, 16:40</p></div>
+              <div class="scene-tile" data-scene-tile><img src="assets/samples/running.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Half marathon plan</strong>Monday, 21:14</p></div>
+              <div class="scene-tile" data-scene-tile><img src="assets/samples/lisbon.webp" width="800" height="1033" alt="" /><p class="scene-title"><strong>Lisbon in four days</strong>Monday, 19:05</p></div>
+              <div class="scene-tile" data-scene-tile><img src="assets/samples/bundle.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Client bundle map</strong>Monday, 11:32</p></div>
+            </div>
+            <div class="scene-paper" data-scene-paper>
+              <div class="scene-crop"><img src="assets/samples/report-tall.webp" width="1400" height="1953" alt="" data-scene-image /></div>
+              <svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg>
+            </div>
+            <div class="scene-reader-bar" data-scene-reader-bar><span>Back to inbox</span><strong>Migration report</strong></div>
+            <div class="scene-strip" data-scene-strip>
+              <img class="is-open" src="assets/samples/report-tall.webp" width="1400" height="1953" alt="" />
+              <img src="assets/samples/queue.webp" width="800" height="1000" alt="" />
+              <img src="assets/samples/kitchen.webp" width="800" height="1000" alt="" />
+              <img src="assets/samples/slowquery.webp" width="800" height="1033" alt="" />
+              <img src="assets/samples/running.webp" width="800" height="1000" alt="" />
+            </div>
+            <pre class="scene-terminal" data-scene-terminal><span data-scene-typed></span><span class="scene-caret" data-scene-caret></span>
+<span data-scene-output>http://127.0.0.1:3217/documents/d41ef198</span></pre>
+            <svg class="scene-pointer" data-scene-pointer viewBox="0 0 24 24"><path d="M5 2v17l4.6-4.2 2.9 6.7 3.1-1.4-2.9-6.5H19Z" /></svg>
+          </div>
+        </template>
       </section>
 
-      <section
-        class="landing-section landing-boundary"
-        aria-labelledby="boundary-title"
-      >
-        <div class="shell landing-boundary-inner">
+      <section class="who shell" aria-labelledby="who-title">
+        <h2 id="who-title">Decide who can look</h2>
+        <div class="who-grid">
+          <fieldset class="who-options">
+            <legend>Where the library opens</legend>
+            <div class="who-option">
+              <input type="radio" name="reach" id="reach-machine" value="machine" checked />
+              <label for="reach-machine">This machine</label>
+              <p>Only this computer. A new library starts this way. <a href="docs/viewer.html">Run the viewer</a></p>
+              <code>html-inbox viewer</code>
+            </div>
+            <div class="who-option">
+              <input type="radio" name="reach" id="reach-network" value="network" />
+              <label for="reach-network">Your network</label>
+              <p>Anyone who can reach the port. There is no login. <a href="docs/lan.html">Open it on your LAN</a></p>
+              <code>html-inbox viewer --lan</code>
+            </div>
+            <div class="who-option">
+              <input type="radio" name="reach" id="reach-tailnet" value="tailnet" />
+              <label for="reach-tailnet">Your tailnet</label>
+              <p>Your devices, over HTTPS, under your tailnet policy. <a href="docs/tailscale.html">Set up Tailscale</a></p>
+              <code>html-inbox viewer --tailscale</code>
+            </div>
+          </fieldset>
+          <div class="devices" aria-hidden="true">
+            <svg class="wires" viewBox="0 0 160 110" preserveAspectRatio="none">
+              <path class="wire wire-desktop" pathLength="1" d="M37 64C37 32 56 22 90 22" />
+              <path class="wire wire-phone" pathLength="1" d="M66 78C92 92 104 76 128 76" />
+            </svg>
+            <div class="device laptop"><div class="screen"><img src="assets/samples/migration.webp" width="800" height="1033" alt="" /></div><span>This computer</span></div>
+            <div class="device desktop"><div class="screen"><img src="assets/samples/migration.webp" width="800" height="1033" alt="" /></div><span>A computer on your network</span></div>
+            <div class="device phone"><div class="screen"><img src="assets/samples/migration.webp" width="800" height="1033" alt="" /></div><span>Your phone, anywhere</span></div>
+          </div>
+        </div>
+        <p>
+          Each mode serves the whole library, and anyone who can open it can also
+          <a href="docs/security-storage.html">permanently delete from it</a>. To
+          show a page to someone else, <a href="docs/remote.html">export a
+          read-only snapshot</a>. To keep links working after a restart,
+          <a href="docs/boot-services.html">start the viewer at boot</a>. Work and
+          personal pages can live in <a href="docs/named-inboxes.html">separate
+          inboxes</a>.
+        </p>
+      </section>
+
+      <section class="safe-section shell" aria-labelledby="safe-title">
+        <div class="safe" data-frame>
+          <h2 id="safe-title">A page stays inside its frame.</h2>
           <div>
-            <h2 id="boundary-title">Document code stays in its preview.</h2>
             <p>
-              Stored HTML renders in a sandboxed iframe without same-origin
-              access. A restrictive content policy limits what it can load and
-              do.
+              Every document runs in a sandbox. It cannot read the rest of your
+              library or submit a form, and its scripts cannot fetch data. The
+              small previews in the library do not run document scripts at all.
             </p>
             <p>
-              Validation reports compatibility problems. It does not sanitize
-              document code. Keep styles and assets inside your HTML, and share
-              the library with readers you trust.
+              HTML Inbox does not clean the stored file, so take the usual care if
+              you open it elsewhere.
+              <a href="docs/security-storage.html">Read the security guide</a>
             </p>
-            <a class="landing-text-link" href="docs/security-storage.html"
-              >Read the security and storage guide</a
-            >
           </div>
-          <div class="landing-viewer-commands">
-            <h3>Your viewer, from the terminal</h3>
-            <dl>
-              <div>
-                <dt>Check its status</dt>
-                <dd><code>html-inbox viewer status</code></dd>
-              </div>
-              <div>
-                <dt>Stop it</dt>
-                <dd><code>html-inbox viewer stop</code></dd>
-              </div>
-              <div>
-                <dt>Run attached for debugging</dt>
-                <dd><code>html-inbox viewer --foreground</code></dd>
-              </div>
-            </dl>
+          <div class="escape" data-escape hidden>
+            <p id="escape-title">Let this page try to get out</p>
+            <div class="escape-buttons" role="group" aria-labelledby="escape-title">
+              <button type="button" data-attempt="read">Read your library</button>
+              <button type="button" data-attempt="submit">Submit a form</button>
+              <button type="button" data-attempt="fetch">Fetch data</button>
+            </div>
+            <p class="escape-result" data-escape-result aria-live="polite"></p>
+          </div>
+          <div class="arena" data-arena aria-hidden="true">
+            <img src="assets/samples/queue.webp" width="800" height="1000" alt="" />
           </div>
         </div>
-      </section>
-
-      <section class="landing-closing shell" aria-labelledby="closing-title">
-        <div>
-          <h2 id="closing-title">Give your next report a place to land.</h2>
-          <p>
-            Set up your agent or install the CLI, then publish an HTML file.
-            The guides walk through the rest.
-          </p>
-        </div>
-        <a class="button" href="docs/">Get started</a>
       </section>
     </main>
 
