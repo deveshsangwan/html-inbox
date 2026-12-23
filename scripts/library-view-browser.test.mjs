@@ -368,6 +368,23 @@ test("a long library loads only the previews near the screen", { timeout: 60_000
   await page.locator(".doc__preview[data-loaded]").first().waitFor();
   assert((await page.locator(".doc__preview iframe").count()) < 40);
 
+  // Safari can show the top for a moment when it restores a page further down.
+  const keepsPreviews = await page.evaluate(async () => {
+    const drawFrames = async (count) => {
+      for (let frame = 0; frame < count; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    };
+    const first = document.querySelector(".doc__preview iframe");
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await drawFrames(5);
+    window.scrollTo(0, 0);
+    await drawFrames(5);
+
+    return first === document.querySelector(".doc__preview iframe");
+  });
+  assert.equal(keepsPreviews, true);
+
   await page.locator(".doc").last().scrollIntoViewIfNeeded();
   await page.waitForFunction(() => {
     const previews = document.querySelectorAll(".doc__preview");

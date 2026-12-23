@@ -298,6 +298,8 @@ export function initializeLibraryView(): void {
     const previews = Array.from(list.querySelectorAll<HTMLElement>(".doc__preview"));
     const waiting = new Set<HTMLElement>();
     const loading = new Set<HTMLIFrameElement>();
+    const leaving = new Map<HTMLElement, number>();
+    let openingTimer: number | undefined;
 
     const send = (preview: HTMLElement, message: { theme?: string; position?: number }) => {
       // The sandbox gives previews an opaque origin.
@@ -305,6 +307,10 @@ export function initializeLibraryView(): void {
     };
 
     const loadNext = () => {
+      if (openingTimer !== undefined) {
+        return;
+      }
+
       for (const preview of waiting) {
         if (loading.size >= maximumLoadingPreviews) {
           return;
@@ -346,8 +352,18 @@ export function initializeLibraryView(): void {
           return;
         }
 
+        window.clearTimeout(leaving.get(target));
+        leaving.delete(target);
+
         if (!isIntersecting) {
-          unload(target);
+          waiting.delete(target);
+          // Going back can show the top of the page for a moment before the reader's
+          // place, which must not cost the previews that are already loaded there.
+          leaving.set(target, window.setTimeout(() => {
+            leaving.delete(target);
+            unload(target);
+            loadNext();
+          }, 1000));
         } else if (!target.querySelector("iframe")) {
           waiting.add(target);
         }
@@ -356,6 +372,12 @@ export function initializeLibraryView(): void {
     }, { rootMargin: "50% 0px" });
     previews.forEach((preview) => visibility.observe(preview));
 
+    const resumeLoading = () => {
+      window.clearTimeout(openingTimer);
+      openingTimer = undefined;
+      loadNext();
+    };
+
     list.addEventListener("click", (event) => {
       const link = event.target instanceof Element ? event.target.closest(".doc__title") : null;
 
@@ -363,7 +385,10 @@ export function initializeLibraryView(): void {
         return;
       }
 
-      // Browsers keep a page in memory only when none of its frames are loading.
+      // Browsers keep a page in memory only when none of its frames are loading. The
+      // timer covers a document that never opens.
+      window.clearTimeout(openingTimer);
+      openingTimer = window.setTimeout(resumeLoading, 5000);
       loading.forEach((frame) => {
         const preview = frame.closest<HTMLElement>(".doc__preview");
 
@@ -375,7 +400,7 @@ export function initializeLibraryView(): void {
     });
     window.addEventListener("pageshow", (event) => {
       if (event.persisted) {
-        loadNext();
+        resumeLoading();
       }
     });
 
