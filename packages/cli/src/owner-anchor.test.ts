@@ -68,8 +68,9 @@ test("a copied inbox is still refused when the original disk was renumbered", as
 test("a renumbered mount root stays unproven because every volume root shares its inode", async (t) => {
   // /dev is normally a separate mounted filesystem on Linux and macOS.
   const root = await lstat("/dev");
+  const parent = await lstat("/");
 
-  if (root.dev === (await lstat("/")).dev) {
+  if (root.dev === parent.dev) {
     t.skip("/dev is not a mount root on this host");
     return;
   }
@@ -77,5 +78,5 @@ test("a renumbered mount root stays unproven because every volume root shares it
   const current = { home: "/dev", dev: root.dev, ino: root.ino };
 
   assert.deepEqual(await findAnchorChanges(current, current), []);
-  assert.deepEqual(await findAnchorChanges({ ...current, dev: root.dev + 1 }, current), ["dev"]);
+  assert.deepEqual(await findAnchorChanges({ ...current, dev: parent.dev }, current), ["dev"]);
 });
