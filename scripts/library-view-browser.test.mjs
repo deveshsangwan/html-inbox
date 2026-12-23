@@ -339,6 +339,21 @@ test("going back shows the library kept in memory until its documents change", {
   }
 });
 
+test("previews keep the rendering mode of their document", { timeout: 30_000 }, async (t) => {
+  const { page, documents, origin, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => [
+    await publishBrowserDocument(backend, "Declared", "page.html", "<!report><!doctype html><html><body>Report</body></html>"),
+    await publishBrowserDocument(backend, "Quirks", "page.html", "<html><body>Report</body></html>"),
+  ]);
+  await openLibrary(page, inboxUrl);
+
+  for (const [index, mode] of ["CSS1Compat", "BackCompat"].entries()) {
+    for (const resource of ["content", "preview"]) {
+      await page.goto(`${origin}/documents/${documents[index].id}/${resource}`);
+      assert.equal(await page.evaluate(() => document.compatMode), mode, `${resource} of document ${index}`);
+    }
+  }
+});
+
 test("a long library loads only the previews near the screen", { timeout: 60_000 }, async (t) => {
   const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {
     const documents = [];
