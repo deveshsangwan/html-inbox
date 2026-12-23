@@ -1,6 +1,7 @@
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import { type OwnerAnchor, type SyncLedger } from "./sync-ledger";
+import type { OwnerAnchor } from "./owner-anchor";
+import type { SyncLedger } from "./sync-ledger";
 import { acquireSyncOwnership, checkDirectory, isDeadOwner, optionalStat, processStart, readSyncOwnership } from "./sync-files";
 import { assertManagedLifecycle } from "./sync-lifecycle";
 import { assertExactKeys, parseInteger, parseObject, parseString, parseUuid } from "./sync-model";

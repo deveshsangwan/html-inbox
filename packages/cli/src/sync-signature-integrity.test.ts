@@ -219,7 +219,7 @@ for (const isValid of [true, false]) {
   });
 }
 
-for (const change of ["device", "reader-identity"] as const) {
+for (const change of ["directory", "reader-identity"] as const) {
   test(`warm crypto facts cannot authorize publication or communication after changed ${change}`, async (t) => {
     const signing = t.mock.method(crypto, "sign", crypto.sign);
     const { home, store, ledgerPath } = await fixture(t);
@@ -233,10 +233,10 @@ for (const change of ["device", "reader-identity"] as const) {
     const identityPath = path.join(home, "instance-id");
 
     let error = /Reader identity differs/;
-    if (change === "device") {
-      current.ownerAnchor.dev += 1;
+    if (change === "directory") {
+      current.ownerAnchor.ino += 1;
       await replaceWithoutGenerationChange(ledgerPath, current);
-      error = /Managed ownership anchor changed \(dev\); original ownership is unproven/;
+      error = /Managed ownership anchor changed \(ino\); original ownership is unproven/;
     } else {
       await writeFile(identityPath, `${randomUUID()}\n`);
     }

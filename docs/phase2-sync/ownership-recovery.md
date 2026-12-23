@@ -1,8 +1,18 @@
 # Ownership anchor changes and offline recovery
 
-An ownership anchor mismatch means original ownership is unproven. It does not establish that a copy or move occurred. Ordinary publication, signing, worker startup and viewer lifecycle still require the exact canonical home/device/inode anchor and reader identity. Offline inspection reports stored and current anchors, storage incarnation and reader identity without contacting saved endpoints. The error names the differing anchor fields.
+An ownership anchor mismatch means original ownership is unproven. It does not establish that a copy or move occurred. Ordinary publication, signing, worker startup and viewer lifecycle still require the saved canonical home and inode, and the reader identity. Offline inspection reports stored and current anchors, storage incarnation and reader identity without contacting saved endpoints. The error names the differing anchor fields.
 
 The November 2026 laptop investigation found unchanged canonical paths/inodes and a device-number transition across three managed libraries. Its cause was not established. No historical volume UUID or before/after mount trace was available. Neither reboot nor copying is an established cause.
+
+## Device numbers after a restart
+
+The system assigns a device number each time it mounts a disk, so a restart can change the number while the disk and directory stay the same. A device number that differs on its own is therefore not an anchor mismatch. The path and inode must still match, and the ledger keeps the device number recorded at enrollment. This also covers inboxes that an older CLI refused for this reason. They open again without quarantine, a fork or any change to the ledger.
+
+There is one exception. When the inbox home is itself the root of a mounted volume, its inode is the same on every volume, so the device number stays required. Keep a managed home in a directory below the mount point.
+
+This check does not detect a block-level clone or rollback that is mounted back at the same path. The device number never established that reliably, because numbers are reused and two machines can share one. Copies made by copying files get a new inode and are still refused.
+
+Checks within one running process, such as deletion and replaced-file detection, still compare the device number.
 
 ## Narrow maintenance repair
 
@@ -22,13 +32,13 @@ Quarantine preserves document bodies and initially retains the UUID, but rotates
 
 Quarantine is not publication recovery. Trusted recovery of the former owner history remains unavailable. Fork is a separate explicit decision: it creates a new inbox/peer UUID, history epoch and signing key, clears routes, and retains former originals and tombstones as detached imports under their original canonical identities. Inherited originals do not become new originals or automatically become exportable/redistributable. Peer grants and supervisor configuration require coordination. Replaying old route JSON cannot supply new authority.
 
-For a suspected normal mount change, preserve the original store and stop at investigation unless the operator explicitly accepts the consequences of quarantine or a fresh identity. No automatic fork or legacy anchor rewrite is supported.
+For an anchor mismatch with no known copy or move, preserve the original store and stop at investigation unless the operator explicitly accepts the consequences of quarantine or a fresh identity. No automatic fork or legacy anchor rewrite is supported.
 
 ## Durable evidence proposal, not implemented
 
 [XNU getattrlist(2)](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2) describes `ATTR_CMN_DEVID` as the mounted device number corresponding to `st_dev`; `ATTR_VOL_UUID` is a separate filesystem UUID. Neither statement is a clone/rollback protection guarantee. Requested attributes require checking filesystem support and returned-attribute validity. [Foundation volumeIdentifier](https://developer.apple.com/documentation/foundation/urlresourcevalues/volumeidentifier) explicitly does not persist across restarts. It is unsuitable as a durable replacement.
 
-A future version should introduce an explicitly tagged anchor format rather than reinterpret schema-2 home/dev/ino records. A candidate format would retain the observed anchor and record platform/filesystem, validated volume identity and stable object identity, plus a reference to independently held owner authority. A random marker, private key or filesystem UUID copied with the store is insufficient by itself. Original-identity recovery needs external continuity evidence and fencing of competing owners, including complete terminal history and rollback protection. Device number can remain useful session evidence without being the sole durable identity criterion.
+A future version should introduce an explicitly tagged anchor format rather than reinterpret schema-2 home/dev/ino records. A candidate format would retain the observed anchor and record platform/filesystem, validated volume identity and stable object identity, plus a reference to independently held owner authority. A random marker, private key or filesystem UUID copied with the store is insufficient by itself. Original-identity recovery needs external continuity evidence and fencing of competing owners, including complete terminal history and rollback protection. Device number is now only session evidence, except at a mount root.
 
 Before choosing that format, validate native APIs on supported APFS/HFS+ and unsupported/network filesystems, ordinary remount/restart, file replacement, same-volume directory copies, cloned volumes, snapshots/rollback and restored backups. Define behavior for unavailable/zero identifiers and uncertain evidence. Independent authority loss must remain explicit and fail closed. Upgrades must first prove the current legacy anchor under lifecycle exclusions; gathering evidence after a mismatch cannot retroactively authenticate a legacy store. Mixed-version writers need an explicit migration barrier. No new anchor schema or original-identity recovery is shipped by this repair.
 

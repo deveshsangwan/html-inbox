@@ -1,13 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
 import { readInboxIdentity } from "./inbox-home";
+import { findAnchorChanges, type OwnerAnchor } from "./owner-anchor";
 import { isDeadOwner, processStart } from "./sync-files";
 import { assertExactKeys, parseInteger, parseObject, parseString } from "./sync-model";
 import type { ViewerRecord } from "./viewer-records";
 
-export interface ViewerLocalOwner {
-  home: string;
-  dev: number;
-  ino: number;
+export interface ViewerLocalOwner extends OwnerAnchor {
   start: string | null;
 }
 
@@ -31,7 +29,7 @@ export async function verifyViewerLocalOwner(home: string, record: ViewerRecord)
   const owner = record.localOwner;
   const current = await currentViewerLocalOwner(home);
 
-  if (!owner || !current || owner.home !== home || current.home !== home || owner.dev !== current.dev || owner.ino !== current.ino ||
+  if (!owner || !current || current.home !== home || (await findAnchorChanges(owner, current)).length > 0 ||
       await readInboxIdentity(home) !== record.instanceId.toLowerCase()) {
     throw new Error("Viewer ownership is copied, old or locally ambiguous; no endpoint was contacted");
   }

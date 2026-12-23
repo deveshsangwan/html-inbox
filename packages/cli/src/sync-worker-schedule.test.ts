@@ -107,7 +107,7 @@ test("idle observations validate current state and empty outboxes retain periodi
   assert.equal(f.passes(), initialPasses + 1, "periodic reconciliation is independent of outbox contents");
 });
 
-for (const change of ["reader-identity", "device"] as const) {
+for (const change of ["reader-identity", "directory"] as const) {
   for (const trigger of ["full-refresh", "explicit-run"] as const) {
     test(`${change} cannot bypass ${trigger} or ordinary communication with an unchanged ledger stamp`, { timeout: 15_000 }, async (t) => {
       const f = await fixture(t, false, { realWallClock: true });
@@ -131,8 +131,8 @@ for (const change of ["reader-identity", "device"] as const) {
         t.mock.method(fs, "lstat", async (...args: Parameters<typeof fs.lstat>) => {
           const info = await originalLstat(...args);
           if (args[0] === f.home) {
-            const device = info.dev;
-            Object.defineProperty(info, "dev", { value: typeof device === "bigint" ? device + 1n : device + 1 });
+            const inode = info.ino;
+            Object.defineProperty(info, "ino", { value: typeof inode === "bigint" ? inode + 1n : inode + 1 });
           }
 
           return info;
@@ -140,7 +140,7 @@ for (const change of ["reader-identity", "device"] as const) {
       }
 
       const error = change === "reader-identity" ? /Reader identity differs from managed store identity/ :
-        /Managed ownership anchor changed \(dev\); original ownership is unproven/;
+        /Managed ownership anchor changed \(ino\); original ownership is unproven/;
       let credentials = 0;
       t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () => {
         credentials += 1;

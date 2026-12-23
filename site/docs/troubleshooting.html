@@ -392,6 +392,12 @@ html-inbox remote reconcile</code></pre>
           format barriers or history to force progress.
         </p>
         <p>
+          If publishing stops with <code>Managed ownership anchor changed (dev)</code>
+          after a restart, the system gave the disk a different device number and
+          the inbox itself is fine. Update the CLI. Versions up to 0.7.1 refuse the
+          inbox, and later ones open it unchanged.
+        </p>
+        <p>
           Copied/moved homes or mismatched UUID/filesystem anchors require the
           explicit-home <a href="named-inboxes.html#upgrade-060">restore quarantine
           and fork procedure</a>. Keep copied endpoints/PIDs from controlling the

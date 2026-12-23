@@ -8,6 +8,7 @@ import { verifyViewerLocalOwner } from "./viewer-ownership";
 import { getControlHealth } from "./viewer-status";
 import { ManagedSyncStore } from "./sync-store";
 import { readPublicSyncDefinition } from "./sync-public-definition";
+import { findAnchorChanges } from "./owner-anchor";
 import { parseLedger } from "./sync-ledger";
 import { checkDirectory, optionalStat, readPrivateFile } from "./sync-files";
 import { assertManagedLifecycle } from "./sync-lifecycle";
@@ -97,7 +98,8 @@ async function assertEnrollmentBinding(entry: NamedInbox): Promise<void> {
 
   const ledger = parseLedger(JSON.parse((await readPrivateFile(path.join(entry.home, "sync", "ledger.json"), 64 * 1024 * 1024)).toString("utf8")));
   const info = await checkDirectory(entry.home);
-  if (ledger.inboxId !== entry.instanceId || ledger.ownerAnchor.home !== entry.home || ledger.ownerAnchor.dev !== info.dev || ledger.ownerAnchor.ino !== info.ino ||
+  const anchorChanges = await findAnchorChanges(ledger.ownerAnchor, { home: entry.home, dev: info.dev, ino: info.ino });
+  if (ledger.inboxId !== entry.instanceId || anchorChanges.length > 0 ||
       ledger.worker.ownerQuarantined || ledger.migration.phase === "forking") {
     throw new Error("Enrollment identity/anchor is unsafe or requires offline fork recovery; no endpoint was contacted");
   }
