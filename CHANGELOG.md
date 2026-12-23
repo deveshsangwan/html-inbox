@@ -4,7 +4,7 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
-- Move both skills' npm fallback from 0.5.0 to 0.7.1, so agents without an installed CLI get the current design and, on Linux and macOS, managed sync.
+- Move both skills' npm fallback from 0.5.0 to 0.7.1, so agents without an installed CLI get the current design and, on Linux and macOS, managed sync. A viewer already running from the 0.5.0 fallback keeps the old design until it is restarted.
 
 ## 0.7.1 - 2026-12-23
 
