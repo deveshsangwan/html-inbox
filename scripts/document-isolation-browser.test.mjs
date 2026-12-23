@@ -57,9 +57,9 @@ test("response sandbox isolates direct documents and reader frames", { timeout: 
       const { page, cdnRequests } = await createViewerPage(t, browser, origin, inboxPath);
 
       await page.goto(`${origin}${inboxPath}/documents/${published.id}${inboxPath ? "/" : ""}`);
-      assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts");
+      assert.equal(await page.locator("[data-document-frame]").getAttribute("sandbox"), "allow-scripts");
 
-      await assertIsolation(page.frameLocator("iframe"));
+      await assertIsolation(page.frameLocator("[data-document-frame]"));
       assert.deepEqual([...cdnRequests].sort(), [...cdnScripts.keys()].sort());
       await page.getByLabel("Viewer options", { exact: true }).click();
       await page.getByRole("button", { name: "Copy content...", exact: true }).click();

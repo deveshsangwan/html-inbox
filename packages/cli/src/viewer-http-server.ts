@@ -3,10 +3,12 @@ import http, { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { type DocumentSource, isSafeDocumentId } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
+import { createDocumentPreview, PREVIEW_CSP } from "./document-preview";
 import {
   DOCUMENT_CSP,
   LIVE_SHELL_CSP,
   SHELL_CSP,
+  VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
 } from "./viewer-assets";
@@ -231,6 +233,13 @@ async function routeReaderRequest(
     return;
   }
 
+  const font = VIEWER_FONTS.find(({ fileName }) => url.pathname === `/assets/${fileName}`);
+  if (font) {
+    response.writeHead(200, { ...securityHeaders({ "Content-Type": "font/woff2" }), "Cache-Control": "public, max-age=31536000, immutable" });
+    response.end(font.bytes);
+    return;
+  }
+
   if (url.pathname === "/") {
     const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
     if ("mounts" in reader) {
@@ -244,19 +253,19 @@ async function routeReaderRequest(
           return { name, available: false, documents: [] };
         }
       }));
-      sendHtml(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+      sendLibrary(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
       return;
     }
 
     const preferences = await readViewerPreferences(reader.preferencesHome);
     const renderOptions = { ...reader.renderOptions, ...preferences };
-    sendHtml(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    sendLibrary(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
     return;
   }
 
   const documentMatch = "mounts" in reader
-    ? /^\/sources\/([^/]+)\/documents\/([^/]+)(\/content|\/copy\.json)?$/.exec(url.pathname)
-    : /^\/documents\/([^/]+)(\/content|\/copy\.json)?$/.exec(url.pathname);
+    ? /^\/sources\/([^/]+)\/documents\/([^/]+)(\/content|\/preview|\/copy\.json)?$/.exec(url.pathname)
+    : /^\/documents\/([^/]+)(\/content|\/preview|\/copy\.json)?$/.exec(url.pathname);
   const sourceName = "mounts" in reader ? documentMatch?.[1] : undefined;
   const id = "mounts" in reader ? documentMatch?.[2] : documentMatch?.[1];
   const resource = "mounts" in reader ? documentMatch?.[3] : documentMatch?.[2];
@@ -276,6 +285,8 @@ async function routeReaderRequest(
 
       if (resource === "/copy.json") {
         sendJson(response, extractDocumentCopyContent(document.originalBytes));
+      } else if (resource === "/preview") {
+        sendHtml(response, createDocumentPreview(document.originalBytes), PREVIEW_CSP);
       } else {
         sendHtml(response, document.originalBytes, DOCUMENT_CSP);
       }
@@ -424,6 +435,19 @@ function sendHtml(response: ServerResponse, body: string | Buffer, csp: string):
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": csp,
   }));
+  response.end(body);
+}
+
+// Safari never keeps a no-store HTTPS page in memory, so going back to the library
+// would load it again. Only the listing is relaxed, documents stay uncached.
+function sendLibrary(response: ServerResponse, body: string, csp: string): void {
+  response.writeHead(200, {
+    ...securityHeaders({
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": csp,
+    }),
+    "Cache-Control": "private, no-cache",
+  });
   response.end(body);
 }
 

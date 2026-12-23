@@ -24,7 +24,7 @@ test("stored HTML cannot read deletion credentials or send a deletion command", 
   });
 
   await f.page.goto(`${f.inboxUrl}documents/${f.documents[0].id}`);
-  const probe = f.page.frameLocator("iframe").locator("#probe");
+  const probe = f.page.frameLocator("[data-document-frame]").locator("#probe");
   await probe.getByText('"request":"blocked"', { exact: false }).waitFor();
   assert.deepEqual(JSON.parse(await probe.textContent()), { token: "blocked", request: "blocked" });
   assert.deepEqual(mutationRequests, []);

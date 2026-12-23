@@ -129,6 +129,13 @@ def inspect_export(destination, spec, stdout, deterministic=False):
     files = inventory(destination)
     expected_paths = {'index.html', OWNER_FILE, f'i/{CAPABILITY}/index.html', f'i/{CAPABILITY}/assets/viewer.css',
                       f'i/{CAPABILITY}/assets/viewer.js', f'i/{CAPABILITY}/security-headers.json', MANIFEST_FILE}
+    fonts = {f'i/{CAPABILITY}/assets/BARLOW-LICENSE.txt', f'i/{CAPABILITY}/assets/barlow-500.woff2',
+             f'i/{CAPABILITY}/assets/barlow-semi-condensed-600.woff2'}
+
+    # Baseline commits up to 0.7.0 export no fonts.
+    if not fonts.isdisjoint(files):
+        expected_paths |= fonts
+
     for entry in owned:
         prefix = f"i/{CAPABILITY}/documents/{entry['metadata']['id']}"
         expected_paths.update({f'{prefix}/index.html', f'{prefix}/content/index.html', f'{prefix}/copy.json'})

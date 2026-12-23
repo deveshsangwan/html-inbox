@@ -98,7 +98,7 @@ test("hub Appearance closes when keyboard focus leaves in either direction", { t
     await page.keyboard.press("Tab");
     assert(await appearance.locator("input:checked").evaluate((radio) => radio === document.activeElement));
     await page.keyboard.press("Tab");
-    assert(await page.locator(".doc__title").evaluate((link) => link === document.activeElement));
+    assert(await page.getByRole("slider", { name: "Preview size" }).evaluate((slider) => slider === document.activeElement));
     assert.equal(await appearance.evaluate((menu) => menu.open), false);
   }
 });
@@ -158,6 +158,10 @@ test("hub keyboard focus clears the wrapped header without JavaScript", { timeou
     await page.setViewportSize({ width, height: 420 });
     await page.goto(origin);
     assert.equal(await page.locator(".appearance-control").isVisible(), false);
+    // Three compact rows fit on the screen, so extend the page to make it scroll.
+    await page.locator(".document-list").evaluate((list) => {
+      list.style.paddingBottom = "10rem";
+    });
     await links.last().focus();
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
 
@@ -379,12 +383,12 @@ test("hub reads colliding source IDs with search, filters, isolation and partial
   assert.equal(await page.getByRole("link", { name: /^office report/ }).count(), 0);
 
   await page.getByRole("link", { name: /^home report/ }).click();
-  const frame = page.frameLocator("iframe");
+  const frame = page.frameLocator("[data-document-frame]");
   await frame.locator("#isolation").getByText("isolated", { exact: true }).waitFor();
   await frame.locator("#network").getByText("network blocked", { exact: true }).waitFor();
-  assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts");
+  assert.equal(await page.locator("[data-document-frame]").getAttribute("sandbox"), "allow-scripts");
   assert.equal(await page.locator("html").getAttribute("data-compromised"), null);
-  assert.equal(await page.locator("iframe").getAttribute("src"), "/sources/home/documents/same-id/content");
+  assert.equal(await page.locator("[data-document-frame]").getAttribute("src"), "/sources/home/documents/same-id/content");
   await assertScopedCopy(page, "/sources/home/documents/same-id/copy.json", "Quarterly results\nloading\nloading");
   await page.getByRole("link", { name: "Back to inbox" }).click();
   assert.equal(new URL(page.url()).pathname, "/");

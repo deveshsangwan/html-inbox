@@ -19,7 +19,7 @@ for (const exposure of ["loopback", "lan", "tailscale"] satisfies ViewerExposure
     const index = await request(f.url, "/", { headers: { Host: f.host } });
     const token = deletionToken(index.body);
     assert.equal(index.headers["content-security-policy"], LIVE_SHELL_CSP);
-    assert.equal(index.headers["cache-control"], "no-store");
+    assert.equal(index.headers["cache-control"], "private, no-cache");
 
     const content = await request(f.url, `/documents/${f.document.id}/content`, { headers: { Host: f.host } });
     assert.equal(content.headers["content-security-policy"], DOCUMENT_CSP);

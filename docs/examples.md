@@ -12,7 +12,7 @@ corepack pnpm html-inbox publish ./examples/dashboard.html \
   --title "Support queue dashboard" --type dashboard
 corepack pnpm html-inbox publish ./examples/mermaid.html \
   --title "Document publishing flow" --type diagram
-corepack pnpm html-inbox publish ./skills/html-inbox/assets/document-template.html \
+corepack pnpm html-inbox publish ./examples/appearance.html \
   --title "Document appearance example" --type example
 ```
 
@@ -27,7 +27,7 @@ if you have not built the CLI yet.
 | [report.html](../examples/report.html) | Read the rollout decision and results table. Open "How the measurements were taken". |
 | [dashboard.html](../examples/dashboard.html) | Select Billing, Platform, or Accounts. The queue table and its ticket count update locally. |
 | [mermaid.html](../examples/mermaid.html) | View the saved flowchart and expand its source. Choose "Render from source" to run Mermaid v11 in the preview. |
-| [document-template.html](../skills/html-inbox/assets/document-template.html) | Switch appearance and open the review notes. The surrounding report changes theme while the white paper preview keeps dark text. |
+| [appearance.html](../examples/appearance.html) | Switch appearance and open the review notes. The surrounding report changes theme while the white paper preview keeps dark text. |
 
 All data is fictional. The report and dashboard need no network access.
 The Mermaid file includes a saved SVG rendered from its source, so it also
@@ -40,18 +40,18 @@ The examples use inline CSS, native HTML controls, and scripts registered with
 or data service. All examples include light and dark styles and follow the
 viewer's selected appearance. System follows the reader's OS; Light and Dark
 override it. The Mermaid chart keeps its authored light palette while the
-surrounding document changes theme. The reusable template also demonstrates an
-intentional white paper preview. Open an example standalone to try its OS fallback.
+surrounding document changes theme. The appearance example also demonstrates
+an intentional white paper preview. Open an example standalone to try its OS fallback.
 
 ## In the viewer
 
-These Chromium captures show the actual local viewer with the examples and
-reusable appearance template above. Desktop captures use a 1280 × 900 viewport;
+These Chromium captures show the actual local viewer with the
+examples above. Desktop captures use a 1280 × 900 viewport;
 the mobile capture uses 320 × 900. An extra report with a longer title checks
 that the compact toolbar truncates the title with an ellipsis. The full title
 remains available in Viewer options with the document metadata.
 
-![Compact HTML Inbox list with the examples and appearance template](assets/viewer-inbox.png)
+![HTML Inbox library with previews of the examples](assets/viewer-inbox.png)
 
 ![Migration report open inside the local viewer](assets/viewer-report.png)
 

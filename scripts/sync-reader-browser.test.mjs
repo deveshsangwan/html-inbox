@@ -61,10 +61,8 @@ for (const kind of ["backend", "source"]) {
     assert.equal(await page.locator("h1").textContent(), hostileInbox);
     await assertRendererEscaped(page);
     const attachedLink = page.locator(`a.doc__title[href="/documents/${imported.id}"]`);
-    assert.equal(await attachedLink.textContent(), `${hostileTitle} ${route.sourceInboxId} · imported`);
-    assert.equal(await attachedLink.locator(".inbox-badge").getAttribute("title"), `Origin ${route.sourceInboxId} / Shared_ID`);
-    assert.equal(await page.locator(`a[href="/documents/${otherImport.id}"] .inbox-badge`).textContent(), `${otherImport.origin.inboxId} · imported`);
-    assert.equal(await page.locator(`a[href="/documents/${original.id}"] .inbox-badge`).count(), 0);
+    assert.equal(await attachedLink.textContent(), hostileTitle);
+    assert.equal(await page.locator(".doc__origin").count(), 0);
 
     await page.locator('html[data-theme="dark"]').waitFor();
     await chooseAppearance(page, "Light");
@@ -90,11 +88,11 @@ for (const kind of ["backend", "source"]) {
 
     await page.goto(`${origin}/`);
     await page.locator(`a.doc__title[href="/documents/${original.id}"]`).click();
-    await page.frameLocator("iframe").getByRole("heading", { name: "Existing destination original", exact: true }).waitFor();
+    await page.frameLocator("[data-document-frame]").getByRole("heading", { name: "Existing destination original", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/documents/Shared_ID");
     await returnToInbox(page, origin);
     await page.locator(`a.doc__title[href="/documents/${otherImport.id}"]`).click();
-    await page.frameLocator("iframe").getByRole("heading", { name: "Second origin with same bare ID", exact: true }).waitFor();
+    await page.frameLocator("[data-document-frame]").getByRole("heading", { name: "Second origin with same bare ID", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, `/documents/${otherImport.id}`);
     await returnToInbox(page, origin);
 
@@ -109,11 +107,11 @@ for (const kind of ["backend", "source"]) {
     assert.deepEqual(await rawContent.body(), isolationBytes);
     assert.equal(DOCUMENT_CSP.startsWith("sandbox allow-scripts;"), true);
     assert.equal(DOCUMENT_CSP.includes("allow-same-origin"), false);
-    const frameElement = page.locator("iframe");
+    const frameElement = page.locator("[data-document-frame]");
     assert.equal(await frameElement.getAttribute("sandbox"), "allow-scripts");
     assert.equal(await frameElement.getAttribute("src"), `/documents/${imported.id}/content`);
     assert.equal(await frameElement.getAttribute("title"), hostileTitle);
-    const frame = page.frameLocator("iframe");
+    const frame = page.frameLocator("[data-document-frame]");
     await frame.getByRole("heading", { name: "Imported isolation proof Ω 日本語 🦉", exact: true }).waitFor();
     await frame.locator("#isolation").getByText("isolated", { exact: true }).waitFor();
     await frame.locator("#storage").getByText("storage isolated", { exact: true }).waitFor();
@@ -128,13 +126,14 @@ for (const kind of ["backend", "source"]) {
 
     await store.revokeRoute(route.id, route.revision);
     await page.reload();
-    assert.equal(await page.locator("h1 .inbox-badge").textContent(), `${route.sourceInboxId} · detached`);
+    assert.equal(await page.locator(".reader__heading .document-type").textContent(), `${hostileType}, detached copy`);
+    assert.match(await page.locator(".document-details").textContent(), new RegExp(`${route.sourceInboxId} / Shared_ID \\(detached\\)`));
     await frame.locator("#isolation").getByText("isolated", { exact: true }).waitFor();
-    assert.equal(await page.locator("iframe").getAttribute("sandbox"), "allow-scripts");
+    assert.equal(await page.locator("[data-document-frame]").getAttribute("sandbox"), "allow-scripts");
     await assertRendererEscaped(page);
     await returnToInbox(page, origin);
     assert.equal(await page.locator("[data-search-text]").count(), 3);
-    assert.equal(await page.locator(`a[href="/documents/${imported.id}"] .inbox-badge`).textContent(), `${route.sourceInboxId} · detached`);
+    assert.deepEqual(await page.locator(".doc__origin").allTextContents(), ["Detached"]);
     await page.getByRole("searchbox", { name: "Search documents" }).fill("detached");
     await Promise.all([
       page.waitForURL((url) => url.searchParams.get("q") === "detached"),
@@ -143,7 +142,7 @@ for (const kind of ["backend", "source"]) {
     assert.equal(await page.locator("[data-search-text]").count(), 1);
     assert.equal(await page.locator(`a.doc__title[href="/documents/${imported.id}"]`).count(), 1);
     await page.reload();
-    assert.equal(await page.locator(`a.doc__title[href="/documents/${imported.id}"] .inbox-badge`).textContent(), `${route.sourceInboxId} · detached`);
+    assert.deepEqual(await page.locator(".doc__origin").allTextContents(), ["Detached"]);
 
     assert.deepEqual(pageErrors, []);
     assert(cdn.requestedUrls.includes("https://cdn.tailwindcss.com/"));

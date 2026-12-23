@@ -68,6 +68,7 @@ function renderLibrary(
 
   query = query.trim().slice(0, 200);
   const normalizedQuery = query.toLowerCase();
+  const previewResource = basePath ? "/content/" : "/preview";
   const documents = normalizedQuery
     ? allDocuments.filter((document) =>
         documentSearchFields(document)
@@ -129,27 +130,32 @@ function renderLibrary(
       : `<ol class="document-list" aria-label="Published documents">${documents
           .map(
             (document) =>
-              `<li class="doc${options.deletion ? " doc--deletable" : ""}" data-search-text="${escapeHtml(
+              `<li class="doc${options.deletion ? " doc--deletable" : ""}" data-document-key="${escapeHtml(getDocumentKey(document.metadata, document.inboxName))}" data-search-text="${escapeHtml(
                 documentSearchFields(document)
                   .join(" ")
                   .toLowerCase(),
               )}">
-                <a class="doc__title" href="${escapeHtml(document.documentPath)}">${escapeHtml(document.metadata.title)}${document.inboxName ? ` <span class="inbox-badge">${escapeHtml(document.inboxName)}</span>` : ""}${renderOriginBadge(document.metadata)}</a>
-                <time class="document-date" datetime="${escapeHtml(document.metadata.createdAt)}" data-local-date>${escapeHtml(formatDate(document.metadata.createdAt))}</time>
-                <span class="doc__source" title="${escapeHtml(document.metadata.sourceFileName)}">${escapeHtml(document.metadata.sourceFileName)}</span>
-                <span class="document-type">${escapeHtml(document.metadata.type)}</span>
+                <div class="doc__preview" aria-hidden="true" data-preview-src="${escapeHtml(document.documentPath.replace(/\/$/, "") + previewResource)}"${basePath ? "" : " data-skimmable"}></div>
+                <a class="doc__title" href="${escapeHtml(document.documentPath)}">${escapeHtml(document.metadata.title)}${document.inboxName ? ` <span class="inbox-badge">${escapeHtml(document.inboxName)}</span>` : ""}</a>
+                <div class="doc__meta">
+                  <time class="document-date" datetime="${escapeHtml(document.metadata.createdAt)}" data-local-date>${escapeHtml(formatDate(document.metadata.createdAt))}</time>
+                  ${document.metadata.type === "report" ? "" : `<span class="document-type">${escapeHtml(document.metadata.type)}</span>`}
+                  ${document.metadata.origin?.detached ? '<span class="doc__origin" title="This copy no longer receives changes from its original inbox">Detached</span>' : ""}
+                  <span class="doc__source" title="${escapeHtml(document.metadata.sourceFileName)}">${escapeHtml(document.metadata.sourceFileName)}</span>
+                </div>
                 ${options.deletion ? renderDocumentActions(document.metadata, document.documentPath, document.inboxName ?? options.inboxName ?? "Inbox") : ""}
               </li>`,
           )
           .join("")}</ol>`;
 
+  const isCompleteListing = !query && !hub?.inbox && !hasUnavailableInboxes;
   const countLabel = query
     ? `${documents.length} of ${allDocuments.length} documents`
     : `${documents.length} ${documents.length === 1 ? "document" : "documents"}`;
 
   return page(
     options.inboxName ? `${options.inboxName} | HTML Inbox` : "HTML Inbox",
-    `<main class="library" id="main-content">
+    `<main class="library" id="main-content" data-library-listing="${isCompleteListing ? "complete" : "partial"}">
       <header class="library__bar">
         ${renderBrand(homePath)}
         <h1 class="library__title">${escapeHtml(options.inboxName ?? "Inbox")}</h1>
@@ -171,7 +177,10 @@ function renderLibrary(
         </form>
         ${renderAppearanceMenu()}
       </header>
-      ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count>${countLabel}</p>
+      ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<div class="library__status">
+        <p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count>${countLabel}</p>
+        ${documents.length > 0 ? renderListingControls() : ""}
+      </div>
       ${
         options.clientSearch
           ? '<section class="empty-state" aria-labelledby="client-empty-title" data-client-empty hidden><h2 id="client-empty-title">No matching documents</h2><p>Nothing matches "<span data-client-empty-query></span>". Try another title, type, or source file name.</p><button class="empty-state__action" type="button" data-empty-clear>Clear search</button></section>'
@@ -202,12 +211,12 @@ export function renderDocumentShell(
 
   return page(
     metadata.title,
-    `<main class="document-view" id="main-content">
+    `<main class="document-view" id="main-content" data-open-document="${escapeHtml(getDocumentKey(metadata, options.documentBasePath ? options.inboxName : undefined))}">
       <header class="reader__bar">
         <a class="back-link toolbar-control" href="${homePath}" aria-label="Back to inbox" title="Back to inbox"><span aria-hidden="true">&#8592;</span><span class="back-link__text">Back to inbox</span></a>
         <div class="reader__heading">
-          <h1 class="document-title" title="${escapeHtml(metadata.title)}">${escapeHtml(metadata.title)}${renderOriginBadge(metadata)}</h1>
-          <span class="document-type">${escapeHtml(metadata.type)}</span>
+          <h1 class="document-title" title="${escapeHtml(metadata.title)}">${escapeHtml(metadata.title)}</h1>
+          <span class="document-type">${escapeHtml(metadata.type)}${metadata.origin?.detached ? ", detached copy" : ""}</span>
         </div>
         <button class="toolbar-control hide-frame" type="button" data-hide-frame>Hide frame</button>
         <details class="viewer-menu" data-viewer-menu>
@@ -366,6 +375,11 @@ function renderBrand(homePath: string): string {
   </a>`;
 }
 
+function renderListingControls(): string {
+  return `<p class="unread-summary" data-unread-summary hidden><span data-unread-count></span> <button class="text-button" type="button">Mark all as seen</button></p>
+        <label class="preview-size" data-preview-size-control hidden><span>Preview size</span><input type="range" min="0" max="3" step="1"></label>`;
+}
+
 function renderAppearanceMenu(): string {
   return `<details class="viewer-menu" data-viewer-menu hidden>
     <summary class="toolbar-control appearance-control">Appearance</summary>
@@ -408,16 +422,12 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
+function getDocumentKey(metadata: DocumentMetadata, inboxName?: string): string {
+  return inboxName ? `${inboxName}/${metadata.id}` : metadata.id;
+}
+
 function documentSearchFields(document: LibraryDocument): string[] {
   return [document.metadata.title, document.metadata.type, document.metadata.sourceFileName,
     ...(document.inboxName ? [document.inboxName] : []),
     ...(document.metadata.origin ? [document.metadata.origin.inboxId, document.metadata.origin.documentId, document.metadata.origin.detached ? "detached" : "imported"] : [])];
-}
-
-function renderOriginBadge(metadata: DocumentMetadata): string {
-  if (!metadata.origin) {
-    return "";
-  }
-
-  return ` <span class="inbox-badge" title="Origin ${escapeHtml(metadata.origin.inboxId)} / ${escapeHtml(metadata.origin.documentId)}">${escapeHtml(metadata.origin.inboxId)}${metadata.origin.detached ? " · detached" : " · imported"}</span>`;
 }

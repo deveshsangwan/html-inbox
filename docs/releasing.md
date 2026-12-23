@@ -2,6 +2,14 @@
 
 The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
 
+## Prepare 0.7.1
+
+This patch release redesigns the library, reader, website and documentation, and gives the skill new design guidance. Use `main`, version `0.7.1` and tag `latest`. It keeps the 0.7.0 commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2. The version stays in the 0.7 line because installed skills accept only 0.2.x through 0.7.x. Those skills would ignore an installed 0.8.0 and run their pinned fallback. Include the [0.7.1 upgrade notes](../CHANGELOG.md#upgrade-to-071).
+
+Merging deploys the website and makes the new skill available to `npx skills` before npm has 0.7.1. Publish soon after the merge commit passes Verify.
+
+Keep both skill fallbacks at 0.5.0 until npm serves 0.7.1. Pinning an unpublished version would break every skill user without a CLI. Move the fallback to 0.7.1 in a separate change after the public package passes its checks. `pnpm test:skills:package` downloads the fallback, so it cannot pass earlier.
+
 ## Prepare 0.7.0
 
 Use `main`, version `0.7.0` and tag `latest`. Retain Node >=20 and leave the `node20` tag for the 1.0 transition. Include the [0.7.0 upgrade notes](../CHANGELOG.md#upgrade-to-070). The hub filtering work originally prepared for 0.6.3 ships in this minor release.
@@ -53,13 +61,13 @@ If npm accepts the version but verification lags, inspect the registry and prese
    ```
 
 4. Review the change, commit it, and record the exact release commit. Keep the website guides consistent with the released commands.
-5. Inspect the packed files. Compare the tarball inventory with the clean ncc build. It must contain `bundle/index.js` and every emitted chunk alongside it, plus `README.md`, `LICENSE`, and `package.json`. Reject missing chunks, leftover output, runtime dependencies, credentials, inbox documents, and source tests. Install the inspected tarball in a fresh consumer and exercise both `--help` and an ordinary command that loads chunks.
+5. Inspect the packed files. Compare the tarball inventory with the clean ncc build. It must contain `bundle/index.js` and every emitted chunk alongside it, plus `README.md`, `LICENSE`, `BARLOW-LICENSE.txt`, and `package.json`. Reject missing chunks, leftover output, runtime dependencies, credentials, inbox documents, and source tests. Install the inspected tarball in a fresh consumer and exercise both `--help` and an ordinary command that loads chunks.
 
 On hosts where zsh startup adds Node to the resolver tests' restricted PATH, run verification with `ZDOTDIR` set to an empty temporary directory, then remove that directory. This isolates shell configuration without weakening the tests or changing the user's shell files.
 
 ## Publish locally
 
-The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths use `main` for 0.7.0. Under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
+The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths use `main` for 0.7.x before 1.0. Under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
 
 The explicit empty `--scope=` clears any default npm scope whose registry mapping could override the public registry for this unscoped package. Keep it on the authentication, publishing and verification commands. Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/ --scope=` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/ --scope=`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
@@ -165,7 +173,7 @@ The package owner must configure a trusted publisher once in [html-inbox package
 | Organization or user | `deveshsangwan` |
 | Repository | `html-inbox` |
 | Workflow filename | `publish.yml` |
-| Environment name | `npm` (protected, restricted to `main` for 0.7.0) |
+| Environment name | `npm` (protected, restricted to `main` for 0.7.x before 1.0) |
 | Allowed actions | Enable direct `npm publish` |
 
 The workflow file must already exist on GitHub. New trusted-publisher configurations can allow staged publishing alone; this workflow uses direct publishing, so select its permission explicitly. See the [current npm trusted-publisher documentation](https://docs.npmjs.com/trusted-publishers/).

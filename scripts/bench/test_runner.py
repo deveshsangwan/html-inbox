@@ -76,6 +76,7 @@ if command == 'export':
     digest = hashlib.sha256()
     for name in sorted(['index.html', '__html-inbox/ownership.json', inbox + '/index.html',
                         inbox + '/assets/viewer.js', inbox + '/assets/viewer.css',
+                        inbox + '/assets/BARLOW-LICENSE.txt', inbox + '/assets/barlow-500.woff2', inbox + '/assets/barlow-semi-condensed-600.woff2',
                         inbox + '/security-headers.json']):
         path = Path(out, name)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,7 +431,8 @@ class RunnerTests(unittest.TestCase):
     def test_export_missing_any_required_file_fails(self):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
                  'i/AAECAwQFBgcICQoLDA0ODw/index.html': 'exactly one inbox index',
-                 'i/AAECAwQFBgcICQoLDA0ODw/assets/viewer.js': 'file set differs'}
+                 'i/AAECAwQFBgcICQoLDA0ODw/assets/viewer.js': 'file set differs',
+                 'i/AAECAwQFBgcICQoLDA0ODw/assets/barlow-500.woff2': 'file set differs'}
         for name, expected_error in cases.items():
             with self.subTest(missing=name):
                 output = self.root / f'results-{name.replace("/", "-")}'

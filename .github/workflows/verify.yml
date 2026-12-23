@@ -279,8 +279,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Install headless browser
-        run: node node_modules/playwright/cli.js install --only-shell chromium
+      # The headless shell alone has no back/forward cache to test.
+      - name: Install browser
+        run: node node_modules/playwright/cli.js install chromium
 
       - name: Browser tests
         run: node scripts/run-browser-tests.mjs

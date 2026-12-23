@@ -24,7 +24,7 @@
     root.dataset.theme = theme;
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#101827" : "#f8fafc");
+      ?.setAttribute("content", theme === "dark" ? "#22272b" : "#e6ebee");
 
     const action = theme === "dark" ? "light" : "dark";
     for (const button of document.querySelectorAll("[data-theme-toggle]")) {

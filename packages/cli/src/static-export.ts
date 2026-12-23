@@ -12,9 +12,11 @@ import { assertInboxCapability, assertUuidV4 } from "./validation";
 import {
   DOCUMENT_CSP,
   SHELL_CSP,
+  VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
 } from "./viewer-assets";
+import { BARLOW_LICENSE } from "./viewer-fonts";
 import { renderDocumentShell, renderIndex } from "./viewer-render";
 import type { Appearance } from "./preferences";
 
@@ -113,6 +115,12 @@ export async function exportStaticSnapshot(
       }));
       await writeFile(`${inboxPath.slice(1)}/assets/viewer.css`, VIEWER_STYLES);
       await writeFile(`${inboxPath.slice(1)}/assets/viewer.js`, VIEWER_SCRIPT);
+
+      for (const font of VIEWER_FONTS) {
+        await writeFile(`${inboxPath.slice(1)}/assets/${font.fileName}`, font.bytes);
+      }
+
+      await writeFile(`${inboxPath.slice(1)}/assets/BARLOW-LICENSE.txt`, BARLOW_LICENSE);
 
       for (const metadata of documents) {
         await addDocumentFiles(writeFile, reader, metadata, inboxPath, options.appearance);

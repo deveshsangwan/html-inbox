@@ -360,6 +360,7 @@ export function initializeViewer(): void {
         if (empty) empty.hidden = !query || visible > 0;
         if (emptyQuery) emptyQuery.textContent = value.trim().slice(0, 200);
         if (clear) clear.hidden = !query;
+        document.dispatchEvent(new CustomEvent("html-inbox:filter"));
       };
 
       const restoreSearch = () => {
@@ -406,13 +407,22 @@ export function initializeViewer(): void {
   media.addEventListener("change", () => {
     if (mode === "system") applyMode(mode);
   });
-  window.addEventListener("storage", (event) => {
-    if (event.key !== storageKey && event.key !== null) {
-      return;
-    }
 
+  const refreshMode = () => {
     mode = readMode();
     applyMode(mode);
+  };
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === storageKey || event.key === null) {
+      refreshMode();
+    }
+  });
+  window.addEventListener("pageshow", (event) => {
+    // A page kept in memory hears nothing about changes made on the next one.
+    if (event.persisted) {
+      refreshMode();
+    }
   });
 
   document.addEventListener("DOMContentLoaded", initialize, { once: true });
