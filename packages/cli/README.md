@@ -1,24 +1,20 @@
 # HTML Inbox
 
-HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+HTML Inbox is a local library for the HTML reports, notes and dashboards your AI agents generate. Browse previews by day or search by title, type or file name.
 
-Version 0.7.2 opens managed inboxes again after a restart changes their disk's device number, and replaces the library's toolbar with the inbox names as the heading. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them. See the [0.7.2 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-072).
+[Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [GitHub](https://github.com/deveshsangwan/html-inbox) | [Upgrading](https://github.com/deveshsangwan/html-inbox/blob/main/README.md#update-skills-and-the-cli)
 
-Version 0.7.1 redesigns the library as a wall of document previews, adds previous and next links to the reader, and returns you to the same place in the library when you go back. Stop verified viewers, hubs and sync workers with the old executable before upgrading, then restart them to load the new design. See the [0.7.1 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-071).
+![HTML Inbox library showing generated reports, plans and dashboards as page previews grouped by day](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/docs/assets/library.png)
 
-Version 0.7.0 improves viewer navigation, large library listings, CLI startup, managed exports and repeated sync. Stop verified viewers, hubs and sync workers with the old executable before upgrading. Restart them afterward to load the changes. See the [0.7.0 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-070).
+## Try it
 
-Version 0.6.2 repairs explicit offline quarantine and interrupted maintenance after ownership-anchor changes. Ordinary publication and signing still fail closed; quarantine does not restore the old identity or publication. Stop verified viewers, hubs and independent sync workers with the old executable before updating, then restart them. If ownership checks prevent normal lifecycle commands, follow the recovery guidance instead of bypassing them. See the [0.6.2 upgrade notes](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-062).
+Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/examples/report.html) as `report.html`. With Node.js 20 or newer and npm, run this command in the same folder.
 
-Version 0.6.0 adds opt-in managed synchronization on POSIX systems, with independent workers and explicit route, credential and TLS configuration. Ordinary unenrolled libraries remain supported on Windows. Read the [0.6.0 migration and rollback limits](https://github.com/deveshsangwan/html-inbox/blob/main/docs/named-inboxes.md#upgrade-to-060) before enrollment. Version 0.5.0 introduced live-reader deletion, 0.4.0 reader copying, and 0.3.0 named libraries and local hubs. Check the executable's `--help` and the running reader for actual capabilities. Updating a skill does not update the CLI or a running viewer.
+```sh
+npx html-inbox@0.7 publish ./report.html --title "SvelteKit migration report" --type report
+```
 
-HTML Inbox stores generated HTML reports in a local library, previews them through a sandboxed viewer, and can publish unlisted snapshots of eligible local originals to a user-owned Cloudflare Pages project. Public static and cloud exports exclude synced imports, detached imports and fork-inherited originals. The live viewer listens on loopback by default.
-
-Library commands choose explicit `--inbox` / absolute `--home`, then process `HTML_INBOX_NAME` / `HTML_INBOX_HOME`, then a configured default. Without a binding or default, registered entries require a choice by exact name or `#N` row for that operation, with stdin, stdout, and stderr all attached to TTYs. Redirecting any one of those streams disables the picker. Pipelines, non-TTY callers, and `--json` fail with names and explicit-selector guidance on stderr, leaving stdout empty. Even one entry requires a choice; no choice changes a default or current inbox. With no registered entries, legacy first use at `~/.html-inbox` remains. `HTML_INBOX_HOME` also works with the legacy fallback.
-
-Human status, catalog, and document lists use text or tables. Use advertised `--json` flags for automation and `html-inbox inbox list --running [--json]` for registered, verified running viewers. Check running-only, viewer JSON, and service JSON support separately. Unregistered libraries are not auto-discovered. Unenrolled plain publication, detached viewer startup, and hub startup keep URL-only stdout. Managed publication prints a saved-local and delivery receipt; JSON uses `viewer.url` for the reader link and includes `local.durable`, delivery and worker state. Exit 2 means durable pending, 3 durable blocked, and 130 cancellation after save when a saved result is present. Preserve the saved report, intended target and retry obligations; nonzero delivery status does not authorize duplicate publication or a new target. In 0.3.0, viewer status/stop and service commands print readable text by default; add `--json` in scripts that previously parsed their default JSON. Published 0.2.x commands emit JSON without that flag; check help before adding it to an older executable. JSON never prompts; CLI deletion still requires `--force` and remote revocation `--yes`.
-
-On POSIX filesystems that enforce Unix permissions, ordinary library operations create and tighten managed directories to `0700` and files to `0600`. Catalog inspection, picker reads, and hub source reads do not repair source permissions. On Windows, privacy relies on existing and inherited filesystem ACLs. The CLI does not install or verify owner-only Windows ACLs. Use a protected local user directory and restrict access throughout its subtree, including remote-state files containing bearer capabilities. See the [Windows storage prerequisites](https://github.com/deveshsangwan/html-inbox/blob/main/docs/threat-model.md#windows-storage-prerequisites) before storing sensitive content. Exports and temporary credential logs need protected locations too.
+In a new inbox, `publish` saves the report on your computer and starts a local viewer in the background. Open the link it prints, then choose **Back to inbox** to see the library.
 
 ## Set up your agent
 
@@ -64,6 +60,16 @@ npx html-inbox --help
 
 You can add a skill later with the commands above. Read the [documentation website](https://deveshsangwan.github.io/html-inbox/docs/) for installation, publishing, self-hosting, static sharing, command reference, and troubleshooting. Source and maintainer guides are in the [project repository](https://github.com/deveshsangwan/html-inbox#readme).
 
+## How it works
+
+HTML Inbox stores generated HTML reports in a local library, previews them through a sandboxed viewer, and can publish unlisted snapshots of eligible local originals to a user-owned Cloudflare Pages project. Public static and cloud exports exclude synced imports, detached imports and fork-inherited originals. The live viewer listens on loopback by default.
+
+Library commands choose explicit `--inbox` / absolute `--home`, then process `HTML_INBOX_NAME` / `HTML_INBOX_HOME`, then a configured default. Without a binding or default, registered entries require a choice by exact name or `#N` row for that operation, with stdin, stdout, and stderr all attached to TTYs. Redirecting any one of those streams disables the picker. Pipelines, non-TTY callers, and `--json` fail with names and explicit-selector guidance on stderr, leaving stdout empty. Even one entry requires a choice; no choice changes a default or current inbox. With no registered entries, legacy first use at `~/.html-inbox` remains. `HTML_INBOX_HOME` also works with the legacy fallback.
+
+Human status, catalog, and document lists use text or tables. Use advertised `--json` flags for automation and `html-inbox inbox list --running [--json]` for registered, verified running viewers. Check running-only, viewer JSON, and service JSON support separately. Unregistered libraries are not auto-discovered. Unenrolled plain publication, detached viewer startup, and hub startup keep URL-only stdout. Managed publication prints a saved-local and delivery receipt; JSON uses `viewer.url` for the reader link and includes `local.durable`, delivery and worker state. Exit 2 means durable pending, 3 durable blocked, and 130 cancellation after save when a saved result is present. Preserve the saved report, intended target and retry obligations; nonzero delivery status does not authorize duplicate publication or a new target. In 0.3.0, viewer status/stop and service commands print readable text by default; add `--json` in scripts that previously parsed their default JSON. Published 0.2.x commands emit JSON without that flag; check help before adding it to an older executable. JSON never prompts; CLI deletion still requires `--force` and remote revocation `--yes`.
+
+On POSIX filesystems that enforce Unix permissions, ordinary library operations create and tighten managed directories to `0700` and files to `0600`. Catalog inspection, picker reads, and hub source reads do not repair source permissions. On Windows, privacy relies on existing and inherited filesystem ACLs. The CLI does not install or verify owner-only Windows ACLs. Use a protected local user directory and restrict access throughout its subtree, including remote-state files containing bearer capabilities. See the [Windows storage prerequisites](https://github.com/deveshsangwan/html-inbox/blob/main/docs/threat-model.md#windows-storage-prerequisites) before storing sensitive content. Exports and temporary credential logs need protected locations too.
+
 ## Update skills and the CLI
 
 Skill updates and npm package updates are separate. Update the global main skill by name:
@@ -75,6 +81,18 @@ npx skills update html-inbox -g
 For project scope, run `npx skills update html-inbox -p` from that project. Substitute `html-inbox-remote` to update the optional Cloudflare skill. Omitting the name updates all skills in the selected scope. Interactive `npx skills update` without scope flags prompts for scope; `skills check` is an update alias, not a read-only check.
 
 You can also rerun the original `skills add` command with the same scope and agent selection. Refresh the whole skill, including its bundled references and scripts. The npm fallback remains pinned until updated skill instructions change it.
+
+### Before upgrading the CLI
+
+Use the old executable to stop all verified viewers, hubs and independent sync workers. Keep the same inbox binding. Confirm that everything has stopped before you back up the library and install the new version. Restart the components you use after upgrading.
+
+If ownership checks fail, publishing and signing stay blocked. Preserve the inbox and follow the [ownership recovery guide](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/ownership-recovery.md). Never bypass the checks. Quarantine does not restore the old identity or re-enable publishing.
+
+Read the [changelog](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md) or go straight to the upgrade notes for [0.7.2](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-072), [0.7.1](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-071), [0.7.0](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-070) and [0.6.2](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-062).
+
+HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+
+Version 0.6.0 adds opt-in managed synchronization on POSIX systems, with independent workers and explicit route, credential and TLS configuration. Ordinary unenrolled libraries remain supported on Windows. Read the [0.6.0 migration and rollback limits](https://github.com/deveshsangwan/html-inbox/blob/main/docs/named-inboxes.md#upgrade-to-060) before enrollment. Version 0.5.0 introduced live-reader deletion, 0.4.0 reader copying, and 0.3.0 named libraries and local hubs. Check the executable's `--help` and the running reader for actual capabilities. Updating a skill does not update the CLI or a running viewer.
 
 Upgrading from 0.2.x, 0.3.x, or 0.4.x to 0.5.0 changes live reader permissions. After an authorized update and restart, every reachable loopback, LAN, and Tailscale reader can permanently delete individual documents. Every live hub reader can delete from all mounted inboxes, including stopped or privately served sources; filters do not limit authority. Deletion is always available in 0.5.x. Publishing, process control, and hub membership stay in the local CLI. Original source files and existing static copies remain unchanged, and static snapshots remain read-only.
 
