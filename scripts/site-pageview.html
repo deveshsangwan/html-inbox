@@ -1,0 +1,42 @@
+<!doctype html>
+<meta name="referrer" content="no-referrer" />
+<title>Pageview</title>
+<script>
+  // Keep enhanced measurement away from the page's query, links and demo.
+  const source = window.frameElement?.dataset;
+
+  if (
+    location.href === "https://deveshsangwan.github.io/html-inbox/assets/pageview.html" &&
+    source?.measurementId &&
+    localStorage.getItem("html-inbox-site-analytics") === "allow"
+  ) {
+    window.dataLayer = [];
+
+    function gtag() {
+      window.dataLayer.push(arguments);
+    }
+
+    gtag("consent", "default", {
+      analytics_storage: "granted",
+      ad_storage: "denied",
+      ad_user_data: "denied",
+      ad_personalization: "denied",
+    });
+    gtag("js", new Date());
+    gtag("config", source.measurementId, {
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+      cookie_expires: 0,
+      cookie_prefix: "html_inbox_site",
+      cookie_path: "/html-inbox/",
+      page_location: source.pageLocation,
+      page_title: source.pageTitle,
+      page_referrer: "",
+      send_page_view: true,
+    });
+
+    const tag = document.createElement("script");
+    tag.src = `https://www.googletagmanager.com/gtag/js?id=${source.measurementId}`;
+    document.head.append(tag);
+  }
+</script>
