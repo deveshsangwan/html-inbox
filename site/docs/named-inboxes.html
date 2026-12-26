@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Keep work and personal HTML reports separate with named inboxes. Choose which library to serve over Tailscale, sync or read through a local hub."
+      content="Keep work and personal HTML reports separate with named inboxes. Sync selected inboxes over LAN or Tailscale, or read them through a local hub."
     />
     <title>Named inboxes and hubs | HTML Inbox docs</title>
     <link
@@ -160,7 +160,7 @@
           The skill fallback is published 0.7.1, including deletion, copying,
           named inboxes and managed sync on Linux and macOS. Review saved exposure and hub mounts,
           the <a href="named-inboxes.html#upgrade-050">0.5.0 permission change</a>,
-          and <a href="named-inboxes.html#upgrade-060">0.6.0 opt-in enrollment</a>
+          and <a href="#upgrade-060">0.6.0 opt-in enrollment</a>
           before upgrading.
         </p>
         <h2 id="work-personal">Keep work and personal reports separate</h2>
@@ -183,10 +183,53 @@ html-inbox list --inbox work</code></pre>
           <code>html-inbox viewer --inbox work --port 4321</code>.
         </p>
         <p>
-          To <a href="tailscale.html#sync">sync personal reports to a home
+          To <a href="#sync">sync personal reports to a home
           server</a>, configure only the personal inboxes. Keep work out of
           shared hubs. Anyone who can open a live hub can read and delete
           reports from every mounted inbox, regardless of the active filter.
+        </p>
+        <h2 id="sync">Sync reports over LAN or Tailscale</h2>
+        <p>
+          Keep <a href="#work-personal">work and personal
+          inboxes</a> on your Mac. Configure a route from the personal inbox to
+          a separate inbox on your home server. After a report arrives, you
+          can read that copy from the server even while your Mac is asleep.
+          You can also configure routes between servers.
+        </p>
+        <p>
+          Choose a network the two machines can use to reach each other.
+          On the same local network, use their LAN addresses. For a tailnet,
+          use their Tailscale addresses. Sync uses HTTPS in both cases.
+          Neither <a href="lan.html">LAN viewer access</a> nor
+          <a href="tailscale.html">Tailscale Serve</a> enables sync.
+          Your phone only needs access to the viewer.
+        </p>
+        <ol>
+          <li>
+            On Linux or macOS, review the
+            <a href="#upgrade-060">format change and backup steps</a>
+            before enrolling each participating inbox.
+          </li>
+          <li>
+            Configure each listening worker with its specific LAN or Tailscale IP,
+            its own port and a TLS certificate valid for the address peers use.
+            Provision credentials and
+            <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-interface.md#configuration">matching routes</a>
+            at both ends. Approve the source inboxes and directions you intend.
+            Matching inbox names alone do not connect them.
+          </li>
+          <li>
+            Follow the
+            <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md">worker setup guide</a>
+            to enable background sync. Publish a sample report and check
+            <a href="cli-reference.html#sync">delivery status</a> and the
+            destination library. A local save alone does not confirm delivery.
+          </li>
+        </ol>
+        <p>
+          Stopping a viewer leaves its sync worker running. Deleting an original
+          propagates to authorized copies on reconnection. Deleting a received
+          copy only hides it in that inbox. Managed storage retains the bytes.
         </p>
         <h2 id="catalog">Name an existing or new library</h2>
         <div class="docs-code">
@@ -457,6 +500,7 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
           <p class="docs-toc-label">On this page</p>
           <ul>
             <li><a href="#work-personal">Work and personal inboxes</a></li>
+            <li><a href="#sync">Sync over LAN or Tailscale</a></li>
             <li><a href="#catalog">Name libraries</a></li>
             <li><a href="#selection">Select a destination</a></li>
             <li><a href="#hub">Read through a hub</a></li>

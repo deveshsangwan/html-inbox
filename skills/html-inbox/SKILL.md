@@ -1,6 +1,6 @@
 ---
 name: html-inbox
-description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named inboxes for work and personal reports, hubs, appearance, viewer startup at boot, LAN access, reading reports from a remote server on your phone over Tailscale, or managed sync between selected inboxes on macOS and Linux. Skip ordinary website edits and email inboxes.
+description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named inboxes for work and personal reports, hubs, appearance, viewer startup at boot, LAN access, reading reports from a remote server on your phone over Tailscale, or managed sync over a local network (LAN) or Tailscale between selected inboxes on macOS and Linux. Skip ordinary website edits and email inboxes.
 ---
 
 # HTML Inbox
@@ -84,6 +84,8 @@ inbox publish ./report.html --title "SvelteKit Migration Report" --type report
 Quote paths and metadata when they contain shell-significant characters. Keep the selected `HTML_INBOX_HOME`, `HTML_INBOX_PORT`, and `HTML_INBOX_TAILSCALE_COMMAND` unchanged throughout the operation. Ordinary publishing preserves the inbox's saved port and exposure. Choose a different library or port only for a user-requested change or a verified port conflict.
 
 For an unenrolled library, publication succeeds when the command exits 0 and prints its document URL. It may use loopback HTTP, a LAN interface URL, or Tailscale HTTPS. Preserve the exact reader URL, including an already exposed viewer's network URL.
+
+Managed sync can use a LAN or Tailscale for connectivity. It requires its own HTTPS worker configuration and approved routes. Neither viewer mode enables sync.
 
 Managed publication requires a CLI with the advertised `sync` commands. The published 0.7.1 fallback has them on Linux and macOS. An installed 0.2.x through 0.5.x CLI does not. Report that prerequisite rather than changing the executable, inbox or format. Enrollment is a separate opt-in operation, never a publishing prerequisite to perform automatically. Read the [managed worker and publication contract](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) before configuring or operating managed sync.
 

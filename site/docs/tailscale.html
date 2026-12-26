@@ -398,45 +398,13 @@ html-inbox viewer status</code></pre>
           record the exact reviewed official source and CLI contracts.
         </p>
 
-        <h2 id="sync">Sync reports from a Mac to a home server</h2>
+        <h2 id="sync">Sync reports over Tailscale</h2>
         <p>
-          Keep <a href="named-inboxes.html#work-personal">work and personal
-          inboxes</a> on your Mac. Configure a route from the personal inbox to
-          a separate inbox on your home server. After a report arrives, you
-          can read that copy from the server even while your Mac is asleep.
-          You can also configure routes between servers.
-        </p>
-        <p>
-          Tailscale provides network connectivity. Only explicitly configured
-          inboxes exchange reports. Starting <code>viewer --tailscale</code>
-          serves a library without enabling sync. A phone only needs access
-          to the viewer.
-        </p>
-        <ol>
-          <li>
-            On Linux or macOS, review the
-            <a href="named-inboxes.html#upgrade-060">format change and backup steps</a>
-            before enrolling each participating inbox.
-          </li>
-          <li>
-            Configure the receiving worker with a specific Tailscale IP,
-            its own port and TLS certificate. Provision credentials and
-            <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-interface.md#configuration">matching routes</a>
-            at both ends. Approve the source inboxes and directions you intend.
-            Matching inbox names alone do not connect them.
-          </li>
-          <li>
-            Follow the
-            <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md">worker setup guide</a>
-            to enable background sync. Publish a sample report and check
-            <a href="cli-reference.html#sync">delivery status</a> and the
-            destination library. A local save alone does not confirm delivery.
-          </li>
-        </ol>
-        <p>
-          Stopping a viewer leaves its sync worker running. Deleting an original
-          propagates to authorized copies on reconnection. Deleting a received
-          copy only hides it in that inbox. Managed storage retains the bytes.
+          Tailscale Serve gives a phone or computer access to a running viewer.
+          To copy reports between inboxes, <a href="named-inboxes.html#sync">set
+          up managed sync</a> separately. Use the receiving machine’s Tailscale
+          IP for its sync listener, with its own port, credentials and TLS.
+          The same workflow also works <a href="lan.html#sync">over a LAN</a>.
         </p>
         <nav class="docs-page-links" aria-label="Adjacent documentation pages">
           <a href="lan.html">Previous: LAN access</a
@@ -468,7 +436,7 @@ html-inbox viewer status</code></pre>
                 >Account storage and compatibility</a
               >
             </li>
-            <li><a href="#sync">Sync from a Mac to a server</a></li>
+            <li><a href="#sync">Sync over Tailscale</a></li>
           </ul>
         </nav>
       </aside>

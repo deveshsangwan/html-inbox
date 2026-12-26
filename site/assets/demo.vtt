@@ -2,8 +2,8 @@ WEBVTT
 
 1
 00:00:00.000 --> 00:00:03.900
-Using T3 Code remotely? Read the server’s
-HTML reports on a phone over Tailscale.
+Using T3 Code remotely? Read reports
+on your phone over LAN or Tailscale.
 
 2
 00:00:03.900 --> 00:00:07.700
@@ -17,8 +17,8 @@ to skim the report.
 
 4
 00:00:10.900 --> 00:00:15.500
-Optional sync copies a dashboard from
-a personal Mac to a home server.
+Sync from a personal Mac to a home
+server over your LAN or Tailscale.
 
 5
 00:00:15.500 --> 00:00:18.300

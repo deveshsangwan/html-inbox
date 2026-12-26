@@ -4,9 +4,9 @@
 
 HTML Inbox is a searchable local library for HTML reports, dashboards and plans from Codex, Claude Code and other tools. Skim previews across projects or search by title, type or filename.
 
-- **Read from another device.** Using T3 Code from your phone while your agent runs on a home server? [Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html) gives you an HTTPS link to the live library. A new inbox stays local by default.
+- **Read from another device.** Using T3 Code from your phone while your agent runs on a home server? Open the library on your [trusted LAN](https://deveshsangwan.github.io/html-inbox/docs/lan.html) or over HTTPS with [Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). A new inbox stays local by default.
 - **Keep work and personal reports separate.** [Named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) have their own documents, viewer settings and sync configuration.
-- **Sync between your Mac and servers.** [Managed sync](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html#sync) can copy personal reports from your Mac to a home server over Tailscale while work stays local. You choose which Linux or macOS inboxes participate and configure each route.
+- **Sync between your Mac and servers.** [Managed sync](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync) can copy personal reports from your Mac to a home server over your local network (LAN) or Tailscale while work stays local. You choose which Linux or macOS inboxes participate and configure each route.
 
 [Watch the 30-second demo](https://deveshsangwan.github.io/html-inbox/#demo) | [Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
 
@@ -24,20 +24,23 @@ In a new inbox, `publish` saves the report on your computer and starts a local v
 
 Publishing saves a copy. You can close the chat or remove a temporary Git worktree and keep the report if the library lives outside the worktree. Embed images and styles in the page so they travel with it.
 
-## Read the report on your phone over Tailscale
+## Read the report on your phone over LAN or Tailscale
 
-If your agent runs on a remote machine, its localhost link only works there. Connect both devices to your tailnet and check the [Tailscale prerequisites](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html#prerequisites), including MagicDNS, HTTPS and permission to use Serve.
+If your agent runs on a remote machine, its localhost link only works there. Choose how your phone will reach the viewer.
+
+- **On a trusted local network**, [LAN mode](https://deveshsangwan.github.io/html-inbox/docs/lan.html#selected-address) serves the library over HTTP. Use the server’s LAN address to limit which interface listens.
+- **Over Tailscale**, connect both devices to your tailnet and check the [prerequisites](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html#prerequisites), including MagicDNS, HTTPS and permission to use Serve.
 
 **Restrict access to trusted readers first.** Anyone who can reach the live viewer can read and delete documents throughout the library. There is no separate reader login.
 
-To switch the running viewer from the example above, run these commands on the machine that saved the report, using the same inbox.
+On the machine that saved the report, stop the running viewer with `npx html-inbox@0.7 viewer stop`. Choose one command for the same inbox.
 
-```sh
-npx html-inbox@0.7 viewer stop
-npx html-inbox@0.7 viewer --tailscale
-```
+| Network | Start the viewer |
+| --- | --- |
+| Trusted LAN | `npx html-inbox@0.7 viewer --lan --host 192.168.1.20` (replace the example IP with the server’s LAN address) |
+| Tailscale | `npx html-inbox@0.7 viewer --tailscale` |
 
-Open the printed HTTPS link on your phone and tap the report. The viewer must stay running. HTML Inbox remembers this mode. To return to local access, stop the viewer again and run `npx html-inbox@0.7 viewer --loopback`.
+Open the printed address on your phone and tap the report. The viewer must stay running. HTML Inbox remembers this mode. To return to local access, stop the viewer again and run `npx html-inbox@0.7 viewer --loopback`.
 
 ## Keep work and personal reports separate
 
@@ -49,7 +52,7 @@ Use different ports for simultaneous viewers on the same computer. A shared hub 
 
 Suppose a migration report already lives on your home server. Configure a route from the Mac’s personal inbox to the server’s personal inbox, then publish a dashboard on your Mac. Once it arrives, you can read both pages from your phone even while the Mac is asleep. The home server and its viewer must stay online. You can also configure routes between servers.
 
-Sync is optional. Joining a tailnet or starting the viewer does not enroll any inbox. [Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
+Sync uses HTTPS on both LAN and Tailscale. Neither viewer mode enables it. [Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
 
 ## Set up your agent
 

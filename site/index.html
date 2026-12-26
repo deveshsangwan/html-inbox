@@ -7,13 +7,13 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone over Tailscale and sync between your Mac and home server."
+      content="Search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone and sync between your Mac and home server over LAN or Tailscale."
     />
     <title>HTML Inbox | Save and search AI reports across devices</title>
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://deveshsangwan.github.io/html-inbox/" />
     <meta property="og:title" content="HTML Inbox | Agent on a server. Report on your phone." />
-    <meta property="og:description" content="Keep work and personal reports separate. Read over Tailscale and sync selected inboxes from your Mac to your home server." />
+    <meta property="og:description" content="Keep work and personal reports separate. Sync from your Mac to a home server over your LAN or Tailscale. Read on your phone." />
     <meta property="og:image" content="https://deveshsangwan.github.io/html-inbox/assets/demo.webp" />
     <meta property="og:image:alt" content="A migration report open on a phone beside the HTML Inbox library." />
     <meta name="twitter:card" content="summary_large_image" />
@@ -24,7 +24,7 @@
         "@type": "SoftwareSourceCode",
         "name": "HTML Inbox",
         "url": "https://deveshsangwan.github.io/html-inbox/",
-        "description": "Open source CLI and agent skill for saving and searching HTML reports from Codex, Claude Code and other tools in separate work and personal inboxes. Read reports on your phone over Tailscale Serve. Managed sync copies reports between selected Linux and macOS inboxes.",
+        "description": "Open source CLI and agent skill for saving and searching HTML reports from Codex, Claude Code and other tools in separate work and personal inboxes. Read reports on your phone over a trusted LAN or Tailscale Serve. Managed sync copies reports between selected Linux and macOS inboxes over LAN or Tailscale.",
         "codeRepository": "https://github.com/deveshsangwan/html-inbox",
         "license": "https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE",
         "programmingLanguage": "TypeScript",
@@ -95,8 +95,10 @@
           <p>
             Save and search HTML reports from Codex and Claude Code in
             <a href="docs/named-inboxes.html#work-personal">separate work and personal inboxes</a>.
-            Read on your phone over <a href="docs/tailscale.html">Tailscale</a>
-            or <a href="docs/tailscale.html#sync">sync reports from your Mac to a home server</a>.
+            Read on your phone or <a href="docs/named-inboxes.html#sync">sync
+            from your Mac to a home server</a> over your
+            <a href="docs/lan.html">local network</a> or
+            <a href="docs/tailscale.html">Tailscale</a>.
           </p>
           <div>
             <div class="command">
@@ -142,9 +144,9 @@
             “migration” on your Mac to find the same report.
           </p>
           <p>
-            The diagram shows a dashboard syncing from a personal Mac to a home
-            server. You can leave the work inbox on the Mac. Sync requires
-            separate setup on both machines.
+            The diagram shows a dashboard syncing from a personal Mac to a
+            home server over LAN or Tailscale. Set up sync on both machines
+            for just the personal inbox and keep work on the Mac.
           </p>
           <p>
             New inboxes stay local by default. Anyone who can reach a live

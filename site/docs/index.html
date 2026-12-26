@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Publish a first HTML report with an agent or the CLI. Read from your phone over Tailscale or sync reports between servers."
+      content="Publish a first HTML report with an agent or the CLI. Read from your phone or sync reports between servers over LAN or Tailscale."
     />
     <title>Start with one HTML file | HTML Inbox docs</title>
     <link
@@ -155,10 +155,10 @@
         <p>
           Using T3 Code from another device?
           <a href="agent-setup.html#phone">Read a remote agent’s report on your phone</a>
-          over Tailscale. You can <a href="named-inboxes.html#work-personal">keep
+          on a <a href="lan.html">trusted LAN</a> or over <a href="tailscale.html">Tailscale</a>. You can <a href="named-inboxes.html#work-personal">keep
           work and personal reports separate</a> and
-          <a href="tailscale.html#sync">sync a personal inbox from your Mac
-          to a home server</a>.
+          <a href="named-inboxes.html#sync">sync a personal inbox from your Mac
+          to a home server</a> over either network.
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
@@ -354,8 +354,12 @@ html-inbox viewer stop</code></pre>
           <a class="docs-card" href="tailscale.html"
             ><strong>Use Tailscale</strong
             ><span
-              >Read from another device or configure server sync separately.</span
+              >Read the live library over HTTPS inside your tailnet.</span
             ></a
+          >
+          <a class="docs-card" href="named-inboxes.html#sync"
+            ><strong>Sync over LAN or Tailscale</strong
+            ><span>Copy reports between selected inboxes on macOS and Linux.</span></a
           >
           <a class="docs-card" href="boot-services.html"
             ><strong>Start before login</strong

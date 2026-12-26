@@ -1,6 +1,6 @@
 # Tailscale viewer integration
 
-Running an agent on a home server? [Open the live library on your phone over Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). To copy reports from your Mac to that server, [configure managed sync separately](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html#sync). You can leave a [work inbox](named-inboxes.md) local while syncing a personal inbox.
+Running an agent on a home server? Read the live library on your phone over a [trusted LAN](https://deveshsangwan.github.io/html-inbox/docs/lan.html) or [Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). To copy reports from your Mac to that server, [configure managed sync over LAN or Tailscale](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync). You can leave a [work inbox](named-inboxes.md) local while syncing a personal inbox.
 
 Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.7.1, including deletion, copying, named inboxes and managed sync on Linux and macOS. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
 

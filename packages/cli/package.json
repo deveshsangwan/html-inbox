@@ -1,7 +1,7 @@
 {
   "name": "html-inbox",
   "version": "0.7.2",
-  "description": "Save and search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone over Tailscale and sync selected inboxes between your Mac and servers.",
+  "description": "Save and search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone and sync selected inboxes over LAN or Tailscale.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -21,6 +21,7 @@
     "claude-code",
     "local-first",
     "t3-code",
+    "lan",
     "tailscale",
     "sync",
     "self-hosted",
