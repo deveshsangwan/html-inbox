@@ -353,6 +353,13 @@ test("going back to a deleted document keeps the browser's own place", { timeout
   await page.locator(".filmstrip").waitFor();
 
   await backend.deleteDocument(documents[6].id);
+  // Let the cached list discover the deletion before its fonts finish loading.
+  await page.addInitScript(() => {
+    if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") {
+      Object.defineProperty(document.fonts, "ready", { value: new Promise(() => {}) });
+    }
+  });
+
   await page.goBack();
   await page.locator(".document-list").waitFor();
   // The browser can show its own copy of the list first, until the page notices the change and reloads.
