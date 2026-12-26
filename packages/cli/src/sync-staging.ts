@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, readdir, rm } from "node:fs/promises";
+import { lstat, open, readdir, rm, unlink } from "node:fs/promises";
 import path from "node:path";
 import { DurableFiles, isDeadOwner, optionalStat, processStart, readPrivateFile } from "./sync-files";
 import { assertExactKeys, parseInteger, parseObject, parseString } from "./sync-model";
@@ -32,8 +32,8 @@ export class SyncStaging {
     }
 
     const staged = path.join(this.directory, `${randomUUID()}.stage`);
-    const lease = { token: randomUUID(), pid: process.pid, start: await processStart(process.pid), byteLength };
-    await this.files.exclusiveFile(`${staged}.lease`, JSON.stringify(lease));
+    await this.createLease(`${staged}.lease`, byteLength);
+
     try {
       const file = await open(staged, "wx", 0o600);
       await file.close();
@@ -66,6 +66,47 @@ export class SyncStaging {
         await this.release(leasePath.slice(0, -6));
       }
     }
+  }
+
+  private async createLease(filename: string, byteLength: number) {
+    const lease = { token: randomUUID(), pid: process.pid, start: await processStart(process.pid), byteLength };
+    const file = await open(filename, "wx", 0o600);
+    const failures: unknown[] = [];
+
+    try {
+      await file.writeFile(JSON.stringify(lease));
+      await file.sync();
+    } catch (error) {
+      failures.push(error);
+
+      // The open handle pins the inode even if the incomplete lease was replaced.
+      try {
+        const created = await file.stat({ bigint: true });
+        const current = await lstat(filename, { bigint: true });
+        if (current.dev === created.dev && current.ino === created.ino && current.nlink === 1n) {
+          await unlink(filename);
+          await this.files.flushDirectory(this.directory);
+        }
+      } catch (cleanupError) {
+        failures.push(cleanupError);
+      }
+    }
+
+    try {
+      await file.close();
+    } catch (error) {
+      failures.push(error);
+    }
+
+    if (failures.length > 1) {
+      throw new AggregateError(failures, "Staging lease creation and cleanup failed");
+    }
+
+    if (failures.length === 1) {
+      throw failures[0];
+    }
+
+    await this.files.flushDirectory(this.directory);
   }
 
   private async readLease(filename: string) {
