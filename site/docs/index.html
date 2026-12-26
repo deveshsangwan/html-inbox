@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Set up the HTML Inbox agent skill or install the CLI with npm, publish a first report, and update safely."
+      content="Publish a first HTML report with an agent or the CLI. Read from your phone over Tailscale or sync reports between servers."
     />
     <title>Start with one HTML file | HTML Inbox docs</title>
     <link
@@ -151,6 +151,14 @@
           report to your local library. The skills installer needs Node.js
           22.20.0 or newer; the HTML Inbox CLI needs Node.js 20 or newer. Both
           use npm. You do not need a source checkout.
+        </p>
+        <p>
+          Using T3 Code from another device?
+          <a href="agent-setup.html#phone">Read a remote agent’s report on your phone</a>
+          over Tailscale. You can <a href="named-inboxes.html#work-personal">keep
+          work and personal reports separate</a> and
+          <a href="tailscale.html#sync">sync a personal inbox from your Mac
+          to a home server</a>.
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
@@ -344,9 +352,9 @@ html-inbox viewer stop</code></pre>
             ></a
           >
           <a class="docs-card" href="tailscale.html"
-            ><strong>Read through Tailscale</strong
+            ><strong>Use Tailscale</strong
             ><span
-              >HTTPS in your existing tailnet, with a loopback backend.</span
+              >Read from another device or configure server sync separately.</span
             ></a
           >
           <a class="docs-card" href="boot-services.html"

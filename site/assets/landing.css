@@ -151,6 +151,20 @@ main p {
   color: var(--mark);
 }
 
+.demo {
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(0, 1.65fr);
+  align-items: center;
+  gap: 32px 64px;
+  padding-block: clamp(56px, 7vw, 104px);
+}
+.demo video {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--code-panel);
+}
+
 .story {
   color: var(--code-ink);
   background: var(--code-panel);
@@ -701,6 +715,7 @@ main p {
 
 @media (max-width: 899px) {
   .hero,
+  .demo,
   .who-grid,
   .safe {
     grid-template-columns: minmax(0, 1fr);
@@ -718,6 +733,9 @@ main p {
   }
   .story > .shell {
     padding-block: 72px 48px;
+  }
+  .demo video {
+    order: -1;
   }
   .who {
     padding-block: 72px;

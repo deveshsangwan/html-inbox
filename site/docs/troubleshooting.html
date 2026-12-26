@@ -273,7 +273,17 @@ html-inbox viewer --foreground</code></pre>
           authorities are refused. Use the emitted authority instead of putting
           a general reverse proxy in front of it.
         </p>
-        <h2 id="tailscale">Tailscale startup or stop fails</h2>
+        <h2 id="tailscale">Tailscale access or startup fails</h2>
+        <p>
+          If the report opens on your server but not on your phone, check
+          <code>html-inbox viewer status</code> for the intended inbox.
+          A loopback URL only works on the server. For
+          <a href="tailscale.html#start">Tailscale Serve</a>, use the running
+          viewer’s HTTPS URL and check the phone’s tailnet access.
+          If the library opens but a report from your Mac is missing,
+          check the selected inbox and <a href="cli-reference.html#sync">sync
+          delivery status</a>. Opening the viewer does not copy reports.
+        </p>
         <p>
           Confirm the existing client is installed, signed in, connected,
           permitted for Serve, and has MagicDNS and HTTPS already enabled. HTML
@@ -433,7 +443,7 @@ html-inbox remote reconcile</code></pre>
               <a href="#rendering">A report is blank or missing assets</a>
             </li>
             <li><a href="#lan">A LAN device cannot connect</a></li>
-            <li><a href="#tailscale">Tailscale startup or stop fails</a></li>
+            <li><a href="#tailscale">Tailscale access or startup fails</a></li>
             <li><a href="#boot">A boot service is not healthy</a></li>
             <li><a href="#remote">Remote publishing is incomplete</a></li>
             <li><a href="#storage">Storage is unsafe or inaccessible</a></li>

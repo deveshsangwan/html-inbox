@@ -171,7 +171,7 @@ await collectPages(siteDirectory);
 await verifyDiscoveryMetadata();
 for (const [page, { elements }] of pages) {
   for (const element of elements) {
-    for (const name of ["href", "src"]) {
+    for (const name of ["href", "src", "poster"]) {
       await verifyReference(page, attribute(element, name));
     }
 

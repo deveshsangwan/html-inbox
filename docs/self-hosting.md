@@ -1,5 +1,7 @@
 # Run HTML Inbox on a home server
 
+Running an agent on a home server? [Open the live library on your phone over Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). To copy reports from your Mac to that server, [configure managed sync separately](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html#sync). You can leave a [work inbox](named-inboxes.md) local while syncing a personal inbox.
+
 Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers. The skill fallback is published 0.7.1, with deletion, copying, named-inbox support and managed sync on Linux and macOS. Before an authorized upgrade, review the [0.5.0 permission change](named-inboxes.md#upgrade-to-050) and saved exposure and hub mounts.
 
 `html-inbox viewer` starts or reuses a detached viewer and returns after verifying that it is ready. The viewer survives terminal closure. `html-inbox viewer --foreground` keeps the process attached for debugging or an external service manager.

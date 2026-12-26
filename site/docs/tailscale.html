@@ -7,9 +7,9 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Use an existing Tailscale client for verified HTTPS Serve, preserve unrelated routes, and recover drift or crash-left ownership locks."
+      content="Read HTML reports from a remote server on your phone or Mac over Tailscale Serve. Set up managed sync separately between selected servers."
     />
-    <title>Use HTTPS inside your tailnet | HTML Inbox docs</title>
+    <title>Tailscale access and server sync | HTML Inbox docs</title>
     <link
       rel="canonical"
       href="https://deveshsangwan.github.io/html-inbox/docs/tailscale.html"
@@ -148,11 +148,12 @@
             </div>
           </nav>
         </details>
-        <h1>Use HTTPS inside your tailnet</h1>
+        <h1>Read your reports over Tailscale</h1>
         <p class="docs-lead">
-          HTML Inbox integrates with an existing signed-in Tailscale client.
-          Tailscale Serve terminates HTTPS and proxies the live viewer on
-          loopback.
+          Keep your HTML reports on a home server and open them from a phone,
+          tablet or Mac. Tailscale Serve gives authorized devices an HTTPS
+          link to the same live library. If you also need local copies on
+          several servers, <a href="#sync">configure managed sync separately</a>.
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
@@ -205,6 +206,10 @@
           if you need to configure those prerequisites yourself.
         </p>
         <h2 id="start">Start Tailscale mode</h2>
+        <p>
+          Run these commands on the machine that holds your reports. If the
+          selected viewer is already stopped, skip the first command.
+        </p>
         <div class="docs-code">
           <pre
             role="region"
@@ -213,6 +218,23 @@
           ><code>html-inbox viewer stop
 html-inbox viewer --tailscale</code></pre>
         </div>
+        <p>
+          In the <a href="../index.html#demo">demo</a>, the server already has a
+          <a href="named-inboxes.html#work-personal">personal inbox</a>.
+          To switch only that running viewer, use the same name on both commands.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Switch the personal viewer"><code>html-inbox viewer stop --inbox personal
+html-inbox viewer --tailscale --inbox personal</code></pre>
+        </div>
+        <p>
+          On your phone or other computer, connect to the same tailnet and
+          open the printed HTTPS address in a browser. Bookmark the library
+          and choose a report. Keep the host online and the viewer running.
+          Later starts reuse this mode. To return to local access, stop the
+          viewer and run <code>html-inbox viewer --loopback</code>, keeping
+          the same inbox selector.
+        </p>
         <p>
           The backend binds exactly <code>127.0.0.1</code>. Serve owns the root
           route on HTTPS port 443 for the connected device's exact hostname. The
@@ -376,15 +398,45 @@ html-inbox viewer status</code></pre>
           record the exact reviewed official source and CLI contracts.
         </p>
 
+        <h2 id="sync">Sync reports from a Mac to a home server</h2>
         <p>
-          Tailscale reader Serve setup does not configure or authorize managed
-          replication. Worker ingestion uses separate explicit routes, UUID/origin
-          grants, credentials and TLS; there is no automatic peer/certificate
-          discovery or tailnet-wide grant. Viewer stop does not stop the independent
-          worker. Managed original deletion propagates signed terminal state on
-          authorized reconnection, imported deletion is local suppression, and
-          bodies remain retained. See
-          <a href="named-inboxes.html#upgrade-060">managed setup and backup limits</a>.
+          Keep <a href="named-inboxes.html#work-personal">work and personal
+          inboxes</a> on your Mac. Configure a route from the personal inbox to
+          a separate inbox on your home server. After a report arrives, you
+          can read that copy from the server even while your Mac is asleep.
+          You can also configure routes between servers.
+        </p>
+        <p>
+          Tailscale provides network connectivity. Only explicitly configured
+          inboxes exchange reports. Starting <code>viewer --tailscale</code>
+          serves a library without enabling sync. A phone only needs access
+          to the viewer.
+        </p>
+        <ol>
+          <li>
+            On Linux or macOS, review the
+            <a href="named-inboxes.html#upgrade-060">format change and backup steps</a>
+            before enrolling each participating inbox.
+          </li>
+          <li>
+            Configure the receiving worker with a specific Tailscale IP,
+            its own port and TLS certificate. Provision credentials and
+            <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-interface.md#configuration">matching routes</a>
+            at both ends. Approve the source inboxes and directions you intend.
+            Matching inbox names alone do not connect them.
+          </li>
+          <li>
+            Follow the
+            <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md">worker setup guide</a>
+            to enable background sync. Publish a sample report and check
+            <a href="cli-reference.html#sync">delivery status</a> and the
+            destination library. A local save alone does not confirm delivery.
+          </li>
+        </ol>
+        <p>
+          Stopping a viewer leaves its sync worker running. Deleting an original
+          propagates to authorized copies on reconnection. Deleting a received
+          copy only hides it in that inbox. Managed storage retains the bytes.
         </p>
         <nav class="docs-page-links" aria-label="Adjacent documentation pages">
           <a href="lan.html">Previous: LAN access</a
@@ -416,6 +468,7 @@ html-inbox viewer status</code></pre>
                 >Account storage and compatibility</a
               >
             </li>
+            <li><a href="#sync">Sync from a Mac to a server</a></li>
           </ul>
         </nav>
       </aside>

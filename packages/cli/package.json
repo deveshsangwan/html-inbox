@@ -1,7 +1,7 @@
 {
   "name": "html-inbox",
   "version": "0.7.2",
-  "description": "Save, preview and search AI-generated HTML reports and dashboards in a local library. CLI for Codex, Claude Code and other agents.",
+  "description": "Save and search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone over Tailscale and sync selected inboxes between your Mac and servers.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -20,6 +20,10 @@
     "codex",
     "claude-code",
     "local-first",
+    "t3-code",
+    "tailscale",
+    "sync",
+    "self-hosted",
     "cli",
     "dashboards",
     "reports",

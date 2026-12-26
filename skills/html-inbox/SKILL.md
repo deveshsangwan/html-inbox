@@ -1,6 +1,6 @@
 ---
 name: html-inbox
-description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named libraries, hubs, appearance, viewer startup at boot, LAN or Tailscale access. Skip ordinary website edits and email inboxes.
+description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named inboxes for work and personal reports, hubs, appearance, viewer startup at boot, LAN access, reading reports from a remote server on your phone over Tailscale, or managed sync between selected inboxes on macOS and Linux. Skip ordinary website edits and email inboxes.
 ---
 
 # HTML Inbox
@@ -173,6 +173,8 @@ inbox viewer --lan --host 192.168.1.20 --port 4321
 Replace the example IP with the intended interface address. First LAN startup, or a switch from another mode, defaults to `0.0.0.0` when `--host` is omitted. An inbox already configured for LAN keeps its saved host, even with an explicit `--lan`. If the user requests all IPv4 interfaces, specify `--host 0.0.0.0` after stopping the viewer. The CLI prints concrete interface URLs; use those rather than inventing a browser URL with a wildcard address.
 
 ### Tailscale HTTPS Serve
+
+A localhost link opens on the device running the browser. If the user wants to read it on a phone or laptop, check the current viewer mode first. For an existing running Tailscale viewer, return its verified HTTPS link and explain that the other device needs tailnet access. If a mode change is needed, explain that the whole live library will be reachable, including deletion, and switch only when the user explicitly chooses that mode.
 
 Before enabling Tailscale, read the [Tailscale operations and recovery guide](https://github.com/deveshsangwan/html-inbox/blob/main/docs/tailscale.md). Use an existing installed and signed-in client with an online, unexpired node, MagicDNS, HTTPS certificates for its exact device hostname, and the already-enabled `https` capability. The normal viewer user needs permission to manage Serve through that daemon. HTML Inbox does not install or log into Tailscale, grant operator permission, change tailnet policy, enable Funnel, or accept setup/consent prompts.
 
