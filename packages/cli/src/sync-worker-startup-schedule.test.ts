@@ -167,7 +167,7 @@ test("periodic reconciliation restores acknowledged bytes with no outbox, wake o
   assert.equal((await f.source.deliveryStatus(f.route.id, idle.inboxId, document.id)).isCommitted, true);
   assert.deepEqual(Object.values(idle.outbox).map(entry => entry.disposition), ["confirmed"]);
 
-  // Simulate completed-outbox cleanup only after joining the sender, as in the explicit-wake fixture.
+  // Simulate completed-outbox cleanup only after joining the sender.
   await writePrivateJson(path.join(f.home, "sync", "ledger.json"), { ...idle, outbox: {} });
   await rm(path.join(received.ownerAnchor.home, "sync", "bodies", copy.bodyFile));
   assert.equal(await f.receiver.getDocument(copy.localId), null);

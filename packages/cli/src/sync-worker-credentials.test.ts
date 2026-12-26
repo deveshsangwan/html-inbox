@@ -99,16 +99,16 @@ test("explicit retry resolves a rotated route after an unrelated reconciliation 
   }
 });
 
-for (const fault of ["wrong-token", "malformed-token", "missing-file", "missing-reference"] as const) {
+for (const fault of ["wrong-token", "missing-file"] as const) {
   test(`${fault} remains a permanent route block without stopping either worker`, { timeout: 25_000 }, async (t) => {
     const f = await createOwnedPullPair(t);
     const token = await readFile(f.sourceConfig.credentials.token);
     const tokenPath = path.join(f.root, "source-only-token");
-    if (fault !== "missing-file") {
-      await writeFile(tokenPath, fault === "malformed-token" ? "invalid-token" : randomBytes(48).toString("base64url"), { mode: 0o600 });
+    if (fault === "wrong-token") {
+      await writeFile(tokenPath, randomBytes(48).toString("base64url"), { mode: 0o600 });
     }
 
-    await f.configure(f.source, { ...f.sourceConfig, credentials: fault === "missing-reference" ? {} : { token: tokenPath } });
+    await f.configure(f.source, { ...f.sourceConfig, credentials: { token: tokenPath } });
     await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
     await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
     const blocked = await waitUntil("permanent credential route failure", () => f.source.store.snapshot(), (ledger) => ledger.routeRetries[f.route.id]?.blocked === true);

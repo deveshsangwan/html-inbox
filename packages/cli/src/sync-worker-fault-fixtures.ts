@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { inspect } from "node:util";
 import { createInbox } from "./inbox-catalog";
 import { enrollRegisteredInbox } from "./sync-enrollment";
-import { canonicalKey, parseBoolean, parseInteger, parseObject, parseString, parseUuid } from "./sync-model";
+import { canonicalKey, parseBoolean, parseObject, parseString, parseUuid } from "./sync-model";
 import type { SyncRoute } from "./sync-model";
 import { parseReceipt, type SyncLedger } from "./sync-ledger";
 import { createSyncHttpsCredentials, startSyncHttpsProxy } from "./sync-https-fixtures";
@@ -20,7 +20,6 @@ import { ManagedSyncStore } from "./sync-store";
 import type { SyncRuntimeConfig } from "./sync-runtime-config";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { createFixturePortScope } from "./fixture-port-leases";
-import { startOwnedSyncWorker } from "./sync-worker";
 import { readPrivateFile, readSyncOwnership, withStoreLock } from "./sync-files";
 
 export const syntheticBytes = Buffer.from("\ufeff<!doctype html>\r\n<html><body>worker fixture π</body></html>\r\n");
@@ -101,8 +100,7 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
   let launchedCli = 0;
   let reapedCli = 0;
   const inboxes: { name: string; home: string; store: ManagedSyncStore }[] = [];
-  const observesViewerStop = options.observeViewerStop === true ||
-    t.name === "receiver worker independently pulls periodically while source push is paused and both viewers are stopped";
+  const observesViewerStop = options.observeViewerStop === true;
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LANG: "C.UTF-8",
     HOME: root, USERPROFILE: root, HTML_INBOX_CATALOG_HOME: catalog,
@@ -375,8 +373,8 @@ export async function createCliPair(t: TestContext, faults: SyncFixtureFault[] =
   return { ...f, source, destination, sourceId: a.inboxId, destinationId: b.inboxId, tls, server, proxy, route, sourceConfig, mappingFile, addRoute };
 }
 
-export async function createOwnedPullPair(t: TestContext) {
-  const f = await createWorkerFixture(t);
+export async function createOwnedPullPair(t: TestContext, options?: { observeViewerStop?: boolean }) {
+  const f = await createWorkerFixture(t, options);
   const tls = await createSyncHttpsCredentials(t);
   const source = await f.inbox("source");
   const destination = await f.inbox("destination");
@@ -482,74 +480,4 @@ export async function startOwnedSentinel(f: WorkerFixture) {
 
   assert.ok(child.pid);
   return { child, pid: child.pid };
-}
-
-export async function startClockWorker(f: WorkerFixture, home: string) {
-  const child = spawn(process.execPath, [__filename, "--worker-clock-fixture", home], {
-    cwd: f.root, env: f.env, stdio: ["ignore", "ignore", "pipe", "ipc"],
-  });
-  const messages: Record<string, unknown>[] = [];
-  let stderr = "";
-  let closed = false;
-  assert.ok(child.stderr);
-  child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-  child.on("message", (value: unknown) => { messages.push(parseObject(value, "clock worker IPC")); });
-  const exited = new Promise<void>((resolve) => child.once("close", () => { closed = true; resolve(); }));
-  f.resources.push(async () => {
-    if (!closed && child.connected) child.send({ type: "stop" });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([exited, new Promise<never>((_, reject) => { timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`Clock worker cleanup timed out: ${stderr}`)); }, 5000); })]);
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (child.pid) assert.equal(isPidGone(child.pid), true);
-  });
-  await waitUntil("actual clock worker readiness", async () => {
-    if (closed) throw new Error(`Clock worker exited before readiness: ${stderr}`);
-    return messages;
-  }, (events) => events.some((event) => event.type === "ready"));
-  await f.rememberWorker({ home });
-
-  return {
-    messages,
-    async gap() {
-      assert.equal(messages.filter((message) => message.type === "gap").length, 0);
-      child.send({ type: "advance", milliseconds: 5000 });
-      await waitUntil("one injected scheduling gap", async () => messages, (events) => events.some((event) => event.type === "gap"));
-      assert.equal(messages.filter((message) => message.type === "gap").length, 1);
-    },
-  };
-}
-
-async function runClockWorker() {
-  const home = parseString(process.argv[3], "synthetic clock worker home");
-  assert.equal(await realpath(home), home);
-  let wallOffset = 0;
-  const worker = await startOwnedSyncWorker(home, { testHooks: {
-    wallNow: () => Date.now() + wallOffset,
-    onEvent: (event) => { process.send?.(event); },
-  } });
-  const lifetime = setTimeout(() => process.exit(90), 120_000);
-  lifetime.unref();
-  process.on("message", (value: unknown) => {
-    const command = parseObject(value, "clock worker command");
-    void (async () => {
-      if (command.type === "advance") {
-        wallOffset += parseInteger(command.milliseconds, 3000, 60_000);
-        await worker.tick();
-      }
-
-      if (command.type === "stop") {
-        await worker.close();
-        process.disconnect?.();
-      }
-    })().catch((error: unknown) => { process.stderr.write(String(error)); process.exitCode = 1; void worker.close().finally(() => process.disconnect?.()); });
-  });
-  process.on("disconnect", () => { void worker.close(); });
-}
-
-if (process.argv[2] === "--worker-clock-fixture") {
-  void runClockWorker().catch((error: unknown) => { process.stderr.write(String(error)); process.exitCode = 1; process.disconnect?.(); });
 }
