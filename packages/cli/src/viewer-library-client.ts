@@ -588,6 +588,8 @@ export function initializeLibraryView(): void {
 
       if (latestKeys.length !== shownKeys.size || latestKeys.some((key) => !shownKeys.has(key))) {
         rememberPlace(lastKey);
+        // The reload can inherit manual restoration before fonts settle, with no row left to align.
+        window.history.scrollRestoration = "auto";
         window.location.reload();
       }
     } catch {
@@ -744,7 +746,7 @@ export function initializeLibraryView(): void {
       void reloadIfChanged(rows, returnedFrom);
     }
 
-    if (returnedFrom && openedFrom) {
+    if (returnedFrom && openedFrom && (findRow(openedFrom.key) || findRow(returnedFrom))) {
       // The browser's own offset is wrong once documents were added above.
       window.history.scrollRestoration = "manual";
       showRow(openedFrom, returnedFrom);

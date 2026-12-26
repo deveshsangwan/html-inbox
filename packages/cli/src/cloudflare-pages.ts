@@ -213,8 +213,9 @@ export function parseWranglerDeployUrls(output: string): {
   projectUrl: string;
 } {
   const cleaned = stripAnsi(output);
+  // Punctuation only ends a hostname at the end of a token. Otherwise it can be part of userinfo.
   const match = cleaned.match(
-    /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.pages\.dev(?:\/[^\s"'<>)]*)?/i,
+    /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.pages\.dev(?=\/|[!.,;)"'<>]*(?:\s|$))(?:\/[^\s"'<>)]*)?/i,
   );
   if (!match) {
     throw new Error(
@@ -222,7 +223,7 @@ export function parseWranglerDeployUrls(output: string): {
     );
   }
 
-  const deploymentUrl = match[0].replace(/[),.;]+$/g, "").replace(/\/+$/, "");
+  const deploymentUrl = match[0].replace(/[!),.;]+$/, "").replace(/\/+$/, "");
   const parsed = new URL(deploymentUrl);
   const labels = parsed.hostname.split(".");
   if (labels.length < 4 || !/^[0-9a-f]{6,12}$/i.test(labels[0])) {

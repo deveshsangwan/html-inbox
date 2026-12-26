@@ -57,6 +57,31 @@ test("Wrangler deployment URLs retain assigned hostnames", () => {
   );
 });
 
+test("Wrangler accepts an exclamation mark after a deployment URL", () => {
+  const urls = parseWranglerDeployUrls("Deployment: https://abc123.demo.pages.dev!");
+
+  assert.equal(urls.deploymentUrl, "https://abc123.demo.pages.dev");
+});
+
+test("Wrangler rejects longer authorities that begin with a Pages hostname", () => {
+  for (const suffix of ["X", ".example.org", "@example.org", ":8443", ")@example.org", "!@example.org", "'@example.org"]) {
+    assert.throws(
+      () => parseWranglerDeployUrls(`https://abc123.project.pages.dev${suffix}/`),
+      /without returning/,
+      suffix,
+    );
+  }
+});
+
+test("Wrangler skips lookalike hosts and accepts a punctuated deployment URL", () => {
+  const urls = parseWranglerDeployUrls(
+    "https://nothex.demo.pages.devX/ https://abc123.demo.pages.dev)@example.org/ (https://deadbeef.demo.pages.dev/).",
+  );
+
+  assert.equal(urls.deploymentUrl, "https://deadbeef.demo.pages.dev");
+  assert.equal(urls.projectUrl, "https://demo.pages.dev");
+});
+
 test("Wrangler deployment output without a URL is rejected", () => {
   assert.throws(
     () => parseWranglerDeployUrls("deployment finished without a URL"),
