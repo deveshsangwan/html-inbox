@@ -8,6 +8,7 @@ import {
   DOCUMENT_CSP,
   LIVE_SHELL_CSP,
   SHELL_CSP,
+  VIEWER_FAVICON,
   VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
@@ -220,6 +221,11 @@ async function routeReaderRequest(
 
   if (url.pathname === "/health") {
     sendJson(response, { ok: true });
+    return;
+  }
+
+  if (url.pathname === "/assets/favicon.png") {
+    sendAsset(response, VIEWER_FAVICON, "image/png");
     return;
   }
 
@@ -461,7 +467,7 @@ function sendText(response: ServerResponse, status: number, body: string): void 
   response.end(body);
 }
 
-function sendAsset(response: ServerResponse, body: string, contentType: string): void {
+function sendAsset(response: ServerResponse, body: string | Buffer, contentType: string): void {
   response.writeHead(200, securityHeaders({ "Content-Type": contentType }));
   response.end(body);
 }

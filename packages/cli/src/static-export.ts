@@ -12,6 +12,7 @@ import { assertInboxCapability, assertUuidV4 } from "./validation";
 import {
   DOCUMENT_CSP,
   SHELL_CSP,
+  VIEWER_FAVICON,
   VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
@@ -113,6 +114,7 @@ export async function exportStaticSnapshot(
         timeZone: "UTC",
         appearance: options.appearance,
       }));
+      await writeFile(`${inboxPath.slice(1)}/assets/favicon.png`, VIEWER_FAVICON);
       await writeFile(`${inboxPath.slice(1)}/assets/viewer.css`, VIEWER_STYLES);
       await writeFile(`${inboxPath.slice(1)}/assets/viewer.js`, VIEWER_SCRIPT);
 

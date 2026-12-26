@@ -376,6 +376,8 @@ function page(
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
 <meta name="html-inbox-appearance" content="${appearance}">
+<link rel="icon" type="image/png" sizes="192x192" href="${basePath}/assets/favicon.png">
+<link rel="apple-touch-icon" href="${basePath}/assets/favicon.png">
 <script src="${basePath}/assets/viewer.js"></script>
 <link rel="stylesheet" href="${basePath}/assets/viewer.css">
 </head>

@@ -309,6 +309,18 @@ test("viewer serves isolated documents and searches metadata", async (t) => {
   assert.equal(singularIndexHtml.includes("1 document"), true);
   assert.equal(singularIndexHtml.includes("1 documents"), false);
 
+  assert(indexCsp.includes("img-src 'self'"));
+  assert(singularIndexHtml.includes('rel="icon" type="image/png" sizes="192x192" href="/assets/favicon.png"'));
+  assert(singularIndexHtml.includes('rel="apple-touch-icon" href="/assets/favicon.png"'));
+
+  const icon = await fetch(`${baseUrl}/assets/favicon.png`);
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get("content-type"), "image/png");
+  assert.deepEqual(
+    Buffer.from(await icon.arrayBuffer()),
+    await readFile(path.resolve(__dirname, "../../../site/assets/favicon.png")),
+  );
+
   const stylesheet = await fetch(`${baseUrl}/assets/viewer.css`);
   assert.equal(
     stylesheet.headers.get("content-type"),
@@ -333,6 +345,7 @@ test("viewer serves isolated documents and searches metadata", async (t) => {
   assert.equal(shellHtml.includes("allow-same-origin"), false);
   assert.equal(shellHtml.includes("report.html"), true);
   assert.equal(shellHtml.includes("Back to inbox"), true);
+  assert(shellHtml.includes('href="/assets/favicon.png"'));
 
   const content = await fetch(`${baseUrl}/documents/${published.id}/content`);
   const csp = content.headers.get("content-security-policy") ?? "";
