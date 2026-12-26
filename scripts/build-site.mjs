@@ -1,6 +1,27 @@
 import { copyFile, cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parse } from "parse5";
+
+async function insertHeadTag(filename, tag) {
+  const html = await readFile(filename, "utf8");
+  const document = parse(html, {
+    sourceCodeLocationInfo: true,
+    onParseError(error) {
+      throw new Error(`${filename}: ${error.code} at line ${error.startLine}`);
+    },
+  });
+  const root = document.childNodes.find(node => node.tagName === "html");
+  const head = root?.childNodes.find(node => node.tagName === "head");
+  const end = head?.sourceCodeLocation?.endTag;
+
+  if (!end) {
+    throw new Error(`${filename}: expected an explicit </head> before inserting site tags`);
+  }
+
+  const offset = end.startOffset;
+  await writeFile(filename, `${html.slice(0, offset)}  ${tag}\n  ${html.slice(offset)}`);
+}
 
 export async function buildSite(output, measurementId, verificationToken) {
   if (measurementId && !/^G-[A-Z0-9]{10}$/.test(measurementId)) {
@@ -16,11 +37,9 @@ export async function buildSite(output, measurementId, verificationToken) {
   await cp("site", output, { recursive: true });
 
   if (verificationToken) {
-    const homepage = join(output, "index.html");
-    const html = await readFile(homepage, "utf8");
     const tag = `<meta name="google-site-verification" content="${verificationToken}" />`;
 
-    await writeFile(homepage, html.replace("</head>", `  ${tag}\n  </head>`));
+    await insertHeadTag(join(output, "index.html"), tag);
   }
 
   if (!measurementId) {
@@ -33,16 +52,14 @@ export async function buildSite(output, measurementId, verificationToken) {
   const guides = docs.filter(name => name.endsWith(".html")).map(name => `docs/${name}`);
 
   for (const page of ["index.html", ...guides]) {
-    const filename = join(output, page);
-    const html = await readFile(filename, "utf8");
     const assets = page === "index.html" ? "assets" : "../assets";
     const script = `<script defer src="${assets}/analytics.js" data-measurement-id="${measurementId}"></script>`;
 
-    await writeFile(filename, html.replace("</head>", `  ${script}\n  </head>`));
+    await insertHeadTag(join(output, page), script);
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await buildSite(
     "dist/site",
     process.env.GA4_MEASUREMENT_ID?.trim(),

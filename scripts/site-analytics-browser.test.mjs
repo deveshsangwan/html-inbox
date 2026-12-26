@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { buildSite } from "./build-site.mjs";
 
@@ -97,6 +100,27 @@ test("Search Console verification is independent of GA4 and scoped to the homepa
 
   await assert.rejects(buildSite(output, "", '"><script>'), /GOOGLE_SITE_VERIFICATION/);
   assert.equal(await readFile(homepage, "utf8"), combined);
+});
+
+test("configured builds reject missing or duplicate head endings and identify the page", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "site-head-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const build = fileURLToPath(new URL("./build-site.mjs", import.meta.url));
+  const runBuild = env => promisify(execFile)(process.execPath, [build], { cwd, env });
+  const homepage = join(cwd, "site/index.html");
+  const start = "<!doctype html><html><head><title>Example</title>";
+  const end = "<body></body></html>";
+
+  await mkdir(join(cwd, "site/docs"), { recursive: true });
+  await writeFile(homepage, start + "<!-- </head> -->" + end);
+  await assert.rejects(runBuild({ GOOGLE_SITE_VERIFICATION: "test-token" }), /index\.html:.*<\/head>/);
+
+  await mkdir(join(cwd, "scripts"));
+  await mkdir(join(cwd, "site/assets"));
+  await writeFile(join(cwd, "scripts/site-pageview.html"), "");
+  await writeFile(homepage, start + "</head>" + end);
+  await writeFile(join(cwd, "site/docs/guide.html"), start + "</head></head>" + end);
+  await assert.rejects(runBuild({ GA4_MEASUREMENT_ID: testId }), /guide\.html:.*end-tag/);
 });
 
 test("rebuilding clears previous tags, removed pages and the analytics frame", async t => {
