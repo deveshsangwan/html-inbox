@@ -214,7 +214,7 @@ export function parseWranglerDeployUrls(output: string): {
 } {
   const cleaned = stripAnsi(output);
   const match = cleaned.match(
-    /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.pages\.dev(?:\/[^\s"'<>)]*)?/i,
+    /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.pages\.dev(?=\/|[.,;]*(?:[\s"'<>)]|$))(?:\/[^\s"'<>)]*)?/i,
   );
   if (!match) {
     throw new Error(

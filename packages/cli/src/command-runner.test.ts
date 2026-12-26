@@ -57,6 +57,25 @@ test("Wrangler deployment URLs retain assigned hostnames", () => {
   );
 });
 
+test("Wrangler rejects longer authorities that begin with a Pages hostname", () => {
+  for (const suffix of ["X", ".example.org", "@example.org", ":8443"]) {
+    assert.throws(
+      () => parseWranglerDeployUrls(`https://abc123.project.pages.dev${suffix}/`),
+      /without returning/,
+      suffix,
+    );
+  }
+});
+
+test("Wrangler skips lookalike hosts and accepts a punctuated deployment URL", () => {
+  const urls = parseWranglerDeployUrls(
+    "https://abc123.demo.pages.dev.example.org (https://deadbeef.demo.pages.dev/).",
+  );
+
+  assert.equal(urls.deploymentUrl, "https://deadbeef.demo.pages.dev");
+  assert.equal(urls.projectUrl, "https://demo.pages.dev");
+});
+
 test("Wrangler deployment output without a URL is rejected", () => {
   assert.throws(
     () => parseWranglerDeployUrls("deployment finished without a URL"),
