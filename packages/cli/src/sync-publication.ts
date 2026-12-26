@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PublishRequest } from "./publish-input";
+import { recordCliSave } from "./cli-telemetry";
 import { loadPublishInput } from "./publish-input";
 import type { ResolvedInboxSelection } from "./inbox-selection";
 import { assertManagedLifecycle } from "./sync-lifecycle";
@@ -37,6 +38,8 @@ export async function publishManagedDocument(request: PublishRequest, selection:
   process.on("SIGINT", onInterrupt);
   try {
     const publication = await store.publishWithIntent(input, request.target);
+    recordCliSave();
+
     const timings = publication.timings;
     const deadlineAt = publication.committedAt + (request.waitMs ?? timings.foregroundMs);
     const requestMs = request.requestTimeoutMs ?? timings.requestMs;

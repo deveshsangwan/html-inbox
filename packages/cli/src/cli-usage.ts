@@ -1,3 +1,5 @@
+import { CLI_USAGE_HOST } from "./cli-telemetry-config";
+
 export const USAGE = `Usage: html-inbox <command> [options]
 
 Commands:
@@ -98,6 +100,14 @@ Environment:
   HTML_INBOX_MAX_BYTES            Ordinary input/read limit, default 10485760 bytes.
                                   Does not raise the managed 10 MiB body cap.
   HTML_INBOX_TAILSCALE_COMMAND    Path to an existing Tailscale executable.
+
+CLI usage:
+  ${CLI_USAGE_HOST ? `Collector https://${CLI_USAGE_HOST}/v1/cli-save` : "No collector is configured in this build."}
+  With a collector, publish sends the UTC week and previous-week activity flag
+  by default after a local save, at most once per user home per week.
+  No document data or ID is sent. The collector sees IP and request time.
+  To opt out before publishing, set HTML_INBOX_TELEMETRY_DISABLED=1 or create
+  ~/.html-inbox-telemetry-disabled for all inboxes and npx invocations.
 
 Selection:
   Explicit selection, then environment, then configured default.

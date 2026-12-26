@@ -26,7 +26,7 @@ const runNode = promisify(execFile);
 async function fixture(t: TestContext, name: string) {
   const root = await realpath(await temporaryHome(t));
   const home = path.join(root, name);
-  const env = { PATH: process.env.PATH, HOME: root, USERPROFILE: root, HTML_INBOX_CATALOG_HOME: path.join(root, "catalog"), XDG_CONFIG_HOME: root, XDG_STATE_HOME: root, XDG_DATA_HOME: root };
+  const env = { PATH: process.env.PATH, HOME: root, HTML_INBOX_TELEMETRY_DISABLED: "1", USERPROFILE: root, HTML_INBOX_CATALOG_HOME: path.join(root, "catalog"), XDG_CONFIG_HOME: root, XDG_STATE_HOME: root, XDG_DATA_HOME: root };
   async function run(args: string[], expected = 0, extra: NodeJS.ProcessEnv = {}) {
     try {
       return await runCli([...args, "--json"], { ...env, ...extra }, expected);

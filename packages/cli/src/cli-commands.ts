@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout, stderr } from "node:process";
 import { DeleteResult, DocumentMetadata } from "./documents";
 import { getViewerPort, LocalDocumentBackend } from "./backend";
+import { recordCliSave } from "./cli-telemetry";
 import { loadPublishInput, PublishRequest } from "./publish-input";
 import { ensurePrivateDirectory } from "./private-storage";
 import { RemoteState, RemoteStatus, RemoteWorkflow } from "./remote-workflow";
@@ -209,6 +210,8 @@ export async function publishCommand(
 
   const viewer = await ensureViewer(home, port, destination.name);
   const metadata = await backend.publish(input);
+  recordCliSave();
+
   return `${viewer.url}/documents/${metadata.id}`;
 }
 

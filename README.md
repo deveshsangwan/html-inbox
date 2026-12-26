@@ -12,6 +12,12 @@ HTML Inbox is a searchable local library for HTML reports, dashboards and plans 
 
 ![HTML Inbox library showing generated reports, plans and dashboards as page previews grouped by day](docs/assets/library.png)
 
+## CLI usage and privacy
+
+This build has no usage collector. Once a collector is configured, the CLI will send a usage report by default after the first successful local save each UTC week, including saves by agents. It contains only the week and whether the CLI recorded a save under the same user home in the previous week. The receiving service can see your IP address and request time.
+
+**To disable this before the first command**, set `HTML_INBOX_TELEMETRY_DISABLED=1` in the environment that runs the CLI or agent. For a persistent opt-out across inboxes and `npx`, run `touch ~/.html-inbox-telemetry-disabled` on macOS or Linux, or `New-Item -ItemType File "$HOME/.html-inbox-telemetry-disabled"` in PowerShell. See [CLI usage and privacy](docs/cli-usage.md) for details.
+
 ## Try it
 
 Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/examples/report.html) as `report.html`. With Node.js 20 or newer and npm, run this command in the same folder.
