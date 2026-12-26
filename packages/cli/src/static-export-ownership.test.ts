@@ -19,6 +19,46 @@ async function createOutput(directory: string, ownerId = randomUUID()) {
   return ownerId;
 }
 
+test("replacing a read-only owned export removes its backup", { skip: process.platform === "win32" }, async (t) => {
+  const home = await temporaryHome(t);
+  const outputDir = path.join(home, "snapshot");
+  const ownerId = await createOutput(outputDir);
+  await fs.chmod(outputDir, 0o500);
+
+  const snapshot = await exportStaticSnapshot(emptySource, { outputDir });
+
+  assert.equal(snapshot.ownerId, ownerId);
+  assert.ok((await fs.stat(path.join(outputDir, "index.html"))).isFile());
+  assert.deepEqual(await fs.readdir(home), ["snapshot"]);
+});
+
+test("backup permission repair leaves a replacement directory untouched", { skip: process.platform === "win32" }, async (t) => {
+  const home = await temporaryHome(t);
+  const outputDir = path.join(home, "snapshot");
+  await createOutput(outputDir);
+  await fs.chmod(outputDir, 0o500);
+
+  const open = fs.open;
+  let replacement = "";
+  t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    const file = String(args[0]);
+
+    if (file.startsWith(`${outputDir}.backup-`) && path.dirname(file) === home) {
+      replacement = file;
+      const original = path.join(home, "original");
+      await fs.rename(file, original);
+      await fs.chmod(original, 0o700);
+      await fs.mkdir(file);
+      await fs.chmod(file, 0o755);
+    }
+
+    return open(...args);
+  });
+
+  await assert.rejects(exportStaticSnapshot(emptySource, { outputDir }), /Static export directory changed/);
+  assert.equal((await fs.stat(replacement)).mode & 0o777, 0o755);
+});
+
 test("a destination created during listing stays untouched, including its permissions", async (t) => {
   const home = await temporaryHome(t);
   const outputDir = path.join(home, "snapshot");

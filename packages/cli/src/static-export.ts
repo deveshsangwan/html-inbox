@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { BigIntStats } from "node:fs";
-import { lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
+import { constants, type BigIntStats } from "node:fs";
+import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { parseDocumentMetadata, type DocumentSource, type DocumentMetadata } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
@@ -334,7 +334,13 @@ async function replaceOutputDirectory<T>(
     await assertDirectoryIdentity(outputDir, staging);
 
     if (existing) {
-      await assertUnchangedOutput(backupDir, existing);
+      const backup = await assertUnchangedOutput(backupDir, existing);
+
+      if (process.platform !== "win32" && !(backup.directory.mode & 0o200n)) {
+        await makeBackupWritable(backupDir, backup.directory);
+        await assertUnchangedOutput(backupDir, existing);
+      }
+
       await rm(backupDir, { recursive: true, force: true });
     }
   } catch (cause) {
@@ -346,6 +352,21 @@ async function replaceOutputDirectory<T>(
   }
 
   return result;
+}
+
+async function makeBackupWritable(directory: string, expected: BigIntStats) {
+  // A path-based chmod could change a replacement after the ownership check.
+  const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+
+  try {
+    if (!isSameEntry(await handle.stat({ bigint: true }), expected)) {
+      throw new Error(`Static export directory changed: ${directory}`);
+    }
+
+    await handle.chmod(PRIVATE_DIRECTORY_MODE);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function renameToVacantPath(source: string, destination: string) {
@@ -384,6 +405,8 @@ async function assertUnchangedOutput(directory: string, expected: ExistingOutput
   ) {
     throw new Error(`Static export output changed: ${directory}`);
   }
+
+  return current;
 }
 
 async function readExistingOutput(outputDir: string): Promise<ExistingOutput | null> {
