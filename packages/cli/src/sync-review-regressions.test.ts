@@ -6,6 +6,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import https from "node:https";
 import platformTest, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { createInbox, withCatalogIdentityTransition } from "./inbox-catalog";
 import { SyncClient } from "./sync-client";
 import { createStorageCounters, DurableFiles } from "./sync-files";
@@ -93,6 +94,49 @@ async function until<T>(read: () => Promise<T>, accepts: (value: T) => boolean, 
 
   throw new Error(`Review regression timed out: ${label}`);
 }
+
+test("a failed lease sync and cleanup flush leave the sender free to retry", async (t) => {
+  const f = await fixture(t);
+  const sender = await f.store("sender");
+  const receiver = await f.store("receiver");
+  const { url } = await f.listen(receiver);
+  const { outbound } = await f.connect(sender, receiver, "https://127.0.0.1:1", url);
+  await sender.publish(input, "Lease-Retry");
+
+  const staging = path.join(f.root, "receiver", "sync", "staging");
+  const originalOpen = fs.open;
+  const failures: string[] = [];
+  const fault = t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+    const handle = await originalOpen(...args);
+    const file = String(args[0]);
+    const isLease = path.dirname(file) === staging && file.endsWith(".stage.lease");
+
+    if (isLease || (file === staging && failures.length === 1)) {
+      t.mock.method(handle, "sync", async () => {
+        failures.push(isLease ? "lease" : "cleanup");
+        throw Object.assign(new Error("EIO: injected sync failure"), { code: "EIO" });
+      });
+    }
+
+    return handle;
+  });
+
+  const result = await f.run(sender, [outbound]);
+  fault.mock.restore();
+
+  assert.deepEqual(failures, ["lease", "cleanup"]);
+  assert.deepEqual(await fs.readdir(staging), []);
+  assert.equal(result.routes[0].lastError, "storage-unavailable");
+
+  const [entry] = Object.values((await sender.snapshot()).outbox);
+  assert.equal(entry.disposition, "pending");
+  assert.equal(entry.attempts, 1);
+
+  await delay(Math.max(0, entry.nextAttemptAt - Date.now()));
+  const retry = await f.run(sender, [outbound]);
+  assert.equal(retry.routes[0].status, "confirmed");
+  assert.equal((await receiver.listDocuments()).length, 1);
+});
 
 test("existing catalog intent is flushed before a retry may mutate identity, including EIO and ENOSPC", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "html-inbox-review-catalog-"));

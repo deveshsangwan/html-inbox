@@ -7,6 +7,8 @@ import { assertExactKeys, parseInteger, parseObject, parseString } from "./sync-
 const MAX_RESERVATIONS = 16;
 const MAX_STAGED_BYTES = 64 * 1024 * 1024;
 
+export class StagingLeaseCleanupError extends AggregateError {}
+
 /** Reservations are created, reclaimed and released only while the inbox mutation lock is held. */
 export class SyncStaging {
   constructor(private readonly directory: string, private readonly files: DurableFiles) {}
@@ -99,7 +101,7 @@ export class SyncStaging {
     }
 
     if (failures.length > 1) {
-      throw new AggregateError(failures, "Staging lease creation and cleanup failed");
+      throw new StagingLeaseCleanupError(failures, "Staging lease creation and cleanup failed");
     }
 
     if (failures.length === 1) {
