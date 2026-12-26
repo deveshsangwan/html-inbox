@@ -356,6 +356,82 @@ function registerStorageFaultTests() {
     }
   });
 
+  for (const prefix of ["", '{"token":']) {
+    test(`failed first staging lease write (${prefix.length} bytes written) allows fresh recovery and republish`, async (t) => {
+      const { home, store } = await enrolledStore(t);
+      const before = await store.snapshot();
+      const staging = path.join(home, "sync", "staging");
+      const injected = Object.assign(new Error("Staging lease write failed"), { code: "ENOSPC" });
+      const fault = interceptLeaseWrite(t, async (handle) => {
+        if (prefix) await handle.write(prefix);
+
+        throw injected;
+      });
+
+      await assert.rejects(store.publish(input, "Lease-Retry"), (error: unknown) => error === injected);
+      fault.mock.restore();
+      await assertNoLock(home);
+
+      const recovered = new ManagedSyncStore(home);
+      await recovered.recover();
+      assert.deepEqual(await recovered.snapshot(), before);
+      assert.deepEqual(await fs.readdir(staging), []);
+
+      await recovered.publish(input, "Lease-Retry");
+      assert.deepEqual((await recovered.getDocument("Lease-Retry"))?.originalBytes, body);
+      assert.deepEqual(await fs.readdir(staging), []);
+      await assertNoLock(home);
+    });
+  }
+
+  test("a failed staging lease write preserves a replacement at the lease path", async (t) => {
+    const { home, store } = await enrolledStore(t);
+    const injected = Object.assign(new Error("Staging lease write failed"), { code: "EIO" });
+    const fault = interceptLeaseWrite(t, async (_, filename) => {
+      await fs.unlink(filename);
+      await writeFile(filename, "unknown lease", { flag: "wx", mode: 0o600 });
+
+      throw injected;
+    });
+
+    await assert.rejects(store.publish(input, "Lease-Replaced"), (error: unknown) => error === injected);
+    fault.mock.restore();
+
+    await assert.rejects(new ManagedSyncStore(home).recover(), SyntaxError);
+    await assert.rejects(store.publish(input, "Lease-Replaced"), SyntaxError);
+    const staging = path.join(home, "sync", "staging");
+    const names = await fs.readdir(staging);
+    assert.equal(names.length, 1);
+    assert.equal(await readFile(path.join(staging, names[0]), "utf8"), "unknown lease");
+    await assertNoLock(home);
+  });
+
+  test("a staging lease write failure and a failed cleanup flush both reach the caller", async (t) => {
+    const { home } = await enrolledStore(t);
+    const writeError = new Error("Staging lease write failed");
+    const flushError = new Error("Cleanup directory flush failed");
+    const fault = createOneShotStorageFault("directory-flushed", () => { throw flushError; });
+    let isCleaningUp = false;
+    const writer = new ManagedSyncStore(home, { testHooks: { async onEvent(event) {
+      if (isCleaningUp) await fault.hooks.onEvent(event);
+    } } });
+    await writer.recover();
+    interceptLeaseWrite(t, async () => {
+      isCleaningUp = true;
+
+      throw writeError;
+    });
+
+    await assert.rejects(writer.publish(input, "Lease-Cleanup"), (error: unknown) => {
+      assert(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [writeError, flushError]);
+
+      return true;
+    });
+    assert.deepEqual(await fs.readdir(path.join(home, "sync", "staging")), []);
+    await assertNoLock(home);
+  });
+
   test("one-shot EIO and ENOSPC faults fail exactly once and fence uncertain mutations until recovery", { timeout: 30_000 }, async (t) => {
     for (const code of ["EIO", "ENOSPC"]) {
       for (const event of [...bodyEvents, ...commitEvents]) {
@@ -702,6 +778,20 @@ async function enrolledStore(t: TestContext) {
   const store = new ManagedSyncStore(home);
   await store.enroll();
   return { home, store };
+}
+
+function interceptLeaseWrite(t: TestContext, write: (handle: fs.FileHandle, filename: string) => Promise<never>) {
+  const originalOpen = fs.open;
+
+  return t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+    const handle = await originalOpen(...args);
+    const filename = String(args[0]);
+    if (filename.endsWith(".stage.lease") && args[1] === "wx") {
+      t.mock.method(handle, "writeFile", () => write(handle, filename));
+    }
+
+    return handle;
+  });
 }
 
 async function relayFixture(t: TestContext) {
