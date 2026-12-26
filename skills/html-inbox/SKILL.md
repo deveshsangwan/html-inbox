@@ -1,6 +1,6 @@
 ---
 name: html-inbox
-description: Design and publish HTML artifacts to HTML Inbox. Use for creating an HTML report, dashboard, plan or note to read there, publishing, opening or deleting documents, named library selection, a local reading hub, document appearance, viewer operation, loopback/LAN/Tailscale access, boot startup, or rejected documents.
+description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named inboxes for work and personal reports, hubs, appearance, viewer startup at boot, LAN access, reading reports from a remote server on your phone over Tailscale, or managed sync over a local network (LAN) or Tailscale between selected inboxes on macOS and Linux. Skip ordinary website edits and email inboxes.
 ---
 
 # HTML Inbox
@@ -28,6 +28,14 @@ Before running commands, follow [CLI resolution](./references/cli-resolution.md)
 Before any library command, read [library selection and hub operation](./references/library-selection.md). Apply its capability checks, selection precedence, human terminal picker, non-interactive choice-required recovery, and output rules. It also covers `inbox inbox list --running`, default clear/reset, and explicit local hub membership with incomplete results.
 
 Keep the resolved selector on preferences, publish, list, delete, export, remote, and viewer commands. Preserve `HTML_INBOX_NAME`, `HTML_INBOX_HOME`, `HTML_INBOX_CATALOG_HOME`, the port and Tailscale overrides, and the selected library's saved exposure. Ordinary artifact work reuses the intended library. Create or register a library, or change a default, only for that deliberate user request. Do not create a library per task or select the first or only catalog entry on the user's behalf.
+
+## Find a saved report
+
+For a lookup, run `inbox list --json` with the selected library if supported, or `inbox list` otherwise. Match the title, source filename or type. Use the creation time to distinguish versions. If the request is ambiguous, show the relevant matches. Do not regenerate or republish a document to find it.
+
+Report a missing match in the selected library without silently searching other inboxes. For a metadata lookup alone, leave the viewer as it is.
+
+To open a matching report, check `inbox viewer status` as described in [Operate the viewer](#operate-the-viewer). If stopped, run `inbox viewer` with the same selector and no network flags to preserve saved exposure. Follow the matching entry from the library URL returned by successful startup or verified running status. On conflict or startup failure, report the limitation and omit any candidate URL.
 
 ## Set up appearance
 
@@ -76,6 +84,8 @@ inbox publish ./report.html --title "SvelteKit Migration Report" --type report
 Quote paths and metadata when they contain shell-significant characters. Keep the selected `HTML_INBOX_HOME`, `HTML_INBOX_PORT`, and `HTML_INBOX_TAILSCALE_COMMAND` unchanged throughout the operation. Ordinary publishing preserves the inbox's saved port and exposure. Choose a different library or port only for a user-requested change or a verified port conflict.
 
 For an unenrolled library, publication succeeds when the command exits 0 and prints its document URL. It may use loopback HTTP, a LAN interface URL, or Tailscale HTTPS. Preserve the exact reader URL, including an already exposed viewer's network URL.
+
+Managed sync can use a LAN or Tailscale for connectivity. It requires its own HTTPS worker configuration and approved routes. Neither viewer mode enables sync.
 
 Managed publication requires a CLI with the advertised `sync` commands. The published 0.7.1 fallback has them on Linux and macOS. An installed 0.2.x through 0.5.x CLI does not. Report that prerequisite rather than changing the executable, inbox or format. Enrollment is a separate opt-in operation, never a publishing prerequisite to perform automatically. Read the [managed worker and publication contract](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) before configuring or operating managed sync.
 
@@ -165,6 +175,8 @@ inbox viewer --lan --host 192.168.1.20 --port 4321
 Replace the example IP with the intended interface address. First LAN startup, or a switch from another mode, defaults to `0.0.0.0` when `--host` is omitted. An inbox already configured for LAN keeps its saved host, even with an explicit `--lan`. If the user requests all IPv4 interfaces, specify `--host 0.0.0.0` after stopping the viewer. The CLI prints concrete interface URLs; use those rather than inventing a browser URL with a wildcard address.
 
 ### Tailscale HTTPS Serve
+
+A localhost link opens on the device running the browser. If the user wants to read it on a phone or laptop, check the current viewer mode first. For an existing running Tailscale viewer, return its verified HTTPS link and explain that the other device needs tailnet access. If a mode change is needed, explain that the whole live library will be reachable, including deletion, and switch only when the user explicitly chooses that mode.
 
 Before enabling Tailscale, read the [Tailscale operations and recovery guide](https://github.com/deveshsangwan/html-inbox/blob/main/docs/tailscale.md). Use an existing installed and signed-in client with an online, unexpired node, MagicDNS, HTTPS certificates for its exact device hostname, and the already-enabled `https` capability. The normal viewer user needs permission to manage Serve through that daemon. HTML Inbox does not install or log into Tailscale, grant operator permission, change tailnet policy, enable Funnel, or accept setup/consent prompts.
 

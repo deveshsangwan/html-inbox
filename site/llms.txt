@@ -1,0 +1,29 @@
+# HTML Inbox
+
+> HTML Inbox is an MIT-licensed CLI and agent skill for saving, previewing and finding standalone HTML reports, dashboards and notes across projects. Codex, Claude Code and other tools can publish to the same local library. For someone using T3 Code remotely, a trusted LAN or Tailscale Serve can make the library available on a phone or laptop. Keep work and personal reports in separate named inboxes. Managed sync can copy personal reports from a Mac to a home server or between selected servers over LAN or Tailscale.
+
+Use it to revisit a report after a coding session or keep it when removing a Git worktree. Publish the page before cleanup and keep the library outside the worktree. Publishing saves a copy of the HTML file only. Embed local assets. The library does not scan folders or import chat history. Search matches title, type and filename.
+
+## Quick start
+
+- [Install the skill and try a prompt](https://deveshsangwan.github.io/html-inbox/docs/agent-setup.html#reports): With Node.js 22.20.0+ and npm, run `npx skills add deveshsangwan/html-inbox --skill html-inbox -g` for use across projects. Omit `-g` for one project.
+- [Publish an existing file](https://deveshsangwan.github.io/html-inbox/docs/publishing.html#publish): With Node.js 20+ and npm, run `npx html-inbox@0.7 publish ./report.html --title "Release review" --type report`. A fresh local setup returns a reader URL.
+- [Find a saved report](https://deveshsangwan.github.io/html-inbox/docs/viewer.html#library): Choose Back to inbox or run `npx html-inbox@0.7 list --json` for metadata in the selected library.
+- [Separate work and personal inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal): Select the intended existing library with `--inbox personal` or `--inbox work` throughout the operation. Each has its own viewer settings. A shared hub grants readers access to every mounted inbox, including deletion.
+- [Read a report on a phone over Tailscale](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html): On the machine hosting the library, check viewer status first. Keep existing access unless the user explicitly requests a switch. With connected devices, MagicDNS, HTTPS and Serve permission, stop the selected running viewer before starting `html-inbox viewer --tailscale`. Open the verified HTTPS URL on the phone. Tailnet policy controls access to the whole library, including deletion. This mode persists.
+- [Sync reports over a local network (LAN) or Tailscale](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync): Back up before opting in on Linux or macOS. Configure approved routes, TLS, credentials and workers separately. Sync uses HTTPS on either network. Neither viewer mode enables sync. Verify delivery at the destination. Deleting an original propagates on authorized reconnection. Deleting an import hides it locally. Managed storage retains the bytes.
+- [CLI reference](https://deveshsangwan.github.io/html-inbox/docs/cli-reference.html): Commands, library selection, structured output and managed delivery states.
+
+## Storage and sharing
+
+- [HTML compatibility](https://deveshsangwan.github.io/html-inbox/docs/html-compatibility.html): Standalone files, scripts, images and viewer restrictions.
+- [Security and storage](https://deveshsangwan.github.io/html-inbox/docs/security-storage.html): New libraries start on loopback. Existing viewers may already be exposed. Anyone who can reach a live reader can read and delete documents.
+- [LAN](https://deveshsangwan.github.io/html-inbox/docs/lan.html): Live HTTP access without a login. Restrict access to trusted devices. Readers can delete reports.
+- [Read-only snapshots](https://deveshsangwan.github.io/html-inbox/docs/remote.html): Static export or Cloudflare Pages hosting. Anyone with the snapshot link can read and reshare it.
+
+## Project
+
+- [GitHub repository and examples](https://github.com/deveshsangwan/html-inbox)
+- [npm package](https://www.npmjs.com/package/html-inbox)
+- [Local HTML Inbox skill](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/SKILL.md)
+- [Optional Cloudflare Pages skill](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox-remote/SKILL.md)

@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Expose the live library on a chosen LAN IP and port, understand unauthenticated reader trust, and troubleshoot network URLs."
+      content="Read a live library on your trusted LAN or configure HTTPS sync separately between your Mac and home server without Tailscale."
     />
     <title>Read the inbox on your LAN | HTML Inbox docs</title>
     <link
@@ -144,7 +144,8 @@
         <p class="docs-lead">
           Choose LAN exposure explicitly when other devices should read the live
           library. Every device that can reach the listening port can browse,
-          search, open, and permanently delete any document.
+          search, open, and delete any document. To copy reports between
+          machines, <a href="#sync">set up LAN sync separately</a>.
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
@@ -299,14 +300,18 @@ html-inbox viewer --loopback</code></pre>
           configuration.
         </p>
 
+        <h2 id="sync">Sync reports over your local network</h2>
         <p>
-          This listener is for readers, not sync ingestion. Managed synchronization
-          needs separate explicit routes, credentials and TLS on an explicit
-          unicast listener IP; wildcard reader LAN setup grants no replication
-          authority. Viewer stop leaves an independent worker running. Managed
-          original deletion signs terminal state for authorized copies on
-          reconnection; imported deletion is local suppression and bodies remain
-          retained. See <a href="named-inboxes.html#upgrade-060">managed operation</a>.
+          A Mac and a home server on the same LAN can exchange reports
+          without Tailscale. <a href="named-inboxes.html#sync">Configure
+          managed sync</a> on both machines. Use the receiving machine’s LAN
+          IP for its sync listener, with its own port, credentials and TLS.
+          Unlike the HTTP viewer, the sync worker requires HTTPS even on a LAN.
+        </p>
+        <p>
+          You can keep both viewers on loopback while syncing.
+          Starting <code>viewer --lan</code> only opens the live library to
+          readers. Stopping a viewer leaves its sync worker running.
         </p>
         <nav class="docs-page-links" aria-label="Adjacent documentation pages">
           <a href="viewer.html">Previous: Viewer</a
@@ -330,6 +335,7 @@ html-inbox viewer --loopback</code></pre>
             </li>
             <li><a href="#reader-boundary">Keep management local</a></li>
             <li><a href="#stop">Stop sharing</a></li>
+            <li><a href="#sync">Sync over LAN</a></li>
           </ul>
         </nav>
       </aside>

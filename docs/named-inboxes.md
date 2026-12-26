@@ -139,6 +139,8 @@ Library ports still need to differ. Configure a new viewer on a free port explic
 html-inbox viewer --inbox development --port 4321
 ```
 
+Only one HTML Inbox viewer can use `--tailscale` per Tailscale hostname. The [Serve integration](tailscale.md) needs the HTTPS root on port 443 regardless of the local viewer port.
+
 If another library owns a listener, startup refuses it. Stop a verified viewer before changing its existing exposure, port, or host. Naming a library never changes saved exposure. Existing viewers keep the heading loaded when they started; restart through the normal verified lifecycle to load a newly configured name.
 
 Service administration uses the catalog of the account running the CLI. With elevated `--user` operations, prefer an explicit absolute `--home` resolved as the normal user before elevation. Unconfigured legacy service commands retain their normal-user home behavior. Boot definitions retain their existing fixed service names; named libraries do not add multiple boot-service administration.

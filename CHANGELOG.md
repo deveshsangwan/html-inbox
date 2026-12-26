@@ -4,6 +4,16 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
+## 0.7.3 - 2026-12-26
+
+- Update the npm README, description and keywords. The guide shows how to read reports on a phone, keep work and personal inboxes separate, and sync selected inboxes over LAN or Tailscale.
+- Add a [30-second demo](https://deveshsangwan.github.io/html-inbox/#demo), example prompts and setup guides for Codex and Claude Code.
+- Add a [guide for agents](https://deveshsangwan.github.io/html-inbox/llms.txt), a sitemap and metadata for the two skills.
+
+### Upgrade to 0.7.3
+
+This patch changes documentation and package metadata. If you use 0.7.2, you can keep your installed CLI and running services. Commands, storage, permissions and sync behavior are unchanged. Both skills still use 0.7.1 as their npm fallback.
+
 ## 0.7.2 - 2026-12-23
 
 - Replace the library's toolbar. The inbox names are now the heading, each with its number of documents, in place of the inbox dropdown. Search opens in the heading's place. A light and dark switch replaces the Appearance menu on this page and sits beside the size slider. Switching to the look the device already uses returns to System.

@@ -7,9 +7,31 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Keep generated HTML reports, notes and dashboards in one library on your machine, and find them by looking. Free and open source."
+      content="Search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone and sync between your Mac and home server over LAN or Tailscale."
     />
-    <title>HTML Inbox | See every page your agents made</title>
+    <title>HTML Inbox | Save and search AI reports across devices</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://deveshsangwan.github.io/html-inbox/" />
+    <meta property="og:title" content="HTML Inbox | Agent on a server. Report on your phone." />
+    <meta property="og:description" content="Keep work and personal reports separate. Sync from your Mac to a home server over your LAN or Tailscale. Read on your phone." />
+    <meta property="og:image" content="https://deveshsangwan.github.io/html-inbox/assets/demo.webp" />
+    <meta property="og:image:alt" content="A migration report open on a phone beside the HTML Inbox library." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://deveshsangwan.github.io/html-inbox/" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "HTML Inbox",
+        "url": "https://deveshsangwan.github.io/html-inbox/",
+        "description": "Open source CLI and agent skill for saving and searching HTML reports from Codex, Claude Code and other tools in separate work and personal inboxes. Read reports on your phone over a trusted LAN or Tailscale Serve. Managed sync copies reports between selected Linux and macOS inboxes over LAN or Tailscale.",
+        "codeRepository": "https://github.com/deveshsangwan/html-inbox",
+        "license": "https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE",
+        "programmingLanguage": "TypeScript",
+        "runtimePlatform": "Node.js",
+        "sameAs": "https://www.npmjs.com/package/html-inbox"
+      }
+    </script>
     <script src="assets/theme.js"></script>
     <link rel="stylesheet" href="assets/site.css" />
     <link rel="stylesheet" href="assets/landing.css" />
@@ -68,11 +90,13 @@
 
     <main id="main">
       <section class="hero shell" aria-labelledby="hero-title">
-        <h1 id="hero-title">Every page your agents made, laid out where you can see it.</h1>
+        <h1 id="hero-title">Read your agent’s HTML reports on your phone.</h1>
         <div>
           <p>
-            HTML Inbox keeps generated reports, notes and dashboards in one
-            library on your machine. You find them by looking.
+            Search <a href="docs/named-inboxes.html#work-personal">work and personal inboxes</a>.
+            <a href="docs/named-inboxes.html#sync">Sync</a> from your Mac to a home server
+            over <a href="docs/lan.html">LAN</a> or
+            <a href="docs/tailscale.html">Tailscale</a>.
           </p>
           <div>
             <div class="command">
@@ -82,8 +106,9 @@
             <p class="copy-status" id="skill-status" aria-live="polite"></p>
           </div>
           <p class="fine">
-            Installs the agent skill, which finds the CLI on first use. Prefer a
-            terminal? <a href="#install">Install the CLI</a>.
+            <a href="#demo">30-second demo</a> ·
+            <a href="docs/agent-setup.html#reports">Try a prompt</a> ·
+            <a href="#install">Install the CLI</a>
           </p>
         </div>
       </section>
@@ -105,6 +130,41 @@
             <li><img src="assets/samples/notes.webp" width="800" height="1000" alt="Rollout notes" /></li>
         </ul>
         <div class="loupe" data-loupe aria-hidden="true" hidden></div>
+      </section>
+
+      <section id="demo" class="demo shell" aria-labelledby="demo-title">
+        <div>
+          <h2 id="demo-title">Using T3 Code from your phone?</h2>
+          <p>
+            Ask Codex or Claude Code on a remote server to save a migration report to
+            your personal inbox. With <a href="docs/tailscale.html">Tailscale Serve</a>
+            set up, open the HTTPS link on your phone. Later, search for
+            “migration” on your Mac to find the same report.
+          </p>
+          <p>
+            The diagram shows a dashboard syncing from a personal Mac to a
+            home server over LAN or Tailscale. Set up sync on both machines
+            for just the personal inbox and keep work on the Mac.
+          </p>
+          <p>
+            New inboxes stay local by default. Anyone who can reach a live
+            library can read and delete its reports.
+          </p>
+          <a href="docs/agent-setup.html#phone">Try the remote workflow</a>
+        </div>
+        <video
+          controls
+          playsinline
+          preload="none"
+          width="1280"
+          height="720"
+          poster="assets/demo.webp"
+          src="assets/demo.mp4"
+          aria-label="HTML Inbox demo with simulated agent prompts and real desktop and phone browser views"
+        >
+          <track kind="captions" src="assets/demo.vtt" srclang="en" label="English" />
+          <a href="assets/demo.mp4">Download the silent demo</a>
+        </video>
       </section>
 
       <section class="story" aria-labelledby="story-title">
@@ -214,7 +274,7 @@
       </section>
 
       <section class="who shell" aria-labelledby="who-title">
-        <h2 id="who-title">Decide who can look</h2>
+        <h2 id="who-title">Where will you read your reports?</h2>
         <div class="who-grid">
           <fieldset class="who-options">
             <legend>Where the library opens</legend>
@@ -232,8 +292,8 @@
             </div>
             <div class="who-option">
               <input type="radio" name="reach" id="reach-tailnet" value="tailnet" />
-              <label for="reach-tailnet">Your tailnet</label>
-              <p>Your devices, over HTTPS, under your tailnet policy. <a href="docs/tailscale.html">Set up Tailscale</a></p>
+              <label for="reach-tailnet">Your tailnet (Tailscale)</label>
+              <p>Open the HTTPS link on devices your tailnet policy allows. <a href="docs/tailscale.html">Set up Tailscale Serve</a></p>
               <code>html-inbox viewer --tailscale</code>
             </div>
           </fieldset>
@@ -248,7 +308,8 @@
           </div>
         </div>
         <p>
-          Each mode serves the whole library, and anyone who can open it can also
+          Stop the viewer before switching modes. Each mode serves the whole
+          library, and anyone who can open it can also
           <a href="docs/security-storage.html">permanently delete from it</a>. To
           show a page to someone else, <a href="docs/remote.html">export a
           read-only snapshot</a>. To keep links working after a restart,
@@ -295,6 +356,7 @@
         <p><a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md">Runtime and release policy</a></p>
         <nav aria-label="Footer">
           <a href="docs/">Documentation</a>
+          <a href="llms.txt">Agent guide</a>
           <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
           <a href="https://www.npmjs.com/package/html-inbox">npm</a>
         </nav>

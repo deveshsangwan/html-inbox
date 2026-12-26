@@ -1,8 +1,14 @@
 # HTML Inbox
 
-HTML Inbox is a local library for the HTML reports, notes and dashboards your AI agents generate. Browse previews by day or search by title, type or file name.
+**Run your agent on a home server. Read its reports on your phone or Mac.**
 
-[Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
+HTML Inbox is a searchable local library for HTML reports, dashboards and plans from Codex, Claude Code and other tools. Skim previews across projects or search by title, type or filename.
+
+- **Read from another device.** Using T3 Code from your phone while your agent runs on a home server? Open the library on your [trusted LAN](https://deveshsangwan.github.io/html-inbox/docs/lan.html) or over HTTPS with [Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). A new inbox stays local by default.
+- **Keep work and personal reports separate.** [Named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) have their own documents, viewer settings and sync configuration.
+- **Sync between your Mac and servers.** [Managed sync](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync) can copy personal reports from your Mac to a home server over your local network (LAN) or Tailscale while work stays local. You choose which Linux or macOS inboxes participate and configure each route.
+
+[Watch the 30-second demo](https://deveshsangwan.github.io/html-inbox/#demo) | [Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
 
 ![HTML Inbox library showing generated reports, plans and dashboards as page previews grouped by day](docs/assets/library.png)
 
@@ -16,6 +22,40 @@ npx html-inbox@0.7 publish ./report.html --title "SvelteKit migration report" --
 
 In a new inbox, `publish` saves the report on your computer and starts a local viewer in the background. Open the link it prints, then choose **Back to inbox** to see the library.
 
+Publishing saves a copy. You can close the chat or remove a temporary Git worktree and keep the report if the library lives outside the worktree. Embed images and styles in the page so they travel with it.
+
+## Read the report on your phone over LAN or Tailscale
+
+If your agent runs on a remote machine, its localhost link only works there. Choose how your phone will reach the viewer.
+
+- **On a trusted local network**, [LAN mode](https://deveshsangwan.github.io/html-inbox/docs/lan.html#selected-address) serves the library over HTTP. Use the server’s LAN address to limit which interface listens.
+- **Over Tailscale**, connect both devices to your tailnet and check the [prerequisites](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html#prerequisites), including MagicDNS, HTTPS and permission to use Serve.
+
+**Restrict access to trusted readers first.** Anyone who can reach the live viewer can read and delete documents throughout the library. There is no separate reader login.
+
+On the machine that saved the report, stop the running viewer with `npx html-inbox@0.7 viewer stop`. Choose one command for the same inbox.
+
+| Network | Start the viewer |
+| --- | --- |
+| Trusted LAN | `npx html-inbox@0.7 viewer --lan --host 192.168.1.20` (replace the example IP with the server’s LAN address) |
+| Tailscale | `npx html-inbox@0.7 viewer --tailscale` |
+
+Open the printed address on your phone and tap the report. The viewer must stay running. HTML Inbox remembers this mode. To return to local access, stop the viewer again and run `npx html-inbox@0.7 viewer --loopback`.
+
+## Keep work and personal reports separate
+
+Create [named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) for `work` and `personal`. Once they exist, add `--inbox personal` to publish, list and viewer commands for that library. For example, ask your agent to “Save this report to my personal inbox in HTML Inbox.”
+
+Use different ports for simultaneous viewers on the same computer. Only one HTML Inbox viewer can use `--tailscale` per Tailscale hostname. It needs the HTTPS root on port 443, even if you choose a different local port.
+
+A shared hub gives readers access to all mounted inboxes, including deletion. Keep work out of any hub you expose to personal devices.
+
+## Sync reports from a personal Mac to a home server
+
+Suppose a migration report already lives on your home server. Configure a route from the Mac’s personal inbox to the server’s personal inbox, then publish a dashboard on your Mac. Once it arrives, you can read both pages from your phone even while the Mac is asleep. The home server and its viewer must stay online. You can also configure routes between servers.
+
+Sync uses HTTPS on both LAN and Tailscale. Neither viewer mode enables it. [Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
+
 ## Set up your agent
 
 Start with the main skill if you want your agent to publish HTML and manage the viewer. The current skills CLI requires Node.js 22.20.0 or newer and npm for installation and updates:
@@ -23,6 +63,12 @@ Start with the main skill if you want your agent to publish HTML and manage the 
 ```sh
 npx skills add deveshsangwan/html-inbox --skill html-inbox -g
 ```
+
+Once the skill is loaded, try this in a project with a few commits.
+
+> Review the last five commits. Turn the main changes and risks into a standalone HTML report titled “Release review”. Save it to HTML Inbox and give me the link.
+
+Later, ask “Find my Release review in HTML Inbox.” See [how to save and reopen reports with Codex and Claude Code](https://deveshsangwan.github.io/html-inbox/docs/agent-setup.html#reports).
 
 The skill installs agent instructions. The npm package supplies the executable. The installers are independent: adding a skill does not install a global CLI, and installing the CLI does not add a skill.
 
@@ -95,7 +141,7 @@ Use the old executable to stop all verified viewers, hubs and independent sync w
 
 If ownership checks fail, publishing and signing stay blocked. Preserve the inbox and follow the [ownership recovery guide](docs/phase2-sync/ownership-recovery.md). Never bypass the checks. Quarantine does not restore the old identity or re-enable publishing.
 
-Read the [changelog](CHANGELOG.md) or go straight to the upgrade notes for [0.7.2](CHANGELOG.md#upgrade-to-072), [0.7.1](CHANGELOG.md#upgrade-to-071), [0.7.0](CHANGELOG.md#upgrade-to-070) and [0.6.2](CHANGELOG.md#upgrade-to-062).
+Read the [changelog](CHANGELOG.md) or go straight to the upgrade notes for [0.7.3](CHANGELOG.md#upgrade-to-073), [0.7.2](CHANGELOG.md#upgrade-to-072), [0.7.1](CHANGELOG.md#upgrade-to-071), [0.7.0](CHANGELOG.md#upgrade-to-070) and [0.6.2](CHANGELOG.md#upgrade-to-062).
 
 HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](docs/release-policy.md).
 

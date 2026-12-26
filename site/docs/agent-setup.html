@@ -7,9 +7,9 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Install HTML Inbox agent skills, choose project or global scope, resolve the CLI on first use, and update skills separately from npm."
+      content="Save and reopen HTML reports across Codex and Claude Code sessions. Use T3 Code remotely, read on your phone or sync over LAN or Tailscale."
     />
-    <title>Set up your agent | HTML Inbox docs</title>
+    <title>Save HTML reports from Codex and Claude Code | HTML Inbox docs</title>
     <link
       rel="canonical"
       href="https://deveshsangwan.github.io/html-inbox/docs/agent-setup.html"
@@ -145,12 +145,19 @@
             </div>
           </nav>
         </details>
-        <h1>Set up your agent</h1>
+        <h1>Save HTML reports from Codex and Claude Code</h1>
         <p class="docs-lead">
-          Start with the main skill to let your agent publish HTML and manage
-          the live viewer. The current skills installer needs Node.js 22.20.0
-          or newer and npm. The HTML Inbox CLI itself supports Node.js 20 or
-          newer. A source checkout and a global CLI installation are optional.
+          HTML Inbox keeps a local copy of each page you publish. Agents working
+          in different projects on the same machine can save reports to the same
+          library. You can reopen them after closing the original chat or
+          <a href="#phone">read them on a different device</a>.
+        </p>
+        <p>
+          <a href="#install">Install the skill</a> with Node.js 22.20.0 or newer
+          and npm, then <a href="#reports">try a report</a>. Already have an HTML
+          file? <a href="publishing.html#publish">Publish it with the CLI</a>
+          using Node.js 20 or newer. A source checkout and a global CLI
+          installation are optional.
         </p>
         <p>
           To stay on the Node.js 20 compatibility line, install the CLI with
@@ -190,6 +197,58 @@
           global CLI, and installing the CLI does not add a skill. Manual
           terminal users can <a href="index.html#install">install the CLI</a>
           first and add agent instructions later.
+        </p>
+
+        <h2 id="reports">How do I find an agent’s report after the chat is gone?</h2>
+        <p>
+          Once the skill is loaded, try this in a Git repository with a few commits.
+          To invoke the skill directly, start the prompt with
+          <code>$html-inbox</code> in Codex or <code>/html-inbox</code> in Claude Code.
+        </p>
+        <blockquote>
+          Review the last five commits. Turn the main changes and risks into
+          a standalone HTML report titled “Release review”. Save it to
+          HTML Inbox and give me the link.
+        </blockquote>
+        <p>
+          Open the link and choose <strong>Back to inbox</strong>. Bookmark that
+          library. Later, search for “Release review” or ask your agent to find
+          it in HTML Inbox. The <a href="viewer.html#library">viewer</a> searches
+          titles, types and filenames. If you remember a chart, move the pointer
+          down a preview to skim the page. If the viewer has stopped, ask your
+          agent to reopen the same library.
+        </p>
+        <h2 id="worktrees">Will a report survive Git worktree removal?</h2>
+        <p>
+          Yes, if you publish it first and keep the library outside the worktree.
+          A fresh setup uses <code>~/.html-inbox</code> by default.
+          Publishing copies the HTML file alone, so
+          <a href="html-compatibility.html">embed images and styles</a> and check
+          the saved copy before removing the worktree. HTML Inbox only knows
+          about pages you publish to it. It does not scan past chats or folders.
+        </p>
+        <h2 id="phone">How do I read a remote agent’s report on my phone?</h2>
+        <p>
+          If you use T3 Code on a phone or Mac, install the skill for the
+          agent on the server where it writes files. A localhost link points
+          to the device opening it. For a link that works across networks,
+          <a href="tailscale.html">set up Tailscale Serve</a> for the server’s
+          inbox first. On a trusted local network you can also use
+          <a href="lan.html">LAN access</a>. Anyone who can reach a live
+          library can read and delete its reports.
+        </p>
+        <blockquote>
+          Save a standalone HTML review of this diff to HTML Inbox.
+          Give me the verified HTTPS link if the Tailscale viewer is ready.
+          Keep my network settings unchanged.
+        </blockquote>
+        <p>
+          Open the link in your phone’s browser and bookmark the library.
+          To keep work separate, specify an existing
+          <a href="named-inboxes.html#work-personal">named inbox</a> in the prompt.
+          You can separately <a href="named-inboxes.html#sync">sync personal reports
+          from a Mac to a home server</a> over LAN or Tailscale.
+          Open that destination inbox after delivery to see the received copy.
         </p>
 
         <h2 id="scope">Choose project scope and target agents</h2>
@@ -395,6 +454,9 @@ html-inbox viewer status --json</code></pre>
           <p class="docs-toc-label">On this page</p>
           <ul>
             <li><a href="#install">Install the main skill</a></li>
+            <li><a href="#reports">Save and find reports</a></li>
+            <li><a href="#worktrees">Keep reports after cleanup</a></li>
+            <li><a href="#phone">Read from a phone or Mac</a></li>
             <li><a href="#scope">Scope and target agents</a></li>
             <li><a href="#first-use">First-use CLI resolution</a></li>
             <li><a href="#selection">Bind agent work</a></li>

@@ -1,0 +1,45 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:03.900
+Using T3 Code remotely? Read reports
+on your phone over LAN or Tailscale.
+
+2
+00:00:03.900 --> 00:00:07.700
+A simulated Codex session saves the
+report to the personal inbox.
+
+3
+00:00:07.700 --> 00:00:10.900
+The pointer moves down the preview
+to skim the report.
+
+4
+00:00:10.900 --> 00:00:15.500
+Sync from a personal Mac to a home
+server over your LAN or Tailscale.
+
+5
+00:00:15.500 --> 00:00:18.300
+Switch the home viewer to Tailscale.
+Both devices need Tailscale access.
+
+6
+00:00:18.300 --> 00:00:21.100
+The report opens on a phone.
+Live readers can also delete reports.
+
+7
+00:00:21.100 --> 00:00:25.000
+On the Mac, type “migration”
+and press Enter. One title matches.
+
+8
+00:00:25.000 --> 00:00:26.800
+The same report opens.
+
+9
+00:00:26.800 --> 00:00:30.000
+HTML Inbox is free and open source.
+github.com/deveshsangwan/html-inbox

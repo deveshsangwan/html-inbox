@@ -1,6 +1,6 @@
 ---
 name: html-inbox-remote
-description: Deploy HTML Inbox snapshots to Cloudflare Pages. Use when the user wants to configure, publish, inspect, recover, or revoke a remote inbox.
+description: Publish a read-only HTML Inbox snapshot to Cloudflare Pages. Use for configuring, inspecting, recovering or revoking a hosted snapshot. For a live library over LAN or Tailscale, use html-inbox.
 ---
 
 # Remote HTML Inbox
