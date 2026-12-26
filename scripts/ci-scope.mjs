@@ -116,7 +116,7 @@ export function workflowOutputs(plan, isDraft) {
     : [["ubuntu-latest", 20], ["ubuntu-latest", 24], ["macos-latest", 20]];
 
   for (const [os, node] of platforms) {
-    for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "integration", "general"]) {
+    for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "general"]) {
       matrix.push({ os, node, shard });
     }
   }

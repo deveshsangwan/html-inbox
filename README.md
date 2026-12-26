@@ -363,7 +363,7 @@ Pull requests select checks from the complete merge diff, including when the tar
 
 For draft PRs that need the broad Source suite but no Skills checks, **Draft feedback** runs all source tests on Linux and Windows with Node 24. Browser coverage stays unchanged. Marking the PR ready for review triggers **Verify** with Linux and macOS Node 20 source coverage restored. Only Verify should be required for merging. Workflow edits and unknown inputs always get the full matrix, even in drafts.
 
-On Linux and macOS each Node version runs four Source jobs in parallel. The two deadline-sensitive sync groups each run serially on their own runner. The two largest integration suites share another runner. The general job picks up all other suites, including newly added files. When renaming an explicitly assigned suite, update its [shard assignment](scripts/run-unit-tests.mjs).
+Linux and macOS run the two deadline-sensitive sync groups on separate runners for each Node version. Each group runs serially. The general job runs all other suites in parallel. When renaming a serial suite, update its [shard assignment](scripts/run-unit-tests.mjs). Each serial group checks its compiled inventory before running.
 
 When adding dependencies between suites, update [the selection rules](scripts/ci-scope.mjs) and run `pnpm test:harness`. Local `pnpm verify` always runs the full local suite.
 

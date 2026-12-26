@@ -85,7 +85,7 @@ test("the source matrix runs each group once and keeps timing-sensitive suites o
     const actual = outputs.matrix.map(({ os, node, shard }) => `${os} ${node} ${shard}`);
     const expected = ["windows-latest 24 1/1"];
     for (const platform of preview ? ["ubuntu-latest 24"] : ["ubuntu-latest 20", "ubuntu-latest 24", "macos-latest 20"]) {
-      const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "integration", "general"];
+      const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "general"];
       expected.push(...groups.map((name) => `${platform} ${name}`));
     }
 
