@@ -2,14 +2,32 @@
 <meta name="referrer" content="no-referrer" />
 <title>Pageview</title>
 <script>
-  // Keep enhanced measurement away from the page's query, links and demo.
-  const source = window.frameElement?.dataset;
+  window.addEventListener("message", event => {
+    const origin = "https://deveshsangwan.github.io";
 
-  if (
-    location.href === "https://deveshsangwan.github.io/html-inbox/assets/pageview.html" &&
-    source?.measurementId &&
-    localStorage.getItem("html-inbox-site-analytics") === "allow"
-  ) {
+    if (
+      window.origin !== "null" ||
+      document.referrer ||
+      parent !== top ||
+      parent === window ||
+      event.source !== parent ||
+      event.origin !== origin ||
+      location.href !== origin + "/html-inbox/assets/pageview.html"
+    ) {
+      return;
+    }
+
+    const { measurementId, path } = event.data ?? {};
+
+    if (
+      typeof measurementId !== "string" ||
+      !/^G-[A-Z0-9]{10}$/.test(measurementId) ||
+      typeof path !== "string" ||
+      !/^\/html-inbox\/(docs\/[a-z0-9-]+\.html)?$/.test(path)
+    ) {
+      return;
+    }
+
     window.dataLayer = [];
 
     function gtag() {
@@ -17,26 +35,24 @@
     }
 
     gtag("consent", "default", {
-      analytics_storage: "granted",
+      analytics_storage: "denied",
       ad_storage: "denied",
       ad_user_data: "denied",
       ad_personalization: "denied",
     });
+    gtag("set", "ads_data_redaction", true);
     gtag("js", new Date());
-    gtag("config", source.measurementId, {
+    gtag("config", measurementId, {
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
-      cookie_expires: 0,
-      cookie_prefix: "html_inbox_site",
-      cookie_path: "/html-inbox/",
-      page_location: source.pageLocation,
-      page_title: source.pageTitle,
+      page_location: origin + path,
+      page_title: path,
       page_referrer: "",
       send_page_view: true,
     });
 
     const tag = document.createElement("script");
-    tag.src = `https://www.googletagmanager.com/gtag/js?id=${source.measurementId}`;
+    tag.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
     document.head.append(tag);
-  }
+  }, { once: true });
 </script>

@@ -270,34 +270,9 @@ h3 {
   }
 }
 
-.analytics-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+.analytics-disclosure {
+  margin-block: 0;
   padding-block: 16px;
   border-top: 1px solid var(--line);
-  font-size: 16px;
-}
-.analytics-choice p {
-  flex: 1 1 36rem;
-  margin: 0;
-}
-.analytics-choice button,
-.analytics-settings {
-  color: inherit;
-  background: none;
-  border: 1px solid currentColor;
-  padding: 8px 16px;
-  cursor: pointer;
-}
-.analytics-settings {
-  padding: 0;
-  border: 0;
-  text-decoration: underline;
-  text-underline-offset: 0.22em;
-}
-.analytics-choice button:hover,
-.analytics-settings:hover {
-  background: var(--accent-soft);
+  color: var(--muted);
 }

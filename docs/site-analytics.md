@@ -1,23 +1,27 @@
 # Public site analytics
 
-The Pages build can count opted-in visits to the [landing page](https://deveshsangwan.github.io/html-inbox/) and individual guides. Views measure interest in public pages. Neither pageviews nor npm downloads establish how many people use HTML Inbox.
+With a measurement ID configured, the production [website](https://deveshsangwan.github.io/html-inbox/) and guides automatically request one GA4 pageview per document load. The footer explains collection. There are no prompts or analytics controls. Pageviews measure public interest. Neither pageviews nor npm downloads establish how many people use HTML Inbox.
 
 ## Configure the existing stream
 
-1. In Google Analytics, select the HTML Inbox property. Under **Admin → Data streams → Web**, select the stream for this site and copy its [measurement ID](https://support.google.com/analytics/answer/12270356) (the value beginning with `G-`).
-2. Check that the Google tag has only the intended Analytics destination and no advertising destinations. Leave optional [Enhanced Measurement](https://support.google.com/analytics/answer/9216061) events and browser history tracking off for this site. The tag already sends a [pageview on load](https://developers.google.com/analytics/devguides/collection/ga4/views).
-3. Set `GA4_MEASUREMENT_ID` as a GitHub Actions variable on the `github-pages` environment or repository. This value is public. The next Pages build from `main` uses it. Remove the variable and rebuild to disable tracking.
+1. Review the [Analytics terms](https://marketingplatform.google.com/about/analytics/terms/us/) and applicable privacy, disclosure and consent requirements before enabling. Cookieless measurement still sends data to Google. This implementation does not obtain consent. Leave the variable unset where prior consent is required.
+2. In the HTML Inbox property under **Admin → Data streams → Web**, select the existing site stream and copy its [measurement ID](https://support.google.com/analytics/answer/12270356). Check for advertising or additional tag destinations. Keep only the intended Analytics destination and disable optional [Enhanced Measurement](https://support.google.com/analytics/answer/9216061), including browser history tracking, for this site.
+3. Set `GA4_MEASUREMENT_ID` as a GitHub Actions variable on the `github-pages` environment or repository. The ID is public. The next Pages build from `main` uses it. Remove the variable and rebuild to disable analytics.
 
-Without a value, the build includes no tag or consent prompt. The build rejects malformed IDs. Local source files and preview origins stay inactive.
+Missing configuration leaves the site unchanged. Malformed IDs fail the build. The tag stays out of previews, local files, the CLI, viewers, reports, exports and demo interactions.
 
-## What visitors control
+## What Google receives
 
-No Google request is made until a visitor chooses **Allow**. The browser saves the decision in local storage. **Analytics settings** in the footer lets visitors change it. Declining stops collection across open tabs and removes the site's analytics cookies.
+The site skips Google entirely for Global Privacy Control, Do Not Track, a saved `html-inbox-site-analytics` decline, or inaccessible preferences. It writes no analytics preferences or persistent identifiers. An earlier allow cannot grant storage.
 
-The Google tag runs in a separate, empty frame with no referrer. It receives the canonical page URL and title, uses session cookies scoped to `/html-inbox/`, and disables Google signals and advertising consent. Google also receives standard request and device information. The integration adds no tracking to the CLI, viewers, reports, exports or demo interactions.
+A sandboxed frame receives the public measurement ID and canonical path. The tag sees a fixed frame address, no referrer and no access to the parent page or its storage. The configured URL combines the public origin and path. The path also serves as the page title. Query strings, fragments and page content are excluded.
+
+[Consent Mode](https://support.google.com/analytics/answer/13802165) keeps analytics storage, ad storage, ad user data and ad personalization denied. Google signals and ad personalization are off. Cookieless pings can still include an IP address, browser and screen information, and a per-load random number. GA4 can generate [automatic events](https://support.google.com/analytics/answer/9234069) such as session starts and engagement. The site adds no custom events.
 
 ## Verify
 
-Run `node --test scripts/site-analytics-browser.test.mjs` with Playwright Chromium installed. The tests serve a temporary build and intercept every request, including the Google script, so they create no real visits.
+Run `node --test scripts/site-analytics-browser.test.mjs` with Playwright Chromium installed. Tests run offline and intercept every request, including the tag. They verify what the site queues without testing Google delivery or creating visits.
 
-After an authorized deployment, allow analytics on the landing page and open a guide. These visits will count. Check **Reports → Realtime** for `page_view` and the two page titles. In **Pages and screens**, choose **Page path and screen class** and filter by `/html-inbox/docs/` to see guide views. The docs index appears as `/html-inbox/docs/index.html`. If checking network requests, expect one `page_view` per load with a clean page location. After declining in the footer, reload and confirm there are no Google tag or Analytics requests.
+After an authorized deployment, inspect the browser network log on the landing page and a guide. Look for one `page_view` per load, a clean page location, no referrer and no Analytics cookies. With GPC or DNT active, expect no tag or collection requests. Browser protections, the sandbox and blockers can prevent delivery.
+
+Check **Reports → Realtime** for `page_view`. In **Pages and screens**, choose **Page path and screen class** and filter by `/html-inbox/docs/`. The docs index appears as `/html-inbox/docs/index.html`. Reports may omit cookieless traffic. Google's [behavioral modeling](https://support.google.com/analytics/answer/11161109) requires substantial traffic with both denied and granted storage. This site alone cannot meet the granted-storage threshold. Do not rely on GA4 for exact counts or unique visitors.

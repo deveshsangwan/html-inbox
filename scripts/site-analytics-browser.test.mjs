@@ -24,7 +24,7 @@ async function openSite(t, id = testId) {
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
+  const context = await browser.newContext({ offline: true, reducedMotion: "reduce" });
   const external = [];
   const errors = [];
   context.on("weberror", error => errors.push(error.error().message));
@@ -68,14 +68,14 @@ test("unset and invalid build values never enable analytics", async t => {
   for (const path of ["", "docs/"]) {
     await page.goto(root + path);
     assert.equal(await page.locator('script[src$="analytics.js"]').count(), 0);
-    assert.equal(await page.locator(".analytics-choice").count(), 0);
+    assert.equal(await page.locator(".analytics-disclosure").count(), 0);
   }
 
   assert.deepEqual(external, []);
   await assert.rejects(buildSite("unused", 'G-"><script>'), /GA4_MEASUREMENT_ID/);
 });
 
-test("each public page sends one canonical view after opt-in", { timeout: 60_000 }, async t => {
+test("each public page queues one cookieless, canonical view by default", { timeout: 60_000 }, async t => {
   const { page, external } = await openSite(t);
   const guides = (await readdir("site/docs")).filter(name => name.endsWith(".html"));
   const paths = ["", "index.html", "docs/", ...guides.map(name => `docs/${name}`)];
@@ -85,94 +85,106 @@ test("each public page sends one canonical view after opt-in", { timeout: 60_000
       referer: root + "?token=private-referrer",
     });
 
-    if (index === 0) {
-      assert.deepEqual(external, []);
-      assert.equal(await page.locator("iframe").count(), 0);
-      await page.getByRole("button", { name: "Allow", exact: true }).click();
-    }
+    const disclosure = page.locator(".site-footer .analytics-disclosure");
+    assert.match(await disclosure.textContent(), /Google Analytics/);
+    assert.equal(await disclosure.locator("button, input, select").count(), 0);
+    assert.equal(await page.locator(".analytics-choice, .analytics-settings, dialog").count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("html-inbox-site-analytics")), null);
 
     const frame = page.frameLocator('iframe[src$="/pageview.html"]');
     const view = await frame.locator("#tag-loaded").evaluate(() => ({
+      origin: window.origin,
       url: location.href,
       referrer: document.referrer,
       commands: window.dataLayer.map(command => [...command]),
     }));
+    const canonical = await page.locator('link[rel="canonical"]').getAttribute("href");
 
+    assert.equal(view.origin, "null");
     assert.equal(view.url, root + "assets/pageview.html");
     assert.equal(view.referrer, "");
-    assert.equal(view.commands.length, 3);
+    assert.equal(view.commands.length, 4);
     assert.deepEqual(view.commands[0], ["consent", "default", {
-      analytics_storage: "granted",
+      analytics_storage: "denied",
       ad_storage: "denied",
       ad_user_data: "denied",
       ad_personalization: "denied",
     }]);
-    assert.deepEqual(view.commands[2], ["config", testId, {
+    assert.deepEqual(view.commands[1], ["set", "ads_data_redaction", true]);
+    assert.equal(view.commands[2][0], "js");
+    assert.deepEqual(view.commands[3], ["config", testId, {
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
-      cookie_expires: 0,
-      cookie_prefix: "html_inbox_site",
-      cookie_path: "/html-inbox/",
-      page_location: await page.locator('link[rel="canonical"]').getAttribute("href"),
-      page_title: await page.title(),
+      page_location: canonical,
+      page_title: new URL(canonical).pathname,
       page_referrer: "",
       send_page_view: true,
     }]);
     assert.equal(external.length, index + 1, path);
     assert.deepEqual(external.at(-1), [tagUrl, undefined]);
   }
+
+  assert.deepEqual(await page.context().cookies(), []);
 });
 
-test("decline persists and changing consent stops collection without double counting", async t => {
+test("prior declines, browser privacy signals and inaccessible preferences block the tag", async t => {
   const { page, external } = await openSite(t);
-  const settings = page.getByRole("button", { name: "Analytics settings" });
-  const decline = page.getByRole("button", { name: "Decline" });
-  const allow = page.getByRole("button", { name: "Allow", exact: true });
 
-  await page.goto(root);
-  await decline.click();
-  await page.goto(root + "docs/");
-  assert.equal(await allow.isVisible(), false);
+  for (const signal of ["decline", "gpc", "dnt", "legacy-dnt", "blocked"]) {
+    const tab = await page.context().newPage();
+    await tab.addInitScript(signal => {
+      if (window !== top) {
+        return;
+      }
+
+      localStorage.setItem("html-inbox-site-analytics", signal === "decline" ? "decline" : "allow");
+
+      if (signal === "gpc") {
+        Object.defineProperty(navigator, "globalPrivacyControl", { value: true });
+      } else if (signal === "dnt") {
+        Object.defineProperty(navigator, "doNotTrack", { value: "1" });
+      } else if (signal === "legacy-dnt") {
+        Object.defineProperty(window, "doNotTrack", { value: "yes" });
+      } else if (signal === "blocked") {
+        Storage.prototype.getItem = () => { throw new Error("blocked"); };
+      }
+    }, signal);
+
+    await tab.goto(root + "docs/");
+    assert.equal(await tab.locator("iframe").count(), 0, signal);
+    assert.deepEqual(external, [], signal);
+    await tab.close();
+  }
+});
+
+test("a prior allow never grants storage and a decline from an older tab stops measurement", async t => {
+  const { page, external } = await openSite(t);
+  await page.goto(root + "assets/pageview.html");
   assert.deepEqual(external, []);
+  await page.evaluate(() => localStorage.setItem("html-inbox-site-analytics", "allow"));
 
-  await settings.click();
-  await allow.click();
-  await page.frameLocator("iframe").locator("#tag-loaded").waitFor({ state: "attached" });
+  const tab = await page.context().newPage();
+  await tab.goto(root);
+  const frame = tab.frameLocator("iframe");
+  const consent = await frame.locator("#tag-loaded").evaluate(() => window.dataLayer[0][2]);
+  assert.equal(consent.analytics_storage, "denied");
 
-  const otherTab = await page.context().newPage();
-  await otherTab.goto(root);
-  assert.equal(await otherTab.locator("iframe").count(), 1);
-
-  await page.evaluate(() => {
-    document.cookie = "html_inbox_site_ga=sample; Path=/html-inbox/";
-    document.cookie = "other=keep; Path=/";
-    location.hash = "install";
-  });
-
-  await settings.click();
-  await allow.click();
-  await settings.click();
-  await decline.click();
-  assert.equal(await page.locator("iframe").count(), 0);
-  await otherTab.locator("iframe").waitFor({ state: "detached", timeout: 5000 });
-  assert.equal(await page.evaluate(() => document.cookie), "other=keep");
-  await page.reload();
-  assert.equal(await allow.isVisible(), false);
-  assert.deepEqual(external, [[tagUrl, undefined], [tagUrl, undefined]]);
+  await tab.evaluate(() => { location.hash = "demo"; });
+  await page.evaluate(() => localStorage.setItem("html-inbox-site-analytics", "decline"));
+  await tab.locator("iframe").waitFor({ state: "detached", timeout: 5000 });
+  await tab.reload();
+  assert.equal(await tab.locator("iframe").count(), 0);
+  assert.equal(await tab.evaluate(() => localStorage.getItem("html-inbox-site-analytics")), "decline");
+  assert.deepEqual(external, [[tagUrl, undefined]]);
 });
 
-test("previews, unrelated paths and blocked storage stay off even with a configured build", async t => {
+test("previews and unrelated paths stay off even with a configured build", async t => {
   const { page, external } = await openSite(t);
-  await page.addInitScript(() => localStorage.setItem("html-inbox-site-analytics", "allow"));
 
   for (const url of previewRoots) {
     await page.goto(url);
-    assert.equal(await page.locator(".analytics-choice").count(), 0);
+    assert.equal(await page.locator(".analytics-disclosure, iframe").count(), 0);
   }
 
-  await page.addInitScript(() => {
-    Storage.prototype.getItem = () => { throw new Error("blocked"); };
-  });
-  await page.goto(root);
   assert.deepEqual(external, []);
 });
