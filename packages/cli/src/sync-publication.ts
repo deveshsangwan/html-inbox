@@ -8,7 +8,7 @@ import { ManagedSyncStore } from "./sync-store";
 import { outboxKey, type DurableReceipt, type SyncLedger } from "./sync-ledger";
 import { canonicalKey } from "./sync-model";
 import { isBlockedRouteFailure } from "./sync-failure";
-import { defaultRuntimeConfig, type SyncTarget } from "./sync-runtime-config";
+import type { SyncTarget } from "./sync-runtime-config";
 import { contactWorker, ensureOwnedSyncWorker, getOwnedWorkerStatus } from "./sync-worker-client";
 import { ensureViewer } from "./viewer-server";
 import { getViewerPort } from "./backend";
@@ -28,6 +28,7 @@ export async function publishManagedDocument(request: PublishRequest, selection:
     throw new Error("Managed publication requires an enrolled inbox");
   }
 
+  const viewerPort = process.env.HTML_INBOX_PORT ? getViewerPort() : undefined;
   const { input, warnings } = await loadPublishInput(request);
   for (const warning of warnings) console.error(`html-inbox: ${warning}`);
   const store = new ManagedSyncStore(selection.home);
@@ -46,7 +47,7 @@ export async function publishManagedDocument(request: PublishRequest, selection:
     let cancellationAttempted = false;
     let viewer: { url: string | null; state: "running" | "failed"; error: string | null } = { url: null, state: "failed", error: "viewer-not-ready-within-foreground-budget" };
     const viewerTimer = setTimeout(() => viewerController.abort(), Math.max(1, deadlineAt - Date.now() - 150));
-    const viewerPromise = ensureViewer(selection.home, process.env.HTML_INBOX_PORT ? getViewerPort() : undefined, selection.name, { deadlineAt, signal: viewerController.signal })
+    const viewerPromise = ensureViewer(selection.home, viewerPort, selection.name, { deadlineAt, signal: viewerController.signal })
       .then((ready) => { viewer = { url: `${ready.url}/documents/${publication.metadata.id}`, state: "running", error: null }; })
       .catch(() => { viewer = { url: null, state: "failed", error: "viewer-startup-failed-after-durable-save" }; }).finally(() => clearTimeout(viewerTimer));
     const finishAt = Math.max(publication.committedAt, deadlineAt - Math.min(250, Math.floor((deadlineAt - publication.committedAt) / 4)));
