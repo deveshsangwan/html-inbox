@@ -46,7 +46,9 @@ Open the printed address on your phone and tap the report. The viewer must stay 
 
 Create [named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) for `work` and `personal`. Once they exist, add `--inbox personal` to publish, list and viewer commands for that library. For example, ask your agent to “Save this report to my personal inbox in HTML Inbox.”
 
-Use different ports for simultaneous viewers on the same computer. A shared hub gives readers access to all mounted inboxes, including deletion. Keep work out of any hub you expose to personal devices.
+Use different ports for simultaneous viewers on the same computer. Only one HTML Inbox viewer can use `--tailscale` per Tailscale hostname. It needs the HTTPS root on port 443, even if you choose a different local port.
+
+A shared hub gives readers access to all mounted inboxes, including deletion. Keep work out of any hub you expose to personal devices.
 
 ## Sync reports from a personal Mac to a home server
 

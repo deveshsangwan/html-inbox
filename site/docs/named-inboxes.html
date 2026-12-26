@@ -183,6 +183,14 @@ html-inbox list --inbox work</code></pre>
           <code>html-inbox viewer --inbox work --port 4321</code>.
         </p>
         <p>
+          Only one HTML Inbox viewer can use
+          <a href="tailscale.html#configuration-ownership">Tailscale Serve</a>
+          on a given Tailscale hostname. Each would need the same HTTPS root
+          on port 443. Changing <code>--port</code> only changes the local
+          listener. You can use Tailscale for personal reports and keep the
+          work viewer on loopback.
+        </p>
+        <p>
           To <a href="#sync">sync personal reports to a home
           server</a>, configure only the personal inboxes. Keep work out of
           shared hubs. Anyone who can open a live hub can read and delete
