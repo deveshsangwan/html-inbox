@@ -11,7 +11,7 @@ import { inspectInboxHome } from "./inbox-home";
 import { LocalDocumentSource } from "./local-document-source";
 import { exportStaticSnapshot } from "./static-export";
 import { createOneShotStorageFault, type StorageEvent } from "./sync-files";
-import { outboxKey, receiptKey, type DurableReceipt } from "./sync-ledger";
+import { outboxKey, parseLedger, receiptKey, type DurableReceipt } from "./sync-ledger";
 import { isOvertakenReceipt } from "./sync-ledger-policy";
 import { MANIFEST_DOMAIN, SYNC_LIMITS, canonicalKey, inventoryDigest, metadataEncoding, parseOriginState, parseRoute, sha256, signOriginState, stateEncoding, stateFingerprint, verifyOriginState,
   type CompleteInventory, type OriginState, type RouteAuthorization, type SyncRoute } from "./sync-model";
@@ -148,6 +148,54 @@ test("managed publication owns caller bytes before its first await and queues cr
   assert.equal(ledger.outbox[outboxKey(link.route.id, 1, key)].fingerprint, stateFingerprint(ledger.records[key]));
   assert.ok(ledger.records[key].bodyFile);
   await assert.rejects(a.store.publish(input, "owned"), /identity already exists/);
+});
+
+test("ledger checks history and full completion independently when they share an inventory key", async (t) => {
+  const source = await enrolled(t);
+  const destination = await enrolled(t);
+  const { route, auth } = await routeBetween(source.store, destination.store);
+  const key = outboxKey(route.id, route.revision, "inventory");
+  const initial = (await destination.store.snapshot()).historyCheckpoints[key];
+  assert.equal(await destination.store.completeReconciliation(auth, initial, []), true);
+
+  const newer = completion(route, []);
+  await destination.store.completeInventory(auth, newer, [], newer.nonce);
+  const ledger = await destination.store.snapshot();
+  assert.deepEqual(ledger.checkpoints[key], initial);
+  assert.deepEqual(ledger.historyCheckpoints[key], newer);
+
+  const wrongRoute = { ...newer, routeId: randomUUID() };
+  const wrongRevision = { ...initial, revision: route.revision + 1 };
+  assert.throws(() => parseLedger({ ...ledger, historyCheckpoints: { [key]: wrongRoute } }), /checkpoint binding conflict/);
+  assert.throws(() => parseLedger({ ...ledger, checkpoints: { [key]: wrongRevision } }), /checkpoint binding conflict/);
+});
+
+test("ledger requires runtime and publication intents together even when runtime is null", async (t) => {
+  const { store } = await enrolled(t);
+  const target = { peerId: randomUUID(), destinationInboxId: randomUUID() };
+  await store.publishWithIntent(input, target, "targeted");
+  const { runtime, publicationIntents, ...rest } = await store.snapshot();
+  const key = canonicalKey(rest.inboxId, "targeted");
+  assert.equal(runtime, null);
+  assert.deepEqual(publicationIntents[key], target);
+
+  const invalidIntents = { [key]: "invalid" };
+  assert.throws(() => parseLedger({ ...rest, runtime, publicationIntents: invalidIntents }), /Invalid intended target/);
+  assert.throws(() => parseLedger({ ...rest, publicationIntents: invalidIntents }), /missing schema fields/);
+  assert.throws(() => parseLedger({ ...rest, publicationIntents }), /missing schema fields/);
+  assert.throws(() => parseLedger({ ...rest, runtime }), /missing schema fields/);
+});
+
+test("legacy ledger checkpoints migrate to history only and absent worker fields receive defaults", async (t) => {
+  const source = await enrolled(t);
+  const destination = await enrolled(t);
+  await routeBetween(source.store, destination.store);
+  const ledger = await destination.store.snapshot();
+  const { routeRetries, runtime, publicationIntents, historyCheckpoints, ...legacy } = ledger;
+
+  assert.deepEqual(parseLedger({ ...legacy, checkpoints: historyCheckpoints }), ledger);
+  assert.deepEqual(parseLedger({ ...legacy, historyCheckpoints }), ledger);
+  assert.deepEqual(parseLedger({ ...legacy, historyCheckpoints, runtime, publicationIntents }), ledger);
 });
 
 test("strict descriptors bind exact metadata, epoch, byte length and domain-separated Ed25519 state", async (t) => {
