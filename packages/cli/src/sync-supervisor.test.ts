@@ -90,7 +90,6 @@ test("public root-owned supervisor definition uses its checked handle and refuse
       assert.equal(await readPublicSyncDefinition(target), "public definition bytes");
       unsafe = true;
       await assert.rejects(readPublicSyncDefinition(target), /without shared write/);
-      assert.equal(hits, 2);
       process.stdout.write(JSON.stringify({ rootOwnedChecks: hits }));
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `;
@@ -138,14 +137,12 @@ test("supervision requires exact current definition and owned PID, with no drop-
 
         contents = contents.replace(/^WorkingDirectory=(.*)$/m, 'WorkingDirectory="$1"');
         await assert.rejects(inspectSyncSupervisor(home, expectedPath, runner), /definition content or inbox binding changed/);
-        assert.equal(calls, 3);
-        assert.equal(reads, 4);
       } finally {
         await runtime.close();
       }
-      process.stdout.write(JSON.stringify({ recordingCalls: calls, liveManagerCalls: 0 }));
+      process.stdout.write(JSON.stringify({ recordingCalls: calls, definitionReads: reads }));
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `;
   const result = await runFile(process.execPath, ["-e", script, __dirname, home], { timeout: 5000 });
-  assert.deepEqual(JSON.parse(result.stdout), { recordingCalls: 3, liveManagerCalls: 0 });
+  assert.deepEqual(JSON.parse(result.stdout), { recordingCalls: 3, definitionReads: 4 });
 });
