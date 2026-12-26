@@ -9,7 +9,7 @@ import {
   startViewer,
   stopViewer,
 } from "./viewer-server";
-import { temporaryHome } from "./test-fixtures";
+import { preserveEnvironmentVariable, temporaryHome } from "./test-fixtures";
 import { DOCUMENT_CSP } from "./viewer-assets";
 import { readPreferences, setAppearancePreference } from "./preferences";
 import { startViewerHttpServer } from "./viewer-http-server";
@@ -85,15 +85,7 @@ test("viewer copy failures leave shells and original content readable", async (t
   t.after(() => server.close());
   const documentUrl = `${server.urls[0]}/documents/${metadata.id}`;
   const documentPath = path.join(home, "documents", metadata.id, "index.html");
-  const previousLimit = process.env.HTML_INBOX_MAX_BYTES;
-  t.after(() => {
-    if (previousLimit === undefined) {
-      delete process.env.HTML_INBOX_MAX_BYTES;
-      return;
-    }
-
-    process.env.HTML_INBOX_MAX_BYTES = previousLimit;
-  });
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
   process.env.HTML_INBOX_MAX_BYTES = "128";
 
   for (const [bytes, reason] of [

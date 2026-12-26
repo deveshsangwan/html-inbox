@@ -3,13 +3,12 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
-import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { LocalDocumentBackend } from "./backend";
-import { temporaryHome } from "./test-fixtures";
+import { assertPortReleased, temporaryHome } from "./test-fixtures";
 import { parseViewerLocalOwner, verifyViewerLocalOwner } from "./viewer-ownership";
 import { readViewerRecord } from "./viewer-records";
 import { getViewerStatus, startViewer } from "./viewer-server";
@@ -154,18 +153,4 @@ async function closeViewerFixture(server: Server, home: string) {
   }
 
   assert.fail("Viewer fixture did not remove its process record after shutdown");
-}
-
-async function assertPortReleased(port: number) {
-  const server = net.createServer();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "127.0.0.1", resolve);
-    });
-  } finally {
-    if (server.listening) {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    }
-  }
 }

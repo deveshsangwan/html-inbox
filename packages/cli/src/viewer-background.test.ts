@@ -7,7 +7,7 @@ import net from "node:net";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { LocalDocumentBackend } from "./backend";
-import { availablePort, temporaryHome } from "./test-fixtures";
+import { availablePort, runCli, temporaryHome } from "./test-fixtures";
 import { ensureViewer, getViewerStatus, startViewer, stopViewer } from "./viewer-server";
 import { getInboxInstanceId, readViewerRecord, saveViewerConfiguration, writeViewerRecord } from "./viewer-records";
 import { VIEWER_PROTOCOL_VERSION } from "./viewer-server";
@@ -284,21 +284,3 @@ test("foreground startup stays attached and exits cleanly on SIGTERM", async (t)
     child.kill("SIGKILL");
   }
 });
-
-async function runCli(home: string, args: string[]) {
-  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [cliPath, ...args], {
-      env: { ...process.env, HTML_INBOX_HOME: home },
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 20_000,
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stdout, stderr }));
-  });
-}

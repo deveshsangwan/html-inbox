@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { LocalDocumentBackend } from "./backend";
 import { startHub, DEFAULT_HUB_PORT } from "./hub";
 import { type HubConfiguration } from "./hub-config";
-import { temporaryHome } from "./test-fixtures";
+import { assertSecurityHeaders, preserveEnvironmentVariable, temporaryHome } from "./test-fixtures";
 import { DOCUMENT_CSP, LIVE_SHELL_CSP } from "./viewer-assets";
 import { startViewerHttpServer } from "./viewer-http-server";
 import { resolveViewerNetworkConfig } from "./viewer-network";
@@ -346,15 +346,7 @@ test("hub accepts explicit LAN settings and rejects Tailscale configuration", as
 });
 
 test("hub honors HTML_INBOX_MAX_BYTES while keeping document reads bounded", async (t) => {
-  const previousLimit = process.env.HTML_INBOX_MAX_BYTES;
-  t.after(() => {
-    if (previousLimit === undefined) {
-      delete process.env.HTML_INBOX_MAX_BYTES;
-      return;
-    }
-
-    process.env.HTML_INBOX_MAX_BYTES = previousLimit;
-  });
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
   const source = await hubSource(t, "large", "Large report");
   const originalBytes = Buffer.alloc(DEFAULT_MAX_DOCUMENT_BYTES + 1, "x");
   await writeFile(path.join(source.config.home, "documents", source.metadata.id, "index.html"), originalBytes);
@@ -412,10 +404,4 @@ function request(url: string, options: http.RequestOptions = {}): Promise<{ stat
     outgoing.on("error", reject);
     outgoing.end();
   });
-}
-
-function assertSecurityHeaders(headers: http.IncomingHttpHeaders, cacheControl = "no-store"): void {
-  assert.equal(headers["cache-control"], cacheControl);
-  assert.equal(headers["referrer-policy"], "no-referrer");
-  assert.equal(headers["x-content-type-options"], "nosniff");
 }
