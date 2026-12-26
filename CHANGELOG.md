@@ -4,7 +4,7 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
-- Add the inbox favicon and home screen icon to the library, shared hubs, report tabs and new static exports. The viewer serves the icon locally.
+- Add a favicon and home screen icon to live inboxes, shared hubs and report tabs. New static exports embed the favicon without adding a file.
 
 ## 0.7.3 - 2026-12-26
 

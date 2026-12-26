@@ -31,8 +31,13 @@ for (const mode of ["local", "static"]) {
       const icon = page.locator('link[rel="icon"]');
       const href = await icon.getAttribute("href");
 
-      assert.equal(new URL(href, url).href, new URL("assets/favicon.png", inboxUrl).href);
-      assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute("href"), href);
+      if (mode === "static") {
+        assert.match(href, /^data:image\/svg\+xml,/);
+      } else {
+        assert.equal(new URL(href, url).href, new URL("assets/favicon.png", inboxUrl).href);
+        assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute("href"), href);
+      }
+
       assert.equal(await icon.evaluate(async link => {
         const image = new Image();
         image.src = link.href;

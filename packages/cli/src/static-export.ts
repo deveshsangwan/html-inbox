@@ -11,8 +11,7 @@ import {
 import { assertInboxCapability, assertUuidV4 } from "./validation";
 import {
   DOCUMENT_CSP,
-  SHELL_CSP,
-  VIEWER_FAVICON,
+  STATIC_SHELL_CSP,
   VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
@@ -114,7 +113,6 @@ export async function exportStaticSnapshot(
         timeZone: "UTC",
         appearance: options.appearance,
       }));
-      await writeFile(`${inboxPath.slice(1)}/assets/favicon.png`, VIEWER_FAVICON);
       await writeFile(`${inboxPath.slice(1)}/assets/viewer.css`, VIEWER_STYLES);
       await writeFile(`${inboxPath.slice(1)}/assets/viewer.js`, VIEWER_SCRIPT);
 
@@ -237,7 +235,7 @@ function buildSecurityHeaders(): StaticSecurityHeaders {
     schemaVersion: 1,
     common,
     root: { "Content-Security-Policy": "default-src 'none'" },
-    shell: { "Content-Security-Policy": SHELL_CSP },
+    shell: { "Content-Security-Policy": STATIC_SHELL_CSP },
     document: { "Content-Security-Policy": DOCUMENT_CSP },
   };
 }

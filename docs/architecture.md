@@ -153,7 +153,6 @@ i/<capability>/
   index.html
   snapshot-manifest.json
   security-headers.json
-  assets/favicon.png
   assets/viewer.css
   assets/viewer.js
   documents/<id>/

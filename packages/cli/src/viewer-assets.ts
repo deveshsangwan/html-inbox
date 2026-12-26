@@ -662,7 +662,10 @@ iframe { display: block; width: 100%; height: 100%; background: var(--iframe-can
 }
 `;
 
-export const SHELL_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'";
+const SHELL_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'";
+
+export const STATIC_SHELL_CSP = `${SHELL_POLICY}; img-src data:`;
+export const SHELL_CSP = `${SHELL_POLICY}; img-src 'self'`;
 
 export const LIVE_SHELL_CSP = `${SHELL_CSP}; frame-ancestors 'none'`;
 

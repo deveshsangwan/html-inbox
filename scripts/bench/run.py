@@ -702,7 +702,7 @@ def run_workloads(args, runner, root, builds=None):
 EXPORT_FONTS = ('BARLOW-LICENSE.txt', 'barlow-500.woff2', 'barlow-semi-condensed-600.woff2')
 
 
-def check_export_report(result, expected_ids, *, require_current_assets=False):
+def check_export_report(result, expected_ids, *, fonts_required=False):
     owner = result.get('ownerId')
     expect(isinstance(owner, str) and re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',
                                                   owner, re.IGNORECASE), 'invalid export owner UUID')
@@ -734,12 +734,8 @@ def check_export_report(result, expected_ids, *, require_current_assets=False):
     paths = [entry['path'] for entry in manifest['files']]
     fonts = {f'{prefix}/assets/{name}' for name in EXPORT_FONTS}
 
-    # Archived reports can predate the favicon or both the favicon and the bundled fonts.
-    icon = f'{prefix}/assets/favicon.png'
-    if require_current_assets or icon in paths:
-        expected.add(icon)
-        expected |= fonts
-    elif not fonts.isdisjoint(paths):
+    # Archived reports up to 0.7.0 describe exports made before the viewer shipped its own fonts.
+    if fonts_required or not fonts.isdisjoint(paths):
         expected |= fonts
 
     expect(paths == sorted(expected), 'incomplete or unexpected export manifest')
@@ -776,7 +772,7 @@ def check_manifest(result, destination, expected_ids):
            'export capability or destination mismatch')
     manifest = result['manifest']
     expect((inbox / 'snapshot-manifest.json').read_bytes() == manifest_bytes(manifest), 'stored manifest mismatch')
-    check_export_report(result, expected_ids, require_current_assets=True)
+    check_export_report(result, expected_ids, fonts_required=True)
 
     expected = {entry['path'] for entry in manifest['files']}
     actual = {p.relative_to(destination).as_posix() for p in destination.rglob('*') if p.is_file()}

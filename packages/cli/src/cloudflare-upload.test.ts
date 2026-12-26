@@ -114,7 +114,7 @@ test("Cloudflare upload builds private headers, normalizes arguments and returns
   assert.match(headerRules[0], /Cache-Control: private, no-store/);
   assert.match(headerRules[0], /X-Content-Type-Options: nosniff/);
   assert.deepEqual(recordingRunner.copyPayloads, [{ schemaVersion: 1, status: "ready", text: "Report", codeBlocks: [] }]);
-  assert.equal(recordingRunner.fileCount, 15);
+  assert.equal(recordingRunner.fileCount, 14);
 
   assert.equal(
     recordingRunner.headers
