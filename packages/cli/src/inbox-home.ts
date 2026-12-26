@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { readBoundedFile } from "./bounded-file";
+import { optionalStat } from "./sync-files";
 import { assertUuidV4 } from "./validation";
 import { hasErrorCode } from "./viewer-records";
 
@@ -47,13 +48,8 @@ export async function canonicalizeInboxHome(home: string, allowMissing = false):
 
 export async function readInboxIdentity(home: string): Promise<string | undefined> {
   const identityPath = path.join(home, "instance-id");
-  const checked = await lstat(identityPath).catch((error: unknown) => {
-    if (hasErrorCode(error, "ENOENT")) {
-      return null;
-    }
+  const checked = await optionalStat(identityPath);
 
-    throw error;
-  });
   if (!checked) {
     return undefined;
   }
@@ -82,13 +78,8 @@ export async function inspectInboxHome(home: string): Promise<{ home: string; in
     const canonicalHome = await canonicalizeInboxHome(home);
     const instanceId = await readInboxIdentity(canonicalHome);
     const documentsPath = path.join(canonicalHome, "documents");
-    const documents = await lstat(documentsPath).catch((error: unknown) => {
-      if (hasErrorCode(error, "ENOENT")) {
-        return null;
-      }
+    const documents = await optionalStat(documentsPath);
 
-      throw error;
-    });
     if (documents && (!documents.isDirectory() || documents.isSymbolicLink())) {
       const { ManagedSyncStore } = await import("./sync-store.js");
       if (!documents.isFile() || documents.isSymbolicLink() || !await ManagedSyncStore.isEnrolled(canonicalHome)) {
