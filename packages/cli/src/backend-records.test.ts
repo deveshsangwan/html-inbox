@@ -1,13 +1,12 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import http from "node:http";
 import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { LocalDocumentBackend } from "./backend";
 import { assertExportOutsideHome, formatDocumentList } from "./cli-commands";
 import { startViewer } from "./viewer-server";
-import { temporaryHome, availablePort } from "./test-fixtures";
+import { assertPortReleased, availablePort, temporaryHome } from "./test-fixtures";
 
 test(
   "private storage and path overlap",
@@ -77,7 +76,7 @@ test("failed storage and viewer startup roll back", async (t) => {
     ),
     /Managed file is not a regular file/,
   );
-  await assertPortAvailable(failedViewerPort);
+  await assertPortReleased(failedViewerPort);
 
   const html = "<!doctype html><html><body><h1>Report</h1></body></html>";
   const failedPublishId = "failed-publish";
@@ -238,13 +237,3 @@ test("corrupt records are skipped and CLI deletion requires force", async (t) =>
   assert.equal(await backend.getDocument(hostile.id), null);
   assert.equal((await backend.listDocuments()).length, 1);
 });
-async function assertPortAvailable(port: number): Promise<void> {
-  const server = http.createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
-  });
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-}

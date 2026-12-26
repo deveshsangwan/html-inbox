@@ -7,7 +7,7 @@ import { LocalDocumentBackend } from "./backend";
 import { formatStaticExportResult } from "./cli-commands";
 import { exportStaticSnapshot, hashManifestFiles } from "./static-export";
 import { DOCUMENT_CSP } from "./viewer-assets";
-import { temporaryHome } from "./test-fixtures";
+import { preserveEnvironmentVariable, temporaryHome } from "./test-fixtures";
 import type { SnapshotDocumentSource, SnapshotInput } from "./static-export";
 
 test("export preserves a decorator's filtering through both scoped and list/get readers", async (t) => {
@@ -87,15 +87,7 @@ test("static copy JSON uses the same document read as content and joins the hash
 test("static export keeps unavailable copy payloads beside unchanged original bytes", async (t) => {
   const home = await temporaryHome(t);
   const backend = new LocalDocumentBackend(home);
-  const previousLimit = process.env.HTML_INBOX_MAX_BYTES;
-  t.after(() => {
-    if (previousLimit === undefined) {
-      delete process.env.HTML_INBOX_MAX_BYTES;
-      return;
-    }
-
-    process.env.HTML_INBOX_MAX_BYTES = previousLimit;
-  });
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
   process.env.HTML_INBOX_MAX_BYTES = "128";
   const fixtures = [
     { bytes: Buffer.from([0xff]), reason: "invalid-encoding" },
@@ -143,15 +135,7 @@ test("static snapshots carry an appearance default in shells and preserve docume
 });
 
 test("static index and document shells format dates in UTC regardless of the host timezone", async (t) => {
-  const previousTimeZone = process.env.TZ;
-  t.after(() => {
-    if (previousTimeZone === undefined) {
-      delete process.env.TZ;
-      return;
-    }
-
-    process.env.TZ = previousTimeZone;
-  });
+  preserveEnvironmentVariable(t, "TZ");
   process.env.TZ = "Asia/Kolkata";
 
   const home = await temporaryHome(t);
