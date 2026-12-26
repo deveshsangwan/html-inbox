@@ -3,7 +3,7 @@ import path from "node:path";
 import { parse } from "parse5";
 
 const siteDirectory = path.resolve("site");
-const siteOrigin = "https://site.test";
+const siteOrigin = "https://deveshsangwan.github.io";
 const sitePrefix = "/html-inbox/";
 const pages = new Map();
 const failures = [];
@@ -82,11 +82,15 @@ function attribute(element, name) {
 }
 
 async function verifyReference(page, reference) {
-  if (!reference || /^(?:https?:|mailto:|tel:|data:)/i.test(reference)) {
+  if (!reference || /^(?:mailto:|tel:|data:)/i.test(reference)) {
     return;
   }
 
   const url = new URL(reference, `${siteOrigin}${sitePrefix}${page}`);
+  if (url.origin !== siteOrigin && /^https?:/i.test(reference)) {
+    return;
+  }
+
   if (url.origin !== siteOrigin || !url.pathname.startsWith(sitePrefix)) {
     failures.push(`${page}: reference escapes the GitHub Pages project path: ${reference}`);
     return;
@@ -119,7 +123,38 @@ async function verifyReference(page, reference) {
   }
 }
 
+async function verifyDiscoveryLinks() {
+  const sitemap = await readFile(path.join(siteDirectory, "sitemap.xml"), "utf8");
+  const locations = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
+  const remaining = new Set(locations);
+  if (remaining.size !== locations.length) {
+    failures.push("sitemap.xml: duplicate URLs");
+  }
+
+  for (const [page, { elements }] of pages) {
+    const expected = siteOrigin + sitePrefix + (page === "index.html" ? "" : page);
+    const canonicals = elements.filter(element => element.tagName === "link" && attribute(element, "rel") === "canonical");
+    if (canonicals.length !== 1 || attribute(canonicals[0], "href") !== expected) {
+      failures.push(`${page}: expected one canonical URL pointing to ${expected}`);
+    }
+
+    if (!remaining.delete(expected)) {
+      failures.push(`sitemap.xml: missing ${expected}`);
+    }
+  }
+
+  for (const url of remaining) {
+    failures.push(`sitemap.xml: unexpected URL ${url}`);
+  }
+
+  const guide = await readFile(path.join(siteDirectory, "llms.txt"), "utf8");
+  for (const [, reference] of guide.matchAll(/\]\(([^)]+)\)/g)) {
+    await verifyReference("llms.txt", reference);
+  }
+}
+
 await collectPages(siteDirectory);
+await verifyDiscoveryLinks();
 for (const [page, { elements }] of pages) {
   for (const element of elements) {
     for (const name of ["href", "src"]) {

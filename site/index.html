@@ -7,9 +7,24 @@
     <meta name="theme-color" content="#e6ebee" />
     <meta
       name="description"
-      content="Keep generated HTML reports, notes and dashboards in one library on your machine, and find them by looking. Free and open source."
+      content="Save HTML reports from Codex and Claude Code in a searchable local library. Skim previews across projects with a free, open source CLI and agent skill."
     />
-    <title>HTML Inbox | See every page your agents made</title>
+    <title>HTML Inbox | Save and search AI-generated HTML reports</title>
+    <link rel="canonical" href="https://deveshsangwan.github.io/html-inbox/" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "HTML Inbox",
+        "url": "https://deveshsangwan.github.io/html-inbox/",
+        "description": "Open source CLI and agent skill for saving, previewing and searching HTML reports from Codex, Claude Code and other tools in a local library.",
+        "codeRepository": "https://github.com/deveshsangwan/html-inbox",
+        "license": "https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE",
+        "programmingLanguage": "TypeScript",
+        "runtimePlatform": "Node.js",
+        "sameAs": "https://www.npmjs.com/package/html-inbox"
+      }
+    </script>
     <script src="assets/theme.js"></script>
     <link rel="stylesheet" href="assets/site.css" />
     <link rel="stylesheet" href="assets/landing.css" />
@@ -71,8 +86,8 @@
         <h1 id="hero-title">Every page your agents made, laid out where you can see it.</h1>
         <div>
           <p>
-            HTML Inbox keeps generated reports, notes and dashboards in one
-            library on your machine. You find them by looking.
+            Save HTML reports and dashboards from Codex, Claude Code and other
+            agents in one local library. Skim previews or search across projects.
           </p>
           <div>
             <div class="command">
@@ -82,7 +97,7 @@
             <p class="copy-status" id="skill-status" aria-live="polite"></p>
           </div>
           <p class="fine">
-            Installs the agent skill, which finds the CLI on first use. Prefer a
+            <a href="docs/agent-setup.html#reports">Try a prompt</a> after installing the skill. Prefer a
             terminal? <a href="#install">Install the CLI</a>.
           </p>
         </div>
@@ -295,6 +310,7 @@
         <p><a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md">Runtime and release policy</a></p>
         <nav aria-label="Footer">
           <a href="docs/">Documentation</a>
+          <a href="llms.txt">Agent guide</a>
           <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
           <a href="https://www.npmjs.com/package/html-inbox">npm</a>
         </nav>

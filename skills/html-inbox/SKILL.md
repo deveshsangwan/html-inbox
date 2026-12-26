@@ -1,6 +1,6 @@
 ---
 name: html-inbox
-description: Design and publish HTML artifacts to HTML Inbox. Use for creating an HTML report, dashboard, plan or note to read there, publishing, opening or deleting documents, named library selection, a local reading hub, document appearance, viewer operation, loopback/LAN/Tailscale access, boot startup, or rejected documents.
+description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes in a local library across projects. Use for HTML Inbox publishing, deletion, viewer setup, hubs, LAN or Tailscale access. Skip ordinary website edits and email inboxes.
 ---
 
 # HTML Inbox
@@ -28,6 +28,12 @@ Before running commands, follow [CLI resolution](./references/cli-resolution.md)
 Before any library command, read [library selection and hub operation](./references/library-selection.md). Apply its capability checks, selection precedence, human terminal picker, non-interactive choice-required recovery, and output rules. It also covers `inbox inbox list --running`, default clear/reset, and explicit local hub membership with incomplete results.
 
 Keep the resolved selector on preferences, publish, list, delete, export, remote, and viewer commands. Preserve `HTML_INBOX_NAME`, `HTML_INBOX_HOME`, `HTML_INBOX_CATALOG_HOME`, the port and Tailscale overrides, and the selected library's saved exposure. Ordinary artifact work reuses the intended library. Create or register a library, or change a default, only for that deliberate user request. Do not create a library per task or select the first or only catalog entry on the user's behalf.
+
+## Find a saved report
+
+For a lookup, run `inbox list --json` with the selected library if supported, or `inbox list` otherwise. Match the title, source filename or type. Use the creation time to distinguish versions. If the request is ambiguous, show the relevant matches. Do not regenerate or republish a document to find it.
+
+If the user wants to open the report, use the selected viewer's library link and follow the matching entry. Preserve the returned address and saved exposure. Report a missing match in that library without silently searching other inboxes.
 
 ## Set up appearance
 

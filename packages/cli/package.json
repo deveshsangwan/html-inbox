@@ -1,7 +1,7 @@
 {
   "name": "html-inbox",
   "version": "0.7.2",
-  "description": "A local-first CLI that stores, previews, and publishes generated HTML documents.",
+  "description": "Save, preview and search AI-generated HTML reports and dashboards in a local library. CLI for Codex, Claude Code and other agents.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,14 @@
   "homepage": "https://deveshsangwan.github.io/html-inbox/",
   "keywords": [
     "html",
+    "html-viewer",
+    "ai-artifacts",
+    "agent-skills",
+    "codex",
+    "claude-code",
+    "local-first",
+    "cli",
+    "dashboards",
     "reports",
     "viewer",
     "cloudflare-pages",
