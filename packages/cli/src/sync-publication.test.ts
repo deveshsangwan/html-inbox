@@ -196,18 +196,9 @@ function runScript(script: string, args: string[], env: NodeJS.ProcessEnv, inter
 
 test("a route to the intended peer without the publication origin scope is blocked and never claims queued delivery", async (t) => {
   const value = await publicationFixture(t);
-  const ledger = await value.store.snapshot();
-  const previous = Object.values(ledger.routes)[0];
-  assert(previous);
-  await value.store.configureRoute({ ...previous, revision: 2, allowedOrigins: [] });
-  const script = `
-    const [directory, filePath] = process.argv.slice(1);
-    const path = require("node:path");
-    require(path.join(directory, "viewer-server.js")).ensureViewer = async () => { throw new Error("Synthetic viewer unavailable"); };
-    require(path.join(directory, "index.js")).main(["publish", filePath, "--title", "Excluded origin", "--type", "report", "--inbox", "source", "--json"])
-      .catch(error => { console.error(error); process.exitCode = 1; });
-  `;
-  const result = await runScript(script, [__dirname, value.filePath], value.env);
+  await value.store.configureRoute({ ...value.route, revision: 2, allowedOrigins: [] });
+
+  const result = await publishWithoutViewer(value);
   assert.equal(result.code, 3, result.stderr);
   const output = parseObject(JSON.parse(result.stdout), "publication");
   assert.equal(parseObject(output.local, "local").durable, true);
