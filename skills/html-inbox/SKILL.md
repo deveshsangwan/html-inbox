@@ -1,6 +1,6 @@
 ---
 name: html-inbox
-description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes in a local library across projects. Use for HTML Inbox publishing, deletion, viewer setup, hubs, LAN or Tailscale access. Skip ordinary website edits and email inboxes.
+description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named libraries, hubs, appearance, viewer startup at boot, LAN or Tailscale access. Skip ordinary website edits and email inboxes.
 ---
 
 # HTML Inbox
@@ -33,7 +33,9 @@ Keep the resolved selector on preferences, publish, list, delete, export, remote
 
 For a lookup, run `inbox list --json` with the selected library if supported, or `inbox list` otherwise. Match the title, source filename or type. Use the creation time to distinguish versions. If the request is ambiguous, show the relevant matches. Do not regenerate or republish a document to find it.
 
-If the user wants to open the report, use the selected viewer's library link and follow the matching entry. Preserve the returned address and saved exposure. Report a missing match in that library without silently searching other inboxes.
+Report a missing match in the selected library without silently searching other inboxes. For a metadata lookup alone, leave the viewer as it is.
+
+To open a matching report, check `inbox viewer status` as described in [Operate the viewer](#operate-the-viewer). If stopped, run `inbox viewer` with the same selector and no network flags to preserve saved exposure. Follow the matching entry from the library URL returned by successful startup or verified running status. On conflict or startup failure, report the limitation and omit any candidate URL.
 
 ## Set up appearance
 

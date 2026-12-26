@@ -123,28 +123,42 @@ async function verifyReference(page, reference) {
   }
 }
 
-async function verifyDiscoveryLinks() {
-  const sitemap = await readFile(path.join(siteDirectory, "sitemap.xml"), "utf8");
-  const locations = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
-  const remaining = new Set(locations);
-  if (remaining.size !== locations.length) {
-    failures.push("sitemap.xml: duplicate URLs");
-  }
+async function verifyDiscoveryMetadata() {
+  const locations = [];
 
   for (const [page, { elements }] of pages) {
     const expected = siteOrigin + sitePrefix + (page === "index.html" ? "" : page);
+    locations.push(expected);
+
     const canonicals = elements.filter(element => element.tagName === "link" && attribute(element, "rel") === "canonical");
     if (canonicals.length !== 1 || attribute(canonicals[0], "href") !== expected) {
       failures.push(`${page}: expected one canonical URL pointing to ${expected}`);
     }
 
-    if (!remaining.delete(expected)) {
-      failures.push(`sitemap.xml: missing ${expected}`);
+    const blocks = elements.filter(element => element.tagName === "script" && attribute(element, "type") === "application/ld+json");
+    if (page === "index.html" && blocks.length === 0) {
+      failures.push("index.html: missing JSON-LD project metadata");
+    }
+
+    for (const block of blocks) {
+      try {
+        JSON.parse(block.childNodes.map(node => node.value).join(""));
+      } catch (error) {
+        failures.push(`${page}: invalid JSON-LD: ${error.message}`);
+      }
     }
   }
 
-  for (const url of remaining) {
-    failures.push(`sitemap.xml: unexpected URL ${url}`);
+  const sitemap = await readFile(path.join(siteDirectory, "sitemap.xml"), "utf8");
+  const expectedSitemap = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...locations.sort().map(url => `  <url><loc>${url}</loc></url>`),
+    "</urlset>",
+  ].join("\n");
+
+  if (sitemap.trim().replaceAll("\r\n", "\n") !== expectedSitemap) {
+    failures.push(`sitemap.xml: expected the following sitemap for the current pages:\n${expectedSitemap}`);
   }
 
   const guide = await readFile(path.join(siteDirectory, "llms.txt"), "utf8");
@@ -154,7 +168,7 @@ async function verifyDiscoveryLinks() {
 }
 
 await collectPages(siteDirectory);
-await verifyDiscoveryLinks();
+await verifyDiscoveryMetadata();
 for (const [page, { elements }] of pages) {
   for (const element of elements) {
     for (const name of ["href", "src"]) {
