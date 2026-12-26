@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { writeFile } from "node:fs/promises";
@@ -56,4 +57,24 @@ test("publish input validation", async (t) => {
     loadPublishInput({ filePath: unsafePath, title: "Unsafe", type: "report" }),
     /HTML validation failed/,
   );
+});
+
+test("publish refuses a FIFO without waiting for a writer", { skip: process.platform === "win32" }, async (t) => {
+  const home = await temporaryHome(t);
+  const fifo = path.join(home, "report.html");
+  execFileSync("mkfifo", [fifo]);
+
+  // A blocking open in the test process would outlive a test timeout.
+  const result = spawnSync(process.execPath, [
+    path.join(__dirname, "index.js"), "publish", fifo, "--title", "Report", "--type", "report",
+  ], {
+    env: { HOME: home, HTML_INBOX_HOME: path.join(home, "library") },
+    encoding: "utf8",
+    timeout: 5000,
+    killSignal: "SIGKILL",
+  });
+
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Published path must be a file/);
 });
