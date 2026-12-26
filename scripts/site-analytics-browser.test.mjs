@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -73,6 +73,43 @@ test("unset and invalid build values never enable analytics", async t => {
 
   assert.deepEqual(external, []);
   await assert.rejects(buildSite("unused", 'G-"><script>'), /GA4_MEASUREMENT_ID/);
+});
+
+test("Search Console verification is independent of GA4 and scoped to the homepage", async t => {
+  const output = await mkdtemp(join(tmpdir(), "site-verification-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const homepage = join(output, "index.html");
+  const guide = join(output, "docs/index.html");
+  const token = "test_123-ABC";
+  const tag = `<meta name="google-site-verification" content="${token}" />`;
+
+  await buildSite(output, "", token);
+  const html = await readFile(homepage, "utf8");
+  assert.ok(html.split("</head>")[0].includes(tag));
+  assert.doesNotMatch(html, /analytics\.js/);
+  assert.doesNotMatch(await readFile(guide, "utf8"), /google-site-verification/);
+
+  await buildSite(output, testId, token);
+  const combined = await readFile(homepage, "utf8");
+  assert.ok(combined.includes(tag));
+  assert.equal(combined.match(/google-site-verification/g).length, 1);
+  assert.match(combined, /analytics\.js/);
+
+  await assert.rejects(buildSite(output, "", '"><script>'), /GOOGLE_SITE_VERIFICATION/);
+  assert.equal(await readFile(homepage, "utf8"), combined);
+});
+
+test("rebuilding clears previous tags, removed pages and the analytics frame", async t => {
+  const output = await mkdtemp(join(tmpdir(), "site-rebuild-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  await buildSite(output, testId, "old-token");
+  const removedGuide = join(output, "docs/removed.html");
+  await writeFile(removedGuide, "old guide");
+
+  await buildSite(output, "");
+  assert.equal(await readFile(join(output, "index.html"), "utf8"), await readFile("site/index.html", "utf8"));
+  await assert.rejects(readFile(removedGuide), { code: "ENOENT" });
+  await assert.rejects(readFile(join(output, "assets/pageview.html")), { code: "ENOENT" });
 });
 
 test("each public page queues one cookieless, canonical view by default", { timeout: 60_000 }, async t => {

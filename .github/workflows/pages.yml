@@ -42,6 +42,7 @@ jobs:
       - name: Build public website
         env:
           GA4_MEASUREMENT_ID: ${{ github.repository == 'deveshsangwan/html-inbox' && github.ref == 'refs/heads/main' && vars.GA4_MEASUREMENT_ID || '' }}
+          GOOGLE_SITE_VERIFICATION: ${{ github.repository == 'deveshsangwan/html-inbox' && github.ref == 'refs/heads/main' && vars.GOOGLE_SITE_VERIFICATION || '' }}
         run: node scripts/build-site.mjs
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

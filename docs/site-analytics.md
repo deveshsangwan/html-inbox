@@ -2,6 +2,15 @@
 
 With a measurement ID configured, the production [website](https://deveshsangwan.github.io/html-inbox/) and guides automatically request one GA4 pageview per document load. The footer explains collection. There are no prompts or analytics controls. Pageviews measure public interest. Neither pageviews nor npm downloads establish how many people use HTML Inbox.
 
+## Verify the site in Google Search Console
+
+1. Select the [URL-prefix property](https://search.google.com/search-console) for `https://deveshsangwan.github.io/html-inbox/`. If it is already verified, skip to step 4.
+2. Choose [HTML tag verification](https://support.google.com/webmasters/answer/9008080?hl=en). Set the GitHub Actions variable `GOOGLE_SITE_VERIFICATION` on the `github-pages` environment to just the public value inside the tag’s `content` attribute. Use only the token from the intended property owner.
+3. Run **Deploy GitHub Pages** from `main` after updating the variable. Check the live homepage source for the exact meta tag, then click **Verify** in Search Console. Keep the variable in place to retain verification.
+4. In **Sitemaps**, submit [sitemap.xml](https://deveshsangwan.github.io/html-inbox/sitemap.xml) if it is missing. Check the submission status.
+
+The build adds the verification tag only on the homepage. This works independently of Google Analytics. Both variables can be set before a single deployment.
+
 ## Configure the existing stream
 
 1. Review the [Analytics terms](https://marketingplatform.google.com/about/analytics/terms/us/) and applicable privacy, disclosure and consent requirements before enabling. Cookieless measurement still sends data to Google. This implementation does not obtain consent. Leave the variable unset where prior consent is required.
