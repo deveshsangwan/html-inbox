@@ -75,7 +75,7 @@ if command == 'export':
     marker = json.dumps(dict(schemaVersion=1, ownerId=owner)).encode()
     digest = hashlib.sha256()
     for name in sorted(['index.html', '__html-inbox/ownership.json', inbox + '/index.html',
-                        inbox + '/assets/viewer.js', inbox + '/assets/viewer.css',
+                        inbox + '/assets/viewer.js', inbox + '/assets/viewer.css', inbox + '/assets/favicon.png',
                         inbox + '/assets/BARLOW-LICENSE.txt', inbox + '/assets/barlow-500.woff2', inbox + '/assets/barlow-semi-condensed-600.woff2',
                         inbox + '/security-headers.json']):
         path = Path(out, name)
@@ -432,6 +432,7 @@ class RunnerTests(unittest.TestCase):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
                  'i/AAECAwQFBgcICQoLDA0ODw/index.html': 'exactly one inbox index',
                  'i/AAECAwQFBgcICQoLDA0ODw/assets/viewer.js': 'file set differs',
+                 'i/AAECAwQFBgcICQoLDA0ODw/assets/favicon.png': 'file set differs',
                  'i/AAECAwQFBgcICQoLDA0ODw/assets/barlow-500.woff2': 'file set differs'}
         for name, expected_error in cases.items():
             with self.subTest(missing=name):
@@ -442,6 +443,13 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(failure['label'], 'cli/export/0')
                 self.assertIn('BehaviorCheckError', failure['error'])
                 self.assertIn(expected_error, failure['error'])
+
+    def test_current_export_must_include_icon_even_with_matching_hashes(self):
+        output = self.root / 'no-icon'
+        scenario = SUCCEEDING.replace(", inbox + '/assets/favicon.png'", "")
+
+        self.assert_failed_cleanly(self.start(scenario, 10, output), output)
+        self.assertIn('incomplete or unexpected export manifest', self.failures(output)[0]['error'])
 
     def test_ownership_marker_must_support_replacement_even_with_matching_hashes(self):
         cases = [

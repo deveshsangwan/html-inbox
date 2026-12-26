@@ -132,8 +132,12 @@ def inspect_export(destination, spec, stdout, deterministic=False):
     fonts = {f'i/{CAPABILITY}/assets/BARLOW-LICENSE.txt', f'i/{CAPABILITY}/assets/barlow-500.woff2',
              f'i/{CAPABILITY}/assets/barlow-semi-condensed-600.woff2'}
 
-    # Baseline commits up to 0.7.0 export no fonts.
-    if not fonts.isdisjoint(files):
+    # Older baselines can predate the favicon or both the favicon and the bundled fonts.
+    icon = f'i/{CAPABILITY}/assets/favicon.png'
+    if icon in files:
+        expected_paths.add(icon)
+        expected_paths |= fonts
+    elif not fonts.isdisjoint(files):
         expected_paths |= fonts
 
     for entry in owned:
