@@ -269,3 +269,10 @@ h3 {
     border: 1px solid CanvasText;
   }
 }
+
+.analytics-disclosure {
+  margin-block: 0;
+  padding-block: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}

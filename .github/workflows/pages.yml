@@ -7,6 +7,8 @@ on:
       - "site/**"
       - ".github/workflows/pages.yml"
       - "scripts/verify-site.mjs"
+      - "scripts/build-site.mjs"
+      - "scripts/site-pageview.html"
   workflow_dispatch:
 
 permissions:
@@ -37,9 +39,14 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verify website integrity
         run: pnpm test:site
+      - name: Build public website
+        env:
+          GA4_MEASUREMENT_ID: ${{ github.repository == 'deveshsangwan/html-inbox' && github.ref == 'refs/heads/main' && vars.GA4_MEASUREMENT_ID || '' }}
+          GOOGLE_SITE_VERIFICATION: ${{ github.repository == 'deveshsangwan/html-inbox' && github.ref == 'refs/heads/main' && vars.GOOGLE_SITE_VERIFICATION || '' }}
+        run: node scripts/build-site.mjs
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
-          path: site
+          path: dist/site
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
