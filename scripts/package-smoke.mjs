@@ -572,6 +572,7 @@ function fixtureEnvironment(overrides) {
 
   return {
     ...Object.fromEntries(inherited),
+    HTML_INBOX_TELEMETRY_DISABLED: "1",
     npm_config_userconfig: npmUserConfig,
     npm_config_globalconfig: npmGlobalConfig,
     npm_config_logs_dir: path.join(temporaryRoot, "npm-logs"),

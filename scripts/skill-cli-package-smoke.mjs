@@ -147,6 +147,7 @@ async function createConsumerEnvironment(root) {
     npm_config_prefix: prefix,
     npm_config_registry: process.env.npm_config_registry ?? "https://registry.npmjs.org",
     npm_config_update_notifier: "false",
+    HTML_INBOX_TELEMETRY_DISABLED: "1",
     HTML_INBOX_HOME: path.join(root, "inbox home"),
     HTML_INBOX_NAME: undefined,
     HTML_INBOX_CATALOG_HOME: path.join(root, "private catalog"),
