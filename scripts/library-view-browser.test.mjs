@@ -359,33 +359,6 @@ test("a return holds its place while the page settles and gives way to the reade
   }
 });
 
-test("going back to a deleted document keeps the browser's own place", { timeout: 30_000 }, async (t) => {
-  let backend;
-  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
-    backend = localBackend;
-    const documents = [];
-
-    for (let index = 0; index < 24; index += 1) {
-      documents.push(await publishBrowserDocument(backend, `Plan ${index}`, "page.html", "<!doctype html><html><body>Page</body></html>"));
-    }
-
-    return documents;
-  });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await openLibrary(page, inboxUrl);
-  const link = page.getByRole("link", { name: "Plan 6", exact: true });
-  await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
-  await link.click();
-  await page.locator(".filmstrip").waitFor();
-
-  await backend.deleteDocument(documents[6].id);
-  await page.goBack();
-  await page.locator(".document-list").waitFor();
-  // The browser can show its own copy of the list first, until the page notices the change and reloads.
-  await link.waitFor({ state: "detached" });
-  await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 5_000 });
-});
-
 test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {
   let backend;
   const publish = (title) => publishBrowserDocument(backend, title, "page.html", "<!doctype html><html><body>Page</body></html>");
@@ -493,6 +466,15 @@ test("going back shows the library kept in memory until its documents change", {
     const { y } = await olderPlan.boundingBox();
     assert.ok(Math.abs(y - openedAt) < 2, `The older Plan 3 returned to ${openedAt} after the reload, not ${y}`);
   }
+
+  // A cached list must drop a deleted row even if it was the anchor for this visit.
+  await openLibrary(page, inboxUrl);
+  await openFrom("Plan 6");
+  await backend.deleteDocument(documents[6].id);
+  await page.goBack({ waitUntil: "commit" });
+  await title("Plan 7").waitFor();
+  await title("Plan 6").waitFor({ state: "detached" });
+  assert.equal(await title("Plan 7").isVisible(), true);
 });
 
 test("previews keep the rendering mode of their document", { timeout: 30_000 }, async (t) => {

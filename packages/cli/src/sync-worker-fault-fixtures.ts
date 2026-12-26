@@ -8,6 +8,8 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TestContext } from "node:test";
 import { inspect } from "node:util";
+import { createInbox } from "./inbox-catalog";
+import { enrollRegisteredInbox } from "./sync-enrollment";
 import { canonicalKey, parseBoolean, parseInteger, parseObject, parseString, parseUuid } from "./sync-model";
 import type { SyncRoute } from "./sync-model";
 import { parseReceipt, type SyncLedger } from "./sync-ledger";
@@ -240,11 +242,12 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
   async function inbox(name: string, enroll = true) {
     const home = path.join(root, name);
     selectedViewerPorts.set(name, await allocatePort());
-    await run(["inbox", "create", name, "--home", home], 0);
-    const store = new ManagedSyncStore(home);
-    const selected = { name, home, store };
+    const entry = await createInbox(name, home, catalog);
+    const selected = { name, home, store: new ManagedSyncStore(home) };
     inboxes.push(selected);
-    if (enroll) await json(["sync", "enroll", "--inbox", name, "--yes"]);
+
+    if (enroll) await enrollRegisteredInbox(entry);
+
     return selected;
   }
 
@@ -255,7 +258,6 @@ export async function createWorkerFixture(t: TestContext, options: { observeView
 
   async function rememberWorker(selected: { home: string }) {
     const record = parseObject(JSON.parse(await readFile(path.join(selected.home, "sync", "worker", "runtime.json"), "utf8")), "owned worker record");
-    assert.equal(typeof record.pid, "number");
     if (typeof record.pid !== "number") throw new Error("Missing owned worker PID");
 
     runtimePids.add(record.pid);
@@ -346,8 +348,9 @@ export async function createCliPair(t: TestContext, faults: SyncFixtureFault[] =
     timings: { foregroundMs: 10_000, requestMs: 5000, reconcileMs: 1000, passMs: 15_000 },
     credentials: { token: tokenPath }, trust: { ca: tls.caPath }, tls: {},
   };
-  await f.configure(source, sourceConfig);
-  await f.configure(destination, { ...sourceConfig, intendedTarget: null });
+  // Set up idle peers directly. Reconfiguration of running workers still goes through the CLI.
+  await source.store.configureRuntime(sourceConfig);
+  await destination.store.configureRuntime({ ...sourceConfig, intendedTarget: null });
   const grant = a.originKeys.find((entry) => entry.inboxId === a.inboxId);
   assert.ok(grant);
   const route: SyncRoute = {
@@ -366,8 +369,8 @@ export async function createCliPair(t: TestContext, faults: SyncFixtureFault[] =
     return f.json(["sync", "mapping", "add", "--inbox", selected.name, "--config", file]);
   }
 
-  await addRoute(source, route);
-  await addRoute(destination, { ...route, direction: "inbound", peerId: a.inboxId, peerUrl: "https://127.0.0.1:1", localInboxName: destination.name });
+  await source.store.configureRoute(route);
+  await destination.store.configureRoute({ ...route, direction: "inbound", peerId: a.inboxId, peerUrl: "https://127.0.0.1:1", localInboxName: destination.name });
   await f.json(["sync", "run", "--inbox", source.name]);
   return { ...f, source, destination, sourceId: a.inboxId, destinationId: b.inboxId, tls, server, proxy, route, sourceConfig, mappingFile, addRoute };
 }
@@ -393,8 +396,8 @@ export async function createOwnedPullPair(t: TestContext) {
   };
   const sourceConfig = { ...config, intendedTarget: { peerId: b.inboxId, destinationInboxId: b.inboxId } };
   const destinationConfig = { ...config, listener: { host: "127.0.0.1", port: destinationPort, tlsRef: "listener" } };
-  await f.configure(source, sourceConfig);
-  await f.configure(destination, destinationConfig);
+  await source.store.configureRuntime(sourceConfig);
+  await destination.store.configureRuntime(destinationConfig);
   const grant = a.originKeys.find((origin) => origin.inboxId === a.inboxId);
   assert.ok(grant);
   const route = {

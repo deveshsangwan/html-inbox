@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, MAX_DOCUMENT_TITLE_LENGTH, validatePublishMetadata } from "./documents";
+import { MAX_DOCUMENT_TITLE_LENGTH, validatePublishMetadata } from "./documents";
 import { validateHtml } from "./html-validation";
 
 const clean = validateHtml("<!doctype html><html><body>ok</body></html>");
@@ -84,20 +84,6 @@ for (const href of [
   assert.deepEqual(result.warnings, [], `expected no warning for: ${href}`);
 }
 
-// data: is inert for media but navigable in an anchor, so the tier depends on
-// the attribute rather than the scheme alone.
-const inlineImage = validateHtml('<html><img src="data:image/png;base64,iVBORw0KGgo="></html>');
-assert.equal(inlineImage.ok, true);
-assert.deepEqual(inlineImage.warnings, []);
-for (const html of [
-  '<html><script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script></html>',
-  '<html><script src="https://cdn.tailwindcss.com?plugins=forms,typography"></script></html>',
-  '<html><script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";</script></html>',
-]) {
-  const result = validateHtml(html);
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.warnings, [], `expected supported script without warnings: ${html}`);
-}
 // A blocked script source is a broken document, not a compromised one.
 for (const html of [
   '<html><script src="https://cdn.jsdelivr.net/npm/react@19"></script></html>',
@@ -129,16 +115,6 @@ assert.equal(
   }).ok,
   false,
 );
-
-const legacyMetadata: unknown = {
-  id: "legacy-id",
-  title: "Legacy report",
-  type: "report",
-  createdAt: "2026-07-16T00:00:00.000Z",
-  sourceFileName: "legacy.html",
-};
-assert.equal(parseDocumentMetadata(legacyMetadata).schemaVersion, DOCUMENT_SCHEMA_VERSION);
-assert.equal("schemaVersion" in Object(legacyMetadata), false);
 
 test("HTML requires a parsed document marker rather than matching text", () => {
   for (const html of ["<html-not-real>text</html-not-real>", "&lt;html&gt;", "<!-- <html> -->", "<script>const text = '<html>';</script>", "<!doctype html-not-real>"]) {

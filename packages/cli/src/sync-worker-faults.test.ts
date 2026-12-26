@@ -515,8 +515,8 @@ test("actual pinned old viewer blocks enrollment before migration and before old
     const stopped = await f.launch(["viewer", "stop", "--inbox", source.name, "--json"], { entry: baselineCli }).completion;
     assert.equal(stopped.code, 0, stopped.stderr);
     const pid = oldRecord.pid;
-    assert.equal(typeof pid, "number");
-    if (typeof pid === "number") await waitUntil("owned old viewer exit", async () => isPidGone(pid), Boolean);
+    assert.ok(typeof pid === "number");
+    await waitUntil("owned old viewer exit", async () => isPidGone(pid), Boolean);
     const config = parseObject(oldRecord.config, "old viewer listener");
     assert.equal(typeof config.port, "number");
     await assertLoopbackClosed(`http://127.0.0.1:${config.port}`);

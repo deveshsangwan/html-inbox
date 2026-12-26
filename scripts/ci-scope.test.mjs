@@ -75,27 +75,17 @@ test("the source matrix runs each group once and keeps timing-sensitive suites o
   const source = changed("packages/cli/src/index.ts");
   const focused = changed("packages/cli/src/index.test.ts");
 
-  for (const [plan, draft, count, preview] of [
-    [all, true, 8, false], [source, false, 8, false], [source, true, 3, true],
-    [focused, true, 4, false], [focused, false, 4, false],
+  for (const [plan, draft, preview] of [
+    [all, true, false], [source, false, false], [source, true, true],
+    [focused, true, false], [focused, false, false],
   ]) {
     const outputs = workflowOutputs(plan, draft);
     assert.equal(outputs.preview, preview);
-    assert.equal(outputs.matrix.length, count);
 
-    const actual = outputs.matrix.flatMap(({ os, node, shard, secondShard }) => {
-      if (secondShard) {
-        assert.equal(os, "ubuntu-latest");
-        assert.equal(shard, "1/2");
-        assert.equal(secondShard, "2/2");
-      }
-
-      return [shard, secondShard].filter(Boolean).map((name) => `${os} ${node} ${name}`);
-    });
-
+    const actual = outputs.matrix.map(({ os, node, shard }) => `${os} ${node} ${shard}`);
     const expected = ["windows-latest 24 1/1"];
     for (const platform of preview ? ["ubuntu-latest 24"] : ["ubuntu-latest 20", "ubuntu-latest 24", "macos-latest 20"]) {
-      const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "general"];
+      const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "integration", "general"];
       expected.push(...groups.map((name) => `${platform} ${name}`));
     }
 

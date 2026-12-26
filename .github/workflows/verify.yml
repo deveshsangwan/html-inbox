@@ -99,14 +99,9 @@ jobs:
           node-version: ${{ matrix.node }}
 
       - name: Unit and integration tests (${{ matrix.shard }})
-        id: unit
         env:
           CI_FOCUSED_TESTS: ${{ needs.plan.outputs.tests }}
         run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
-
-      - name: Durability tests
-        if: ${{ !cancelled() && matrix.secondShard && (steps.unit.outcome == 'success' || steps.unit.outcome == 'failure') }}
-        run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.secondShard }}
 
       - name: Managed read-view GC retention
         if: runner.os != 'Windows' && matrix.shard == '1/2'

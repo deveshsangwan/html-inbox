@@ -1,8 +1,5 @@
 import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
-import { run } from "node:test";
-import { tap } from "node:test/reporters";
 import { fileURLToPath } from "node:url";
 
 // Keep real request, lock and cancellation deadlines off runners busy with other
@@ -24,6 +21,15 @@ const durability = new Set([
   "sync-worker-credentials.test.js",
 ]);
 
+// These two process-heavy files account for more than a third of general test time on macOS.
+const integration = new Set(["sync-worker-faults.test.js", "sync-protocol.test.js"]);
+const groups = new Map([["1/2", delivery], ["2/2", durability], ["integration", integration]]);
+
+const assigned = new Set([...delivery, ...durability, ...integration]);
+if (assigned.size !== delivery.size + durability.size + integration.size) {
+  throw new Error("Duplicate CI suite assignment");
+}
+
 const args = process.argv.slice(2);
 const directory = new URL("../packages/cli/dist/", import.meta.url);
 let files = (await readdir(directory, { recursive: true }))
@@ -37,7 +43,7 @@ if (files.length === 0) {
 const shard = args[0]?.startsWith("--ci-shard=") ? args.shift().slice("--ci-shard=".length) : undefined;
 
 if (shard !== undefined) {
-  if (args.length || !["1/1", "1/2", "2/2", "general"].includes(shard)) {
+  if (args.length || (!groups.has(shard) && shard !== "general" && shard !== "1/1")) {
     throw new Error("Expected a single valid CI shard");
   }
 
@@ -53,22 +59,19 @@ if (shard !== undefined) {
     args.push("--test-concurrency=1");
   }
 
-  if (shard === "1/2" || shard === "2/2") {
-    const suites = shard === "1/2" ? delivery : durability;
+  const suites = groups.get(shard);
+  if (suites) {
     for (const name of suites) {
-      if (!files.includes(name)) throw new Error(`Missing serial suite: ${name}`);
-      if (delivery.has(name) && durability.has(name)) throw new Error(`Duplicate serial suite: ${name}`);
+      if (!files.includes(name)) throw new Error(`Missing suite: ${name}`);
     }
 
     files = files.filter((name) => suites.has(name));
+    args.push(shard === "integration" ? "--test-concurrency=2" : "--test-concurrency=1");
   }
 
   if (shard === "general") {
-    files = files.filter((name) => !delivery.has(name) && !durability.has(name));
-
-    // Start the longest suite first so it overlaps the shorter files.
-    const priority = (name) => name === "sync-worker-faults.test.js" ? 0 : 1;
-    files.sort((a, b) => priority(a) - priority(b));
+    files = files.filter((name) => !assigned.has(name));
+    args.push("--test-concurrency=3");
   }
 
   if (files.length === 0) {
@@ -80,29 +83,12 @@ if (shard !== undefined) {
 
 const paths = files.map((name) => fileURLToPath(new URL(name, directory)));
 
-if (shard === "general") {
-  // The CLI sorts its input paths again. The file API respects the supplied order.
-  const tests = run({ files: paths, concurrency: 3 });
-  let hasResults = false;
-
-  tests.on("test:pass", () => { hasResults = true; });
-  tests.on("test:fail", (event) => {
-    hasResults = true;
-    if (event.todo === undefined || event.todo === false) process.exitCode = 1;
-  });
-
-  await pipeline(tests, tap, process.stdout);
-  if (!hasResults) throw new Error("No general test results received");
-} else {
-  if (shard === "1/2" || shard === "2/2") args.push("--test-concurrency=1");
-
-  const reporter = process.env.GITHUB_ACTIONS === "true" ? ["--test-reporter=tap"] : [];
-  const child = spawn(process.execPath, ["--test", ...reporter, ...args, ...paths], { stdio: "inherit" });
-  child.once("error", (error) => {
-    console.error(error);
-    process.exitCode = 1;
-  });
-  child.once("exit", (code) => {
-    process.exitCode = code ?? 1;
-  });
-}
+const reporter = process.env.GITHUB_ACTIONS === "true" ? ["--test-reporter=tap"] : [];
+const child = spawn(process.execPath, ["--test", ...reporter, ...args, ...paths], { stdio: "inherit" });
+child.once("error", (error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+child.once("exit", (code) => {
+  process.exitCode = code ?? 1;
+});

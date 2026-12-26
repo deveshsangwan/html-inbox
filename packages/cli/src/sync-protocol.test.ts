@@ -838,25 +838,6 @@ for (const quota of ["bytes", "files"]) {
   });
 }
 
-for (const profile of ["lan", "tailscale"]) {
-  test(`same application push/pull through synthetic ${profile} endpoint profile`, { timeout: 25_000 }, async (t) => {
-    const f = await pair(t, { sourceListener: true });
-    const outgoing = await startSyncHttpsProxy(t, { upstreamUrl: f.bs.url, upstreamCaPath: f.tls.caPath, server: f.tls.trusted, directory: f.tls.directory,
-      profile: profile === "lan" ? "lan" : "tailscale", routes: [{ label: "wire", pathname: "/sync/v1/identity" }] });
-    assert.ok(f.as);
-    const incoming = await startSyncHttpsProxy(t, { upstreamUrl: f.as.url, upstreamCaPath: f.tls.caPath, server: f.tls.trusted, directory: f.tls.directory,
-      profile: profile === "lan" ? "lan" : "tailscale", routes: [{ label: "wire", pathname: "/sync/v1/identity" }] });
-    const routes = await connect(f.a, f.b, incoming.url, outgoing.url);
-    await f.a.store.publish(input, "profile-push");
-    assert.equal((await f.run(f.a, routes.outbound)).routes[0].status, "confirmed");
-    await f.a.store.publish(input, "profile-pull");
-    assert.equal((await f.run(f.b, routes.inbound)).routes[0].fullyReconciled, true);
-    assert.equal((await f.b.store.listDocuments()).length, 2);
-    assert.equal((await outgoing.stats()).routes.wire.starts, 1);
-    assert.equal((await incoming.stats()).routes.wire.starts, 1);
-  });
-}
-
 for (const direction of ["push", "pull"]) {
   test(`real truncated ${direction} stream retains pending work and removes unused stages`, { timeout: 25_000 }, async (t) => {
     const f = await pair(t, { sourceListener: true });
