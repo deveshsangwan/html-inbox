@@ -360,6 +360,12 @@ function renderAvailability(sources: HubInboxListing[]): string {
   return `<p class="inbox-availability" role="status">Some inboxes are unavailable. Results are incomplete. Unavailable: ${unavailable.map((source) => escapeHtml(source.name)).join(", ")}.</p>\n      `;
 }
 
+// A separate icon file would push a 6,663-report snapshot over Cloudflare Pages' file limit.
+const STATIC_ICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="192" height="192">
+  <rect width="16" height="16" rx="3" fill="#14191d"/>
+  <path d="M3 3h10v10H3zM3 9h2.5L7 10.5h2L10.5 9H13" fill="none" stroke="#fafcfd" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>`)}`;
+
 function page(
   title: string,
   body: string,
@@ -368,6 +374,11 @@ function page(
   appearance: Appearance,
   bodyClass: string,
 ): string {
+  const icons = basePath
+    ? `<link rel="icon" type="image/svg+xml" sizes="any" href="${STATIC_ICON}">`
+    : `<link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/favicon.png">`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -376,6 +387,7 @@ function page(
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
 <meta name="html-inbox-appearance" content="${appearance}">
+${icons}
 <script src="${basePath}/assets/viewer.js"></script>
 <link rel="stylesheet" href="${basePath}/assets/viewer.css">
 </head>

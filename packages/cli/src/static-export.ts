@@ -11,7 +11,7 @@ import {
 import { assertInboxCapability, assertUuidV4 } from "./validation";
 import {
   DOCUMENT_CSP,
-  SHELL_CSP,
+  STATIC_SHELL_CSP,
   VIEWER_FONTS,
   VIEWER_SCRIPT,
   VIEWER_STYLES,
@@ -235,7 +235,7 @@ function buildSecurityHeaders(): StaticSecurityHeaders {
     schemaVersion: 1,
     common,
     root: { "Content-Security-Policy": "default-src 'none'" },
-    shell: { "Content-Security-Policy": SHELL_CSP },
+    shell: { "Content-Security-Policy": STATIC_SHELL_CSP },
     document: { "Content-Security-Policy": DOCUMENT_CSP },
   };
 }

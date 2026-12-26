@@ -4,6 +4,8 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
+- Add a favicon and home screen icon to live inboxes, shared hubs and report tabs. New static exports embed the favicon without adding a file.
+
 ## 0.7.3 - 2026-12-26
 
 - Update the npm README, description and keywords. The guide shows how to read reports on a phone, keep work and personal inboxes separate, and sync selected inboxes over LAN or Tailscale.

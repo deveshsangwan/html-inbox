@@ -275,6 +275,9 @@ test("static export preserves bytes, metadata and atomic replacement", async (t)
     snapshotIndex.includes(`src="/i/${capability}/assets/viewer.js"`),
     true,
   );
+  const svg = await readFile(path.resolve(__dirname, "../../../site/assets/favicon.svg"), "utf8");
+  const icon = `href="data:image/svg+xml,${encodeURIComponent(svg.trim().replaceAll("\r\n", "\n"))}"`;
+  assert(snapshotIndex.includes(icon));
   assert.equal(snapshotIndex.includes("data-client-search"), true);
   assert.equal(
     snapshotIndex.includes(
@@ -293,6 +296,7 @@ test("static export preserves bytes, metadata and atomic replacement", async (t)
     ),
     "utf8",
   );
+  assert(snapshotShell.includes(icon));
   assert.equal(
     snapshotShell.includes(
       `/i/${capability}/documents/${published.id}/content/`,

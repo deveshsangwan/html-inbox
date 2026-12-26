@@ -22,6 +22,32 @@ async function openLibrary(page, url) {
 }
 
 for (const mode of ["local", "static"]) {
+  test(`${mode} inbox and reader can load their own icon under the page policy`, async (t) => {
+    const { page, inboxUrl } = await createBrowserFixture(t, mode, publishRepeatedReports);
+    await openLibrary(page, inboxUrl);
+
+    for (const url of [inboxUrl, await page.locator(".doc__title").first().evaluate(link => link.href)]) {
+      await page.goto(url);
+      const icon = page.locator('link[rel="icon"]');
+      const href = await icon.getAttribute("href");
+
+      if (mode === "static") {
+        assert.match(href, /^data:image\/svg\+xml,/);
+      } else {
+        assert.equal(new URL(href, url).href, new URL("assets/favicon.png", inboxUrl).href);
+        assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute("href"), href);
+      }
+
+      assert.equal(await icon.evaluate(async link => {
+        const image = new Image();
+        image.src = link.href;
+        await image.decode();
+
+        return image.naturalWidth;
+      }), 192);
+    }
+  });
+
   test(`${mode} library previews render without running document scripts`, { timeout: 30_000 }, async (t) => {
     const { page, inboxUrl } = await createBrowserFixture(t, mode, publishRepeatedReports);
     await page.addInitScript(() => {

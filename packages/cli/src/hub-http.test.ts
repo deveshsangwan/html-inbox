@@ -36,6 +36,8 @@ test("hub reads stopped viewers, namespaces colliding IDs, and preserves origina
   const index = await fetch(baseUrl);
   assert.equal(index.headers.get("content-security-policy"), LIVE_SHELL_CSP);
   const indexHtml = await index.text();
+  assert(indexHtml.includes('href="/assets/favicon.png"'));
+  assert.equal((await fetch(`${baseUrl}/assets/favicon.png`)).headers.get("content-type"), "image/png");
   assert.match(indexHtml, /<h1 class="library__title">My reports &#60;local&#62;<\/h1>/);
   assert.match(indexHtml, /2 documents/);
   assert.match(indexHtml, /aria-current="page"><span class="inbox-link__name">Everything<\/span> <span class="inbox-link__count">2</);
@@ -51,6 +53,7 @@ test("hub reads stopped viewers, namespaces colliding IDs, and preserves origina
     assert(shellHtml.includes(`href="/?inbox=${source.config.name}"`));
     assert(shellHtml.includes(`<dt>Inbox</dt><dd>${source.config.name}</dd>`));
     assert(shellHtml.includes('src="/assets/viewer.js"'));
+    assert(shellHtml.includes('href="/assets/favicon.png"'));
     assert.equal(shellHtml.includes("allow-same-origin"), false);
     assert.equal(shellHtml.includes(source.config.home), false);
     assert.equal(shellHtml.includes(source.config.instanceId), false);
