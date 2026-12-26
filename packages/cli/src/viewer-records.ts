@@ -1,11 +1,12 @@
 import { parseViewerLocalOwner, type ViewerLocalOwner } from "./viewer-ownership";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readFile, rm } from "node:fs/promises";
+import { open, readFile, rm } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import { readBoundedFile } from "./bounded-file";
 import { ensurePrivateDirectory, hardenPrivateFile, ManagedStorageError, writeAtomicPrivateJson, writeAtomicPrivateFileIfAbsent } from "./private-storage";
+import { optionalStat } from "./sync-files";
 import { assertUuidV4, isRecord } from "./validation";
 import { parseViewerNetworkConfig, type ViewerNetworkConfig } from "./viewer-network";
 
@@ -168,13 +169,8 @@ async function readPrivateJson(
   options: ViewerRecordReadOptions,
   remainingAttempts = 3,
 ): Promise<unknown> {
-  const checked = constants.O_NOFOLLOW ? undefined : await lstat(filePath).catch((error: unknown) => {
-      if (hasErrorCode(error, "ENOENT")) {
-        return null;
-      }
+  const checked = constants.O_NOFOLLOW ? undefined : await optionalStat(filePath);
 
-      throw error;
-    });
   if (checked === null) {
     return null;
   }
@@ -205,13 +201,8 @@ async function readPrivateJson(
       throw new ManagedStorageError(`Managed file is not a regular file: ${filePath}`);
     }
 
-    const current = checked && info.nlink > 0 ? await lstat(filePath).catch((error: unknown) => {
-      if (hasErrorCode(error, "ENOENT")) {
-        return null;
-      }
+    const current = checked && info.nlink > 0 ? await optionalStat(filePath) : undefined;
 
-      throw error;
-    }) : undefined;
     if (info.nlink > 1 || (current && (!current.isFile() || current.isSymbolicLink() || current.nlink > 1))) {
       throw new ManagedStorageError(`Viewer record must be a regular private file: ${filePath}`);
     }

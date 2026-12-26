@@ -1,9 +1,8 @@
 import path from "node:path";
-import { lstat } from "node:fs/promises";
 import { readInboxCatalog, getInboxCatalogHome, type NamedInbox } from "./inbox-catalog";
 import { canonicalizeInboxHome, readInboxIdentity } from "./inbox-home";
 import { acquireViewerStartLock } from "./viewer-start-lock";
-import { readViewerRecord, hasErrorCode } from "./viewer-records";
+import { readViewerRecord } from "./viewer-records";
 import { verifyViewerLocalOwner } from "./viewer-ownership";
 import { getControlHealth } from "./viewer-status";
 import { ManagedSyncStore } from "./sync-store";
@@ -30,13 +29,7 @@ export async function enrollRegisteredInbox(entry: NamedInbox, options: Enrollme
     const servicePaths = options.serviceDefinitionPaths ?? (process.platform === "darwin" ? ["/Library/LaunchDaemons/com.html-inbox.viewer.plist"] :
       process.platform === "linux" ? ["/etc/systemd/system/html-inbox-viewer.service"] : []);
     for (const file of servicePaths) {
-      const info = await lstat(file).catch((error: unknown) => {
-        if (hasErrorCode(error, "ENOENT")) {
-          return null;
-        }
-
-        throw error;
-      });
+      const info = await optionalStat(file);
 
       if (!info) {
         continue;
