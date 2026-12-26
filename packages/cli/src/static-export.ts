@@ -1,14 +1,16 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import { lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { parseDocumentMetadata, type DocumentSource, type DocumentMetadata } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
 import {
   ensurePrivateDirectory,
-  hardenPrivateDirectory,
+  PRIVATE_DIRECTORY_MODE,
   writePrivateFile,
 } from "./private-storage";
-import { assertInboxCapability, assertUuidV4 } from "./validation";
+import { hasCode, optionalStat } from "./sync-files";
+import { assertInboxCapability, assertUuidV4, isRecord } from "./validation";
 import {
   DOCUMENT_CSP,
   SHELL_CSP,
@@ -76,12 +78,12 @@ export async function exportStaticSnapshot(
     throw new Error("Static export output must not be a filesystem root");
   }
 
-  const existingOwnerId = await readExistingOwnerId(outputDir);
+  const existing = await readExistingOutput(outputDir);
   const capability = options.capability ?? generateInboxCapability();
   assertInboxCapability(capability);
-  const ownerId = options.ownerId ?? existingOwnerId ?? randomUUID();
+  const ownerId = options.ownerId ?? existing?.ownerId ?? randomUUID();
   assertUuidV4(ownerId, "Static export ownerId");
-  if (existingOwnerId && ownerId !== existingOwnerId) {
+  if (existing && ownerId !== existing.ownerId) {
     throw new Error("Static export ownerId does not match the existing output");
   }
   const generatedAt = options.generatedAt ?? new Date().toISOString();
@@ -93,7 +95,7 @@ export async function exportStaticSnapshot(
     const documents = (await reader.listDocuments()).map(parseDocumentMetadata).filter((metadata) => !metadata.origin);
     documents.sort(compareDocuments);
     const inboxPath = `/i/${capability}`;
-    const manifest = await replaceOutputDirectory(outputDir, async (stagingDir) => {
+    const manifest = await replaceOutputDirectory(outputDir, existing, async (stagingDir) => {
       const manifestFiles: SnapshotFile[] = [];
       const writeFile = async (filePath: string, contents: string | Buffer) => {
         const bytes = typeof contents === "string" ? Buffer.from(contents, "utf8") : contents;
@@ -253,8 +255,15 @@ function renderPrivateRoot(): string {
 </html>`;
 }
 
+interface ExistingOutput {
+  directory: BigIntStats;
+  marker: BigIntStats;
+  ownerId: string;
+}
+
 async function replaceOutputDirectory<T>(
   outputDir: string,
+  existing: ExistingOutput | null,
   writeSnapshot: (stagingDir: string) => Promise<T>,
 ): Promise<T> {
   const parentDir = path.dirname(outputDir);
@@ -267,84 +276,166 @@ async function replaceOutputDirectory<T>(
   const suffix = randomUUID();
   const stagingDir = `${outputDir}.staging-${suffix}`;
   const backupDir = `${outputDir}.backup-${suffix}`;
-  await ensurePrivateDirectory(stagingDir);
+  await mkdir(stagingDir, { mode: PRIVATE_DIRECTORY_MODE });
+  const staging = await lstat(stagingDir, { bigint: true });
   let movedExisting = false;
-  let installedSnapshot = false;
   let result: T;
 
   try {
     result = await writeSnapshot(stagingDir);
+    await assertDirectoryIdentity(stagingDir, staging);
+
+    if (existing) {
+      await assertUnchangedOutput(outputDir, existing);
+      await renameToVacantPath(outputDir, backupDir);
+      movedExisting = true;
+
+      // The rename may have moved a different directory than the one we checked.
+      await assertUnchangedOutput(backupDir, existing);
+    }
+
+    await renameToVacantPath(stagingDir, outputDir);
+  } catch (error) {
+    const failures = [error];
+    const messages = [String(error)];
+
+    if (movedExisting) {
+      try {
+        await renameToVacantPath(backupDir, outputDir);
+        messages.push(`Moved output restored to ${outputDir}`);
+      } catch (restoreError) {
+        failures.push(restoreError);
+        messages.push(`Could not restore ${outputDir} from ${backupDir}: ${restoreError}`);
+      }
+    }
 
     try {
-      await hardenPrivateDirectory(outputDir);
-      await rename(outputDir, backupDir);
-      movedExisting = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
+      await assertDirectoryIdentity(stagingDir, staging);
+      await rm(stagingDir, { recursive: true, force: true });
+    } catch (cleanupError) {
+      failures.push(cleanupError);
+      messages.push(`Could not clean up staging directory ${stagingDir}: ${cleanupError}`);
     }
 
-    await rename(stagingDir, outputDir);
-    installedSnapshot = true;
-  } catch (error) {
-    await rm(stagingDir, { recursive: true, force: true });
-    if (movedExisting && !installedSnapshot) {
-      try {
-        await rename(backupDir, outputDir);
-      } catch {
-        // Preserve the original error; the backup path remains available for recovery.
-      }
+    if (failures.length > 1) {
+      throw new AggregateError(failures, messages.join(". "));
     }
+
+    if (movedExisting) {
+      throw new Error(messages.join(". "), { cause: error });
+    }
+
     throw error;
   }
 
-  if (movedExisting) {
-    await rm(backupDir, { recursive: true, force: true });
+  // Once installation succeeds the destination may already belong to another writer.
+  // Never roll it back or discard the backup if either directory has changed.
+  try {
+    await assertDirectoryIdentity(outputDir, staging);
+
+    if (existing) {
+      await assertUnchangedOutput(backupDir, existing);
+      await rm(backupDir, { recursive: true, force: true });
+    }
+  } catch (cause) {
+    if (!existing) {
+      throw cause;
+    }
+
+    throw new Error(`Static export verification or cleanup failed at ${outputDir}. Check backup at ${backupDir}: ${cause}`, { cause });
   }
 
   return result;
 }
-async function readExistingOwnerId(outputDir: string): Promise<string | null> {
-  try {
-    const outputStat = await lstat(outputDir);
-    if (!outputStat.isDirectory() || outputStat.isSymbolicLink()) {
-      throw new Error(`Static export output is not a regular directory: ${outputDir}`);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+
+async function renameToVacantPath(source: string, destination: string) {
+  // POSIX rename can silently replace an empty directory, including during rollback.
+  if (await optionalStat(destination)) {
+    throw new Error(`Refusing to replace unexpected static export path: ${destination}`);
   }
 
-  let marker: unknown;
-  try {
-    const markerPath = path.join(outputDir, OWNERSHIP_MARKER_PATH);
-    const markerDirectoryStat = await lstat(path.dirname(markerPath));
-    const markerStat = await lstat(markerPath);
-    if (
-      !markerDirectoryStat.isDirectory() ||
-      markerDirectoryStat.isSymbolicLink() ||
-      !markerStat.isFile() ||
-      markerStat.isSymbolicLink()
-    ) {
-      throw new Error("invalid ownership marker");
-    }
-    marker = JSON.parse(await readFile(markerPath, "utf8"));
-  } catch {
-    throw new Error(
-      `Refusing to replace a directory without a valid ${OWNERSHIP_MARKER_PATH}`,
-    );
+  await rename(source, destination);
+}
+
+function isSameEntry(first: BigIntStats, second: BigIntStats) {
+  return first.dev === second.dev && first.ino === second.ino;
+}
+
+function isSameMarker(first: BigIntStats, second: BigIntStats) {
+  return isSameEntry(first, second) && first.ctimeNs === second.ctimeNs;
+}
+
+async function assertDirectoryIdentity(directory: string, expected: BigIntStats) {
+  const current = await lstat(directory, { bigint: true });
+
+  if (!current.isDirectory() || !isSameEntry(current, expected)) {
+    throw new Error(`Static export directory changed: ${directory}`);
   }
+}
+
+async function assertUnchangedOutput(directory: string, expected: ExistingOutput) {
+  const current = await readExistingOutput(directory);
+
   if (
-    typeof marker !== "object" ||
-    marker === null ||
-    !("schemaVersion" in marker) ||
-    marker.schemaVersion !== 1 ||
-    !("ownerId" in marker) ||
-    typeof marker.ownerId !== "string"
+    !current ||
+    !isSameEntry(current.directory, expected.directory) ||
+    !isSameMarker(current.marker, expected.marker) ||
+    current.ownerId !== expected.ownerId
   ) {
-    throw new Error(`Refusing to replace a directory without a valid ${OWNERSHIP_MARKER_PATH}`);
+    throw new Error(`Static export output changed: ${directory}`);
   }
-  assertUuidV4(marker.ownerId, "Static export ownerId");
-  return marker.ownerId;
+}
+
+async function readExistingOutput(outputDir: string): Promise<ExistingOutput | null> {
+  const directory = await lstat(outputDir, { bigint: true }).catch((error: unknown) => {
+    if (hasCode(error, "ENOENT")) {
+      return null;
+    }
+
+    throw error;
+  });
+
+  if (!directory) {
+    return null;
+  }
+
+  if (!directory.isDirectory()) {
+    throw new Error(`Static export output is not a regular directory: ${outputDir}`);
+  }
+
+  const markerPath = path.join(outputDir, OWNERSHIP_MARKER_PATH);
+  const { marker, ownerId } = await readOwnershipMarker(markerPath).catch((cause: unknown) => {
+    throw new Error(`Refusing to replace a directory without a valid ${OWNERSHIP_MARKER_PATH}: ${outputDir}`, { cause });
+  });
+  await assertDirectoryIdentity(outputDir, directory);
+
+  return { directory, marker, ownerId };
+}
+
+async function readOwnershipMarker(markerPath: string) {
+  const parent = await lstat(path.dirname(markerPath));
+
+  if (!parent.isDirectory()) {
+    throw new Error("Invalid ownership marker directory");
+  }
+
+  const marker = await lstat(markerPath, { bigint: true });
+
+  if (!marker.isFile()) {
+    throw new Error("Invalid ownership marker file");
+  }
+
+  const contents: unknown = JSON.parse(await readFile(markerPath, "utf8"));
+
+  if (!isRecord(contents) || contents.schemaVersion !== 1 || typeof contents.ownerId !== "string") {
+    throw new Error("Invalid ownership marker");
+  }
+
+  assertUuidV4(contents.ownerId, "Static export ownerId");
+
+  if (!isSameMarker(marker, await lstat(markerPath, { bigint: true }))) {
+    throw new Error("Ownership marker changed while reading");
+  }
+
+  return { marker, ownerId: contents.ownerId };
 }
