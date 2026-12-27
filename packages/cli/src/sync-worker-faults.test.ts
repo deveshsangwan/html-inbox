@@ -9,7 +9,6 @@ import { canonicalKey, parseObject, parseString, stateFingerprint, verifyOriginS
 import type { SyncRoute } from "./sync-model";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { ManagedSyncStore, toOriginState } from "./sync-store";
-import { availablePort } from "./test-fixtures";
 import { assertLoopbackClosed, startSyncApplication } from "./sync-protocol-fixture";
 import { createSyncSupervisorDefinition, inspectSyncSupervisor, renderSyncSupervisor } from "./sync-supervisor";
 import type { SyncSupervisorDefinition } from "./sync-supervisor";
@@ -124,7 +123,7 @@ test("three owned workers retain offline onward deletion through source and rela
   const f = await createOwnedPullPair(t);
   const third = await f.inbox("third");
   const thirdId = (await third.store.snapshot()).inboxId;
-  const thirdPort = await availablePort();
+  const thirdPort = await f.allocatePort();
   const thirdUrl = `https://127.0.0.1:${thirdPort}`;
   f.resources.push(() => assertLoopbackClosed(thirdUrl));
   await f.configure(third, { ...f.destinationConfig, listener: { host: "127.0.0.1", port: thirdPort, tlsRef: "listener" } });
