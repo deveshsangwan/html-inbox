@@ -71,6 +71,20 @@ export interface InventoryReadiness {
 
 const activeAttempts = new Map<string, Set<{ routeId: string; revision: number; locallyInitiated: boolean; controller: AbortController }>>();
 
+// A parsed ledger contains only plain objects, arrays and primitives. No reference
+// returned to the scheduler may be able to change what a later tick observes.
+function freezeScheduleState(value: unknown): void {
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+
+  for (const child of Object.values(value)) {
+    freezeScheduleState(child);
+  }
+
+  Object.freeze(value);
+}
+
 /** One inbox, one mutation lock. HTTP push and pull must both use apply/applyStream. */
 export class ManagedSyncStore {
   readonly counters = createStorageCounters();
@@ -80,6 +94,7 @@ export class ManagedSyncStore {
   private readonly directory: string;
   private readonly lockDeadlineMs: number;
   private recovered = false;
+  #scheduleCut?: { bytes: Buffer; ledger: SyncLedger };
 
   constructor(home: string, options: ManagedStoreOptions = {}) {
     if (!path.isAbsolute(home) || path.resolve(home) !== home || home.includes("\0")) {
@@ -151,9 +166,42 @@ export class ManagedSyncStore {
     });
   }
 
-  async snapshot(): Promise<SyncLedger> {
-    const { ledger } = await this.readSnapshot(async () => ({ ledger: await this.readLedger() }));
-    return ledger;
+  /** Scheduling observations may be frozen and shared. Ordinary snapshots remain independent. */
+  async snapshot(purpose?: "schedule"): Promise<SyncLedger> {
+    if (purpose !== "schedule") {
+      const { ledger } = await this.readSnapshot(async () => ({ ledger: await this.readLedger() }));
+      return ledger;
+    }
+
+    // Scheduling is serialized. Recheck the actual bytes and all external ownership
+    // and lifecycle state on every tick, even after a successful observation.
+    const previous = this.#scheduleCut;
+    this.#scheduleCut = undefined;
+    const cut = await this.readSnapshot(async () => {
+      const bytes = await readManagedLedgerBytes(this.ledgerPath());
+
+      if (previous?.bytes.equals(bytes)) {
+        return previous;
+      }
+
+      return { bytes, ledger: this.parseVerifiedLedger(bytes) };
+    });
+
+    // Keep at most one observation per worker. Larger ledgers still validate
+    // normally without pinning their bytes and object graph between ticks.
+    if (cut.bytes.length <= 2 * 1024 * 1024) {
+      if (cut !== previous) {
+        freezeScheduleState(cut.ledger);
+      }
+
+      this.#scheduleCut = cut;
+    }
+
+    return cut.ledger;
+  }
+
+  clearScheduleSnapshot(): void {
+    this.#scheduleCut = undefined;
   }
 
   async withReadView<T>(
