@@ -51,3 +51,5 @@ node scripts/compat/probe-runtime.mjs "$archives/0.7.4/package" /path/to/node20 
 The probe inserts a candidate guard and a marker immediately after the shebang in a disposable copy of the packed CLI. The original stays unchanged. It checks eight version strings and eight real invocations on Node 20 including the internal helper arguments, before any bundled code can run. The marker must appear on the two supported runtimes. These invocations check ordering at the shared entry point only. They do not establish that the proposed guard ships in the executable or test a live IPC exchange.
 
 The unchanged 0.7.4 candidate separately passed the 0.7.3 upgrade and installed-package smoke on Node 26.15.1 with npm 11.17.0, including both installed skill resolvers, ordinary and managed reports, static export replacement, simulated Tailscale and worker lifecycle. This is compatibility evidence for the patch, not qualification of an activated 1.0 binary.
+
+On Linux the prototype passed all eight simulated versions and refused all eight entry checks on Node 20.20.2. Both Node 24.19.0 and 26.15.1 reached the marker and printed the expected version.
