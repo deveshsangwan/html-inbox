@@ -9,7 +9,7 @@ const { loadPublishInput } = require(path.join(dist, "publish-input"));
 const { ManagedSyncStore } = require(path.join(dist, "sync-store"));
 
 async function measure(size, shape) {
-  const root = await fs.mkdtemp(path.join(tmpdir(), "inbox-parse-"));
+  const root = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), "inbox-parse-"));
   const filePath = path.join(root, "input.html");
   const request = { title: "Report", type: "report", filePath };
   const store = new ManagedSyncStore(path.join(root, "home"));
