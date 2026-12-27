@@ -6,6 +6,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import platformTest, { type TestContext } from "node:test";
 import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
+import * as ledgerCodec from "./sync-ledger";
 import * as lifecycle from "./sync-lifecycle";
 import * as reconciliation from "./sync-reconciliation";
 import { maintainSyncIdentity } from "./sync-maintenance";
@@ -91,13 +92,98 @@ async function fixture(t: TestContext, temporary = false, options: { realWallClo
   return { home, store, worker, clock, events, advance, route, hold, passes: () => events.filter((event) => event === "pass").length };
 }
 
+test("worker observations reuse verification only for identical private bytes", async (t) => {
+  const f = await fixture(t);
+  const file = path.join(f.home, "sync", "ledger.json");
+  const original = await readFile(file);
+  const parse = t.mock.method(ledgerCodec, "parseLedger");
+
+  await f.advance(250);
+  const reads = parse.mock.callCount();
+  await f.advance(1000);
+  assert.equal(parse.mock.callCount(), reads, "unchanged ticks reuse the last verified parse");
+
+  const cut = await f.store.snapshot("schedule");
+  const enabled = cut.worker.enabled;
+  assert.throws(() => { cut.worker.enabled = !enabled; }, TypeError);
+  assert.equal((await f.store.snapshot("schedule")).worker.enabled, enabled);
+
+  const before = parse.mock.callCount();
+  const independent = await f.store.snapshot();
+  independent.worker.enabled = !enabled;
+  assert.equal((await f.store.snapshot("schedule")).worker.enabled, enabled);
+  assert.equal(parse.mock.callCount(), before + 1, "normal snapshots still verify independently");
+
+  const changed = original.toString().replace('"schemaVersion":1', '"schemaVersion":9');
+  assert.notEqual(changed, original.toString());
+  assert.equal(Buffer.byteLength(changed), original.length);
+  await writeFile(file, changed);
+  await assert.rejects(f.store.snapshot("schedule"), /Unsupported managed store schema/);
+
+  await writeFile(file, original);
+  const afterFailure = parse.mock.callCount();
+  await f.store.snapshot("schedule");
+  assert.equal(parse.mock.callCount(), afterFailure + 1, "failure discards the old cut");
+});
+
+test("a warm scheduling read rechecks the barrier and sees external commits", async (t) => {
+  const f = await fixture(t);
+  const external = new ManagedSyncStore(f.home);
+  const barrier = path.join(f.home, "documents");
+  const original = await readFile(barrier);
+
+  const first = await f.store.snapshot("schedule");
+  await writeFile(barrier, "invalid");
+  await assert.rejects(f.store.snapshot("schedule"), /barrier/);
+  await writeFile(barrier, original);
+
+  const restored = await f.store.snapshot("schedule");
+  assert.notEqual(restored, first);
+  assert.equal(restored.worker.enabled, true);
+  await external.setWorkerEnabled(false);
+  assert.equal((await f.store.snapshot("schedule")).worker.enabled, false);
+});
+
+test("same-length signature corruption cannot reuse a scheduling observation", async (t) => {
+  const f = await fixture(t);
+  const input = {
+    originalBytes: Buffer.from("<!doctype html><title>Proof</title>"),
+    title: "Proof", type: "report", sourceFileName: "proof.html",
+  };
+  await f.store.publish(input, "proof");
+
+  const file = path.join(f.home, "sync", "ledger.json");
+  const original = await readFile(file, "utf8");
+  const first = await f.store.snapshot("schedule");
+  const [record] = Object.values(first.records);
+  const invalid = (record.signature.startsWith("A") ? "B" : "A") + record.signature.slice(1);
+  const changed = original.replace(record.signature, invalid);
+  assert.notEqual(original, changed);
+  assert.equal(Buffer.byteLength(original), Buffer.byteLength(changed));
+
+  await writeFile(file, changed);
+  await assert.rejects(f.store.snapshot("schedule"), /Origin signature verification failed/);
+});
+
+test("large ledger observations bypass reuse", async (t) => {
+  const f = await fixture(t);
+  const file = path.join(f.home, "sync", "ledger.json");
+  const original = await readFile(file);
+  const parse = t.mock.method(ledgerCodec, "parseLedger");
+
+  await writeFile(file, Buffer.concat([original, Buffer.alloc(2 * 1024 * 1024, 32)]));
+  await f.store.snapshot("schedule");
+  await f.store.snapshot("schedule");
+  assert.equal(parse.mock.callCount(), 2);
+});
+
 test("idle observations validate current state and empty outboxes retain periodic passes", async (t) => {
   const f = await fixture(t);
   const snapshot = ManagedSyncStore.prototype.snapshot;
   let reads = 0;
-  t.mock.method(ManagedSyncStore.prototype, "snapshot", function(this: ManagedSyncStore) {
+  t.mock.method(ManagedSyncStore.prototype, "snapshot", function(this: ManagedSyncStore, ...args: Parameters<typeof snapshot>) {
     reads += 1;
-    return snapshot.call(this);
+    return snapshot.apply(this, args);
   });
   const initialPasses = f.passes();
   await f.advance(5000);
@@ -148,9 +234,9 @@ for (const change of ["reader-identity", "directory"] as const) {
       });
       const failures: unknown[] = [];
       const snapshot = ManagedSyncStore.prototype.snapshot;
-      t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore) {
+      t.mock.method(ManagedSyncStore.prototype, "snapshot", async function(this: ManagedSyncStore, ...args: Parameters<typeof snapshot>) {
         try {
-          return await snapshot.call(this);
+          return await snapshot.apply(this, args);
         } catch (failure) {
           failures.push(failure);
           throw failure;
