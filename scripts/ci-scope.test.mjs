@@ -29,6 +29,12 @@ test("independent checks combine across files and product edits override focused
   assert.deepEqual(changed("scripts/browser-fixtures.mjs", "scripts/skill-cli-fixtures.mjs"),
     { ...site, skills: true, browser: true });
 
+  const standalone = workflowOutputs(changed("skills/html-inbox/SKILL.md"), false);
+  const shared = workflowOutputs(all, false);
+  assert.deepEqual(standalone.skillsMatrix, [...shared.skillsMatrix, { os: "macos-latest", node: 20 }]);
+  assert.deepEqual(shared.skillsMatrix.map(({ os, node }) => `${os} ${node}`),
+    ["ubuntu-latest 20", "ubuntu-latest 24", "windows-latest 24"]);
+
   const file = "packages/cli/src/a.test.ts";
   assert.deepEqual(changed(file, "README.md"), { ...site, source: true, tests: ["a.test.js"] });
   assert.deepEqual(changed(file, "scripts/bench/run.py"), { ...site, source: true });

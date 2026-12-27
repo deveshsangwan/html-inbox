@@ -651,12 +651,22 @@ test("abort while authenticated offer is pending prevents new starts while retai
   await f.source.store.publish(input, "abort-fence");
   await f.proxy.command({ type: "arm", pathname: "/sync/v1/offer", method: "POST", kind: "pause" });
   const controller = new AbortController();
-  const sending = f.run(f.source, f.outbound, { signal: controller.signal });
-  const observed = Promise.allSettled([sending]);
-  await f.proxy.waitFor("paused");
-  controller.abort();
+  // This test aborts a live offer. A short fixture timeout can end the request
+  // before the proxy ever sees it on a busy runner.
+  const sending = f.run(f.source, f.outbound, { signal: controller.signal, requestMs: SYNC_DEFAULTS.attemptMs });
+
+  try {
+    const first = await Promise.race([
+      f.proxy.waitFor("paused").then(() => "paused"),
+      sending.then(result => result.routes[0].status),
+    ]);
+    assert.equal(first, "paused", "the sender must reach the authenticated offer before finishing");
+  } finally {
+    controller.abort();
+    await Promise.allSettled([sending]);
+  }
+
   assert.equal((await sending).routes[0].status, "aborted");
-  await observed;
   const before = parseObject((await f.proxy.command({ type: "status" })).starts, "proxy starts");
   let resolutions = 0;
   for (let pass = 0; pass < 5; pass += 1) {

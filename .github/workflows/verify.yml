@@ -25,6 +25,7 @@ jobs:
     outputs:
       preview: ${{ steps.select.outputs.preview }}
       matrix: ${{ steps.select.outputs.matrix }}
+      skillsMatrix: ${{ steps.select.outputs.skillsMatrix }}
       source: ${{ steps.select.outputs.source }}
       skills: ${{ steps.select.outputs.skills }}
       browser: ${{ steps.select.outputs.browser }}
@@ -148,15 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            node: 20
-          - os: ubuntu-latest
-            node: 24
-          - os: windows-latest
-            node: 24
-          - os: macos-latest
-            node: 20
+        include: ${{ fromJSON(needs.plan.outputs.skillsMatrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -172,19 +165,9 @@ jobs:
         if: runner.os == 'macOS'
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'TMPDIR=' + require('node:fs').realpathSync(require('node:os').tmpdir()) + '\n')"
 
-      # The registry consumer has its own home, npm cache, prefix and viewer.
       - name: Check shell resolution and pinned npm fallback in parallel
         shell: bash
-        run: |
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
-          node scripts/skill-cli-package-smoke.mjs >"$log" 2>&1 &
-          registry=$!
-          result=0
-          node --test --test-concurrency=1 scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs || result=$?
-          wait "$registry" || result=$?
-          cat "$log"
-          exit "$result"
+        run: bash scripts/skill-cli-checks.sh
 
   browser-linux:
     needs: plan
@@ -270,6 +253,7 @@ jobs:
         run: pnpm build
 
       - name: Select test runtime
+        id: runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
@@ -280,6 +264,10 @@ jobs:
 
       - name: Browser tests
         run: node scripts/run-browser-tests.mjs
+
+      - name: Check macOS shell resolution and pinned npm fallback
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.plan.outputs.skills == 'true' && steps.runtime.outcome == 'success' }}
+        run: bash scripts/skill-cli-checks.sh
 
   verify:
     # A shortened draft run must never satisfy the required Verify check.

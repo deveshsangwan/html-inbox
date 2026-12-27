@@ -108,25 +108,31 @@ export function workflowOutputs(plan, isDraft) {
   const preview = isDraft && plan.source && !plan.skills && plan.tests.length === 0;
 
   const focused = plan.tests.length > 0;
-  const matrix = [];
+  const matrix = [{ os: "windows-latest", node: 24, shard: "1/1" }];
 
-  // Queue the long macOS jobs first because they compete for fewer runners.
   // Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
   const platforms = preview
     ? [["ubuntu-latest", 24]]
-    : [["macos-latest", 20], ["ubuntu-latest", 24], ["ubuntu-latest", 20]];
+    : [["ubuntu-latest", 20], ["ubuntu-latest", 24], ["macos-latest", 20]];
 
   for (const [os, node] of platforms) {
-    const shards = os === "macos-latest" ? ["2/2", "1/2", "general"] : ["1/2", "2/2", "general"];
-
-    for (const shard of focused ? ["1/1"] : shards) {
+    for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "general"]) {
       matrix.push({ os, node, shard });
     }
   }
 
-  matrix.push({ os: "windows-latest", node: 24, shard: "1/1" });
+  const skillsMatrix = [
+    { os: "ubuntu-latest", node: 20 },
+    { os: "ubuntu-latest", node: 24 },
+    { os: "windows-latest", node: 24 },
+  ];
 
-  return { ...plan, preview, matrix };
+  // Share the native browser runner when both checks need macOS.
+  if (!plan.browser) {
+    skillsMatrix.push({ os: "macos-latest", node: 20 });
+  }
+
+  return { ...plan, preview, matrix, skillsMatrix };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
