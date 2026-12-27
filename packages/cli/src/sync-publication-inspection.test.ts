@@ -82,6 +82,7 @@ async function inspectionFixture(t: TestContext, state: InspectionState) {
   let publication: Awaited<ReturnType<ManagedSyncStore["publishWithIntent"]>> | undefined;
   let saved: Awaited<ReturnType<ManagedSyncStore["snapshot"]>> | undefined;
   let overallDeadline = 0;
+  const viewerDeadlines: (number | undefined)[] = [];
   const statuses: Awaited<ReturnType<ManagedSyncStore["deliveryStatus"]>>[] = [];
 
   function observe(waitMs?: number) {
@@ -98,9 +99,11 @@ async function inspectionFixture(t: TestContext, state: InspectionState) {
       return result;
     });
     t.mock.method(viewerServer, "ensureViewer", async (...[_home, _port, _name, options]: Parameters<typeof viewerServer.ensureViewer>) => {
-      assert.equal(options?.deadlineAt, overallDeadline);
+      viewerDeadlines.push(options?.deadlineAt);
       throw new Error("Synthetic viewer unavailable");
     });
+    t.after(() => assert.deepEqual(viewerDeadlines, [overallDeadline]));
+
     t.mock.method(workerClient, "ensureOwnedSyncWorker", async () => { calls.starts += 1; throw new Error("Unexpected worker startup"); });
     t.mock.method(workerClient, "contactWorker", async () => { calls.contacts += 1; throw new Error("Unexpected worker control"); });
     t.mock.method(runtimeConfig, "resolveRuntimeCredentials", async () => { calls.credentials += 1; throw new Error("Unexpected credential resolution"); });
@@ -149,11 +152,14 @@ async function inspectionFixture(t: TestContext, state: InspectionState) {
       { home: entry.home, name: entry.name, instanceId: entry.instanceId, source: "explicit" });
   }
 
-  async function assertSaved() {
+  async function assertSaved(expectedStarts = 0) {
     assert.ok(publication);
     assert.ok(saved);
     assert.equal(publication.timings.foregroundMs, 30_000);
     assert.equal(calls.publications, 1);
+    assert.equal(calls.starts, expectedStarts);
+    assert.equal(calls.contacts + calls.network + calls.credentials + calls.spawns, 0);
+
     const current = await store.snapshot();
     assert.deepEqual(current.worker, saved.worker);
     assert.deepEqual(current.runtime, saved.runtime);
@@ -165,11 +171,12 @@ async function inspectionFixture(t: TestContext, state: InspectionState) {
     assert.equal(Object.keys(current.historyCheckpoints).length, 0);
     assert.deepEqual((await store.getDocument(publication.metadata.id))?.originalBytes, bytes);
     assert.ok(Object.values(current.outbox).every((item) => item.disposition !== "retired"));
-    assert.equal(calls.starts + calls.contacts + calls.network + calls.credentials + calls.spawns, 0);
+
+    return current;
   }
 
-  return { root, entry, store, route, auth, context, cleanup, ports, observe, calls, statuses, holdLookup, inspectAt, publish, assertSaved,
-    get publication() { return publication; }, get saved() { return saved; }, get overallDeadline() { return overallDeadline; } };
+  return { root, entry, store, route, auth, context, ports, observe, calls, statuses, holdLookup, inspectAt, publish, assertSaved,
+    get publication() { return publication; }, get overallDeadline() { return overallDeadline; } };
 }
 
 for (const state of ["paused", "disabled", "permanent-route", "permanent-retry", "permanent-item"] as const) {
@@ -199,39 +206,20 @@ for (const state of ["paused", "disabled", "permanent-route", "permanent-retry",
 test("enabled worker startup rejection and final custody timeout retain inspection unavailability", { timeout: 5000 }, async (t) => {
   const f = await inspectionFixture(t, "enabled");
   f.observe();
-  t.mock.method(workerClient, "ensureOwnedSyncWorker", async () => {
-    f.calls.starts += 1;
-    throw new Error("Controlled worker startup rejection before ticket dispatch");
-  });
   f.inspectAt(2);
 
   const result = await f.publish();
-  assert.ok(f.publication);
-  assert.ok(f.saved);
-  assert.equal(f.publication.timings.foregroundMs, 30_000);
-  assert.equal(f.calls.publications, 1);
-  assert.equal(f.calls.starts, 1);
+  const current = await f.assertSaved(1);
+
   assert.equal(f.calls.lookups, 2);
   assert.equal(f.calls.holds, 1);
   assert.equal(f.calls.deadlines, 1);
   assert.equal(f.statuses.length, 1);
   assert.equal(f.statuses[0].isCommitted, false);
   assert.ok(f.overallDeadline - Date.now() > 25_000);
-  assert.equal(f.calls.contacts + f.calls.network + f.calls.credentials + f.calls.spawns, 0);
-
-  const current = await f.store.snapshot();
   assert.equal(current.worker.enabled, true);
   assert.equal(current.worker.retryPaused, false);
-  assert.deepEqual(current.worker, f.saved.worker);
-  assert.deepEqual(current.runtime, f.saved.runtime);
-  assert.deepEqual(current.routes, f.saved.routes);
-  assert.deepEqual(current.routeRetries, f.saved.routeRetries);
-  assert.deepEqual(current.outbox, f.saved.outbox);
-  assert.equal(Object.keys(current.records).length, 1);
-  assert.equal(Object.keys(current.receipts).length, 0);
-  assert.equal(Object.keys(current.historyCheckpoints).length, 0);
-  assert.deepEqual((await f.store.getDocument(f.publication.metadata.id))?.originalBytes, bytes);
-  assert.ok(Object.values(current.outbox).every((item) => item.disposition !== "retired" && item.attempts === 0));
+  assert.ok(Object.values(current.outbox).every((item) => item.attempts === 0));
   assert.deepEqual(result.result.local, { durable: true, queued: true });
   assert.equal(result.result.delivery.receipt, null);
   assert.equal(result.result.delivery.retriesEnabled, true);
