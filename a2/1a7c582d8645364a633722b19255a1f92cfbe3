@@ -1,0 +1,25 @@
+.github/workflows/pages.yml
+  s_eb45c7030bc719::t_e382f3b7fd4790 46
+scripts/build-site.mjs
+  s_eb45c7030bc719::t_e382f3b7fd4790 26,35-38,49-54,77
+scripts/site-analytics-browser.test.mjs
+  s_eb45c7030bc719::t_e382f3b7fd4790 105-130
+docs/site-analytics.md
+  s_eb45c7030bc719::t_e382f3b7fd4790 14-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a21a7c582d8645364a633722b19255a1f92cfbe3",
+  "prompts": {},
+  "sessions": {
+    "s_eb45c7030bc719": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b247-17d8-7f83-851a-517cf9652bde",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "deveshsangwan <dev.sangwan2001@gmail.com>"
+    }
+  }
+}
