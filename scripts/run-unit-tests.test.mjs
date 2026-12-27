@@ -43,6 +43,7 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
     "sync-review-regressions.test.js", "sync-transport-lifecycle.test.js", "sync-worker-integration.test.js",
   ];
   const durability = [
+    "sync-clock-skew.test.js",
     "sync-maintenance.test.js", "sync-ownership-publication.test.js", "sync-protocol-faults.test.js",
     "sync-shutdown-ingestion.test.js", "sync-storage-faults.test.js", "sync-worker-credentials.test.js",
   ];

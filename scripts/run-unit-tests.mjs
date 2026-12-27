@@ -16,6 +16,7 @@ const delivery = new Set([
   "sync-worker-integration.test.js",
 ]);
 const durability = new Set([
+  "sync-clock-skew.test.js",
   "sync-maintenance.test.js",
   "sync-ownership-publication.test.js",
   "sync-protocol-faults.test.js",

@@ -24,6 +24,23 @@ The table groups first attempts by the strongest evidence available. **20 of 167
 
 Five macOS first attempts timed out waiting for a saved scroll position. [PR #151](https://github.com/deveshsangwan/html-inbox/pull/151) reproduced the timeout by delaying font readiness and fixed it in `45984753`. A separate local test also reproduced the app taking control without a surviving anchor after a cached reload. The five runs have the same failure signature, though the individual logs cannot establish which navigation path ran. The earlier Linux failure checked the deleted row before refresh and was addressed in `e48d5c9d`.
 
+## What changed after the failures
+
+These are 20 historical first attempts. A run can have several failing jobs. Each appears once below, grouped by the main symptom. The changes address specific risks. A new failure rate needs a fresh sample of PRs.
+
+| First attempts | Symptom | Prevention |
+| ---: | --- | --- |
+| 5 | Queue and restart timing, including a passing rerun | `758f994b` holds the fixture clock still during backoff and isolates setup from the deadline under test. The worker must still respect the persisted retry time. |
+| 3 | Browser checked a stale list or unfinished navigation | `e48d5c9d` waits for the deleted row to detach. `8d97237d` waits for the library URL and search control. |
+| 2 | Wrong device number or inconsistent registry fixtures | `3e5e8620` uses the actual device number. `14288dd0` isolates the consumer home and routes registry replies by path. |
+| 4 | CLI hold missing or too little time left at an arbitrary checkpoint | The IPC holds and longer setup budget from `0179618d` and `758f994b` remain. The tests now timestamp cancellation and socket closure against the earlier of the request and pass deadlines. Slow cleanup cannot turn an on-time cancellation into a failure. |
+| 1 | Shutdown started before the intended mutation | `758f994b` separates setup from the short shutdown budget. Successful drain remains covered for each operation and the body case exercises timeout. |
+| 1 | The repair test sometimes failed before the offer reached the proxy | Drop the completed offer response once, check the fault hit and verify that polling leaves the blocked record unchanged. |
+| 3 | A malformed identity reply never reached the client | Use the production attempt budget, count a fault only after reading the upstream reply and check the specific rejection for all nine inputs. One run also exhausted Windows socket buffers. Windows CI now limits browser suites to two at once. |
+| 1 | Both runtime download hosts failed DNS resolution | Verify warns and makes one more setup attempt with the same pinned action and Node version. A second failure stops the job. No test gets a retry. |
+
+A separate run in the uncertain group, [51960670433](https://github.com/deveshsangwan/html-inbox/actions/runs/51960670433), failed both a clock-skew check and a crash recovery check. Both symptoms can be induced with delayed I/O. Keep clock skew on a serial runner and use controlled clocks for lease expiry. The crash test now checks the exact storage event and fails early if the sender finishes before it.
+
 ## Good tests
 
 The following checks have concrete failure evidence. The first group comes from PR logs, including failures on branches that did not introduce the underlying bug. The second comes from local agent work. The local search covered 354 project threads, including archived and delegated work. It used captured test output and follow-up fixes. It cannot see unrecorded shell runs, and some command output was truncated. A red test during development counts here when the fix addresses the behavior it demonstrated.
@@ -50,7 +67,7 @@ The following checks have concrete failure evidence. The first group comes from 
 
 ## Decisions
 
-Nine independent reviews covered all 138 test files. Decisions below also account for tests that only run with special fixtures. The merged base (`b250d7ce`) added 15 cases to the initial 2,096. Of those 2,111 cases, 1,876 stayed as they were, 40 were trimmed or strengthened and 195 were removed. One new scroll regression brings the total to 1,917. All 66 existing cases flagged as good tests remain, including two with revised assertions.
+Nine independent reviews covered all 138 test files. Decisions below also account for tests that only run with special fixtures. The merged base (`b250d7ce`) added 15 cases to the initial 2,096. Of those 2,111 cases, 1,876 were marked keep, 40 were marked trim and 195 were removed. One new scroll regression brings the total to 1,917. All 66 existing cases flagged as good tests remain, including two with revised assertions.
 
 **Keep** the good tests above and the other distinct behavior checks. Examples include both fault and successful recovery paths, explicit platform differences, authorization boundaries, real CLI lifecycle tests and the two directions of a truncated sync transfer.
 

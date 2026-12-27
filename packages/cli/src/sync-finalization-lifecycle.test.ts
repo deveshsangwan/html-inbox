@@ -220,6 +220,14 @@ async function prepareCompletionPublication(f: WorkerFixture, source: FixtureInb
   return { pid: viewerRecord.pid, processId: viewerRecord.processId };
 }
 
+function completionDeadline(options: SyncRequestOptions) {
+  assert.ok(options.deadlineAt);
+  assert.ok(options.requestMs);
+
+  // The attempt can expire before the pass. Sample its bound just before entering the real client.
+  return Math.min(options.deadlineAt, Date.now() + options.requestMs);
+}
+
 for (const mode of ["calibration", "viewer", "status"] as const) {
   test(`real post-custody HTTPS completion ${mode === "calibration" ? "can be aborted by exact-ticket API control" : `is aborted by late ${mode} CLI cancellation`}`, { timeout: 60_000 }, async (t) => {
     const f = await createWorkerFixture(t);
@@ -262,7 +270,7 @@ for (const mode of ["calibration", "viewer", "status"] as const) {
       envelope: unknown, parse: (value: unknown) => T, maximum: number, options: SyncRequestOptions = {}) {
       if (endpoint === "manifest" && parseObject(envelope, "manifest operation").op === "complete") {
         starts += 1;
-        completion = options;
+        completion = { ...options, deadlineAt: completionDeadline(options) };
         options.signal?.addEventListener("abort", () => { signalAbortedAt = Date.now(); }, { once: true });
       }
       return (json<T>).call(this, auth, endpoint, envelope, parse, maximum, options);
@@ -419,14 +427,15 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     const elapsed = () => Math.round(performance.now() - origin);
     const phases: { launch?: number; ackHeld?: number; completeEntry?: number; responseHeld?: number;
       beforeStatus?: number; afterStatus?: number } = {};
-    let remainingBeforeAction: number | undefined;
+    let actionAt: number;
 
     const completionHeld = latch();
     const acknowledgementHeld = latch();
     let completion: SyncRequestOptions | undefined;
     let starts = 0;
     let holds = 0;
-    let responseClosed = false;
+    let responseClosedAt: number | undefined;
+    let signalAbortedAt: number | undefined;
     let releaseResponse = () => {};
     const json = SyncClient.prototype.json;
     t.mock.method(SyncClient.prototype, "json", function<T>(this: SyncClient, auth: RouteAuthorization, endpoint: "identity" | "manifest" | "holdings" | "offer",
@@ -434,7 +443,8 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       if (endpoint === "manifest" && parseObject(envelope, "manifest operation").op === "complete") {
         phases.completeEntry ??= elapsed();
         starts += 1;
-        completion = options;
+        completion = { ...options, deadlineAt: completionDeadline(options) };
+        options.signal?.addEventListener("abort", () => { signalAbortedAt = Date.now(); }, { once: true });
       }
       return (json<T>).call(this, auth, endpoint, envelope, parse, maximum, options);
     });
@@ -445,7 +455,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
         if (request.url === "/sync/v1/manifest" && completion && holds === 0) {
           phases.responseHeld = elapsed();
           holds += 1;
-          response.once("close", () => { responseClosed = true; });
+          response.once("close", () => { responseClosedAt = Date.now(); });
           releaseResponse = () => { releaseResponse = () => {}; end(...values); };
           completionHeld.release();
           return response;
@@ -518,7 +528,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       assert.ok(completion?.signal);
       assert.ok(completion.deadlineAt);
       assert.equal(completion.signal.aborted, false);
-      assert.equal(responseClosed, false);
+      assert.equal(responseClosedAt, undefined);
       assert.equal(acknowledgementClosed, false);
       phases.beforeStatus = elapsed();
       const control = parseWorkerControlStatus(await contactWorker(source.home, "status"));
@@ -526,18 +536,20 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       assert.equal(control.tickets.length, 1);
       assert.equal(control.tickets[0].ticketId, acknowledgement.ticketId);
       assert.equal(control.tickets[0].state, "running");
-      remainingBeforeAction = completion.deadlineAt - Date.now();
-      assert.ok(remainingBeforeAction > 2000);
+      actionAt = Date.now();
+      assert.ok(actionAt < completion.deadlineAt, "held request expired before the action");
+      assert.equal(responseClosedAt, undefined);
+      assert.equal(completion.signal.aborted, false);
     } catch (error) {
       const sourceStatus = sourceWorker.status();
       const destinationStatus = destinationWorker.status();
       t.diagnostic(JSON.stringify({
         phase: "held-ack-preparation-failed", mode, acknowledgementHolds, starts, holds, phases,
         // The reconciliation deadline and per-request cap are distinct.
-        requestMs: completion?.requestMs ?? null, remainingBeforeAction: remainingBeforeAction ?? null,
-        acknowledgementClosed, responseClosed,
+        requestMs: completion?.requestMs ?? null,
+        acknowledgementClosed, responseClosedAt,
         completionAborted: completion?.signal?.aborted ?? null,
-        completionRemainingMs: remainingBeforeAction ?? (completion?.deadlineAt ? completion.deadlineAt - Date.now() : null),
+        completionRemainingMs: completion?.deadlineAt ? completion.deadlineAt - Date.now() : null,
         cliExitCode: cli.child.exitCode, cliSignal: cli.child.signalCode,
         sourceState: sourceStatus.processState, destinationState: destinationStatus.processState,
         ticketCount: sourceStatus.tickets.length,
@@ -547,7 +559,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       throw error;
     }
 
-    t.diagnostic(JSON.stringify({ mode, acknowledgementHolds, starts, holds, remainingBeforeAction, ports }));
+    t.diagnostic(JSON.stringify({ mode, acknowledgementHolds, starts, holds, remainingBeforeAction: completion.deadlineAt - actionAt, ports }));
 
     if (mode === "signal") {
       assert.equal(cli.child.kill("SIGINT"), true);
@@ -555,7 +567,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
       const started = Date.now();
       const cancelled = parseObject(await contactWorker(source.home, "cancel", acknowledgement.ticketId, Math.min(completion.deadlineAt, Date.now() + 150)), "cancellation calibration");
       assert.equal(cancelled.cancelled, true);
-      await waitUntil("same bounded cancellation closes actual request", async () => responseClosed, Boolean, 500);
+      await waitUntil("same bounded cancellation closes actual request", async () => responseClosedAt !== undefined, Boolean, 500);
       assert.equal(completion.signal.aborted, true);
       t.diagnostic(JSON.stringify({ calibrationMs: Date.now() - started }));
       releaseAcknowledgement();
@@ -576,10 +588,19 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     if (mode === "signal") {
       assert.equal(publication.delivery.receipt, null);
       assert.equal(acknowledgementClosed, true, "SIGINT aborts the real unacknowledged run socket");
-      await waitUntil("CLI itself cancels its admitted own request", async () => responseClosed, Boolean, 500);
+      await waitUntil("CLI itself cancels its admitted own request", async () => responseClosedAt !== undefined, Boolean, 500);
       assert.equal(completion.signal.aborted, true);
     }
-    assert.ok(completion.deadlineAt - Date.now() > 500, "ordinary expiry cannot satisfy the held request regression");
+
+    // CLI teardown can outlive the request. Check the events against the attempt deadline.
+    assert.ok(responseClosedAt !== undefined && responseClosedAt >= actionAt && responseClosedAt < completion.deadlineAt,
+      "held response must close after the action and before ordinary expiry");
+
+    if (mode !== "continue") {
+      assert.ok(signalAbortedAt !== undefined && signalAbortedAt >= actionAt && signalAbortedAt < completion.deadlineAt,
+        "the cancellation must abort the live request");
+    }
+
     assert.equal(cancellations, mode === "continue" ? 0 : 1);
     await assertCancellation(f.root, mode === "signal" ? 1 : 0, mode === "signal" ? 0 : 1);
     const attempts = parseArray(JSON.parse(await readFile(path.join(f.root, "finalization-attempts.json"), "utf8")), (value) => parseString(value), 1);
@@ -602,7 +623,7 @@ for (const mode of ["signal", "calibration", "continue"] as const) {
     assert.ok(viewerRecord);
     assert.equal(viewerRecord.pid, preparedViewer.pid);
     assert.equal(viewerRecord.processId, preparedViewer.processId);
-    t.diagnostic(JSON.stringify({ mode, acknowledgementHolds, holds, cancellations, responseClosed, signalAborted: completion.signal.aborted, remainingAfterCli: completion.deadlineAt - Date.now() }));
+    t.diagnostic(JSON.stringify({ mode, acknowledgementHolds, holds, cancellations, responseClosedAt, signalAborted: completion.signal.aborted, remainingAfterCli: completion.deadlineAt - Date.now() }));
   });
 }
 

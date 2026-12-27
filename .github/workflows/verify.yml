@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -73,7 +73,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -95,7 +95,7 @@ jobs:
         run: pnpm build
 
       - name: Select test runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: ${{ matrix.node }}
 
@@ -157,7 +157,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Select test runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: ${{ matrix.node }}
 
@@ -184,7 +184,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -208,7 +208,7 @@ jobs:
       - name: Select Node 20
         id: node20
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 20
 
@@ -235,7 +235,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -254,7 +254,7 @@ jobs:
 
       - name: Select test runtime
         id: runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: ${{ matrix.node }}
 

@@ -463,20 +463,25 @@ test("empty outbox body loss creates persistent repair; holdings polls preserve 
   const record = Object.values(receiver.records)[0];
   assert.ok(record.bodyFile);
   await rm(path.join(f.b.home, "sync", "bodies", record.bodyFile));
+
+  // Drop the completed offer response so only a real offer can exhaust the single attempt.
   const proxy = await startSyncHttpsProxy(t, { upstreamUrl: f.bs.url, upstreamCaPath: f.tls.caPath, server: f.tls.trusted, directory: f.tls.directory,
-    routes: [{ label: "offer", pathname: "/sync/v1/offer" }], faults: [{ id: "block-offer", route: "offer", kind: "stall-response", times: 4 }], requestTimeoutMs: 5000 });
-  // A transient outage at a receiver can block after a caller-selected finite attempt ceiling.
+    routes: [{ label: "offer", pathname: "/sync/v1/offer" }], faults: [{ id: "block-offer", route: "offer", kind: "drop-response" }] });
+
   const route = source.routes[f.outbound.id];
   route.peerUrl = proxy.url;
   source.routes[route.id] = route;
   await writeFile(path.join(f.a.home, "sync", "ledger.json"), JSON.stringify(source));
-  const first = await f.run(f.a, route, { requestMs: 1500, maxAttempts: 1 });
+
+  const first = await f.run(f.a, route, { maxAttempts: 1 });
   assert.equal(first.routes[0].blocked, 1, JSON.stringify(first));
   assert.equal((await proxy.stats()).faultHits["block-offer"], 1);
   const blocked = Object.values((await f.a.store.snapshot()).outbox)[0];
   assert.equal(blocked.attempts, 1);
   assert.equal(blocked.receiverStorageIncarnation, receiver.storageIncarnation);
-  await f.run(f.a, route, { requestMs: 1500 });
+
+  const poll = await f.run(f.a, route);
+  assert.equal(poll.routes[0].status, "blocked", JSON.stringify(poll));
   const unchanged = Object.values((await f.a.store.snapshot()).outbox)[0];
   assert.deepEqual(unchanged, blocked);
   assert.equal((await proxy.stats()).routes.offer.starts, 1);
@@ -599,9 +604,10 @@ for (const event of ["body-flushed", "committed-before-receipt"]) {
       if (close) f.a.stopApplications.push(async () => { await close(t, () => {}); });
     }, diagnostic(message) { t.diagnostic(message); } };
     const sender = await startProtocolFaultChild(senderContext, { mode: "runner", home: f.a.home, peerId: f.a.peerId, token: f.token, caPath: f.tls.caPath });
-    async function runSender(requestMs = 1000) {
+
+    async function runSender() {
       // Keep the original pass deadline without adding the helper's shorter reply limit.
-      const reply = await sender.command({ type: "run", routeIds: [f.outbound.id], requestMs, deadlineMs: 30_000 }, 25_000);
+      const reply = await sender.command({ type: "run", routeIds: [f.outbound.id], deadlineMs: 30_000 }, 25_000);
       assert.equal(reply.error, undefined);
       const result = parseObject(reply.result, "crash sender reconciliation");
       const routes = parseArray(result.routes, (value) => parseObject(value, "crash sender route"), 1);
@@ -612,7 +618,13 @@ for (const event of ["body-flushed", "committed-before-receipt"]) {
     await f.a.store.publish(input, "crash");
     await f.bs.command({ type: "arm", event });
     const sending = runSender();
-    const fault = await f.bs.waitFor("fault");
+    const fault = await Promise.race([
+      f.bs.waitFor("fault"),
+      sending.then(({ routes }) => {
+        throw new Error(`Sender finished before ${event}: ${JSON.stringify(routes[0])}`);
+      }),
+    ]);
+    assert.equal(fault.event, event);
     assert.equal(fault.hits, 1);
     await f.bs.stop(true);
     const first = await sending;
@@ -625,7 +637,7 @@ for (const event of ["body-flushed", "committed-before-receipt"]) {
     const restarted = await server(t, f.b, f.tls, f.token, { port: Number(new URL(f.bs.url).port) });
     assert.equal(restarted.url, f.bs.url);
     await f.a.store.retry(routeAuthorization(f.outbound));
-    assert.equal((await runSender(5000)).routes[0].status, "confirmed");
+    assert.equal((await runSender()).routes[0].status, "confirmed");
     // Process exit settles sender watchers before source recovery or directory removal.
     await sender.stop();
     t.diagnostic(`source runner ${sender.pid}: reaped before source recovery`);

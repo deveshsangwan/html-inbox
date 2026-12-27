@@ -12,8 +12,11 @@ if (browserTestFiles.length === 0) {
   throw new Error("No browser test suites found.");
 }
 
+// Windows Chromium exhausted the runner's socket buffers during concurrent local navigations.
+const concurrency = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true" ? ["--test-concurrency=2"] : [];
+
 // Pass concrete paths because Windows cmd does not expand shell globs.
-const testProcess = spawn(process.execPath, ["--test", ...browserTestFiles], { stdio: "inherit" });
+const testProcess = spawn(process.execPath, ["--test", ...concurrency, ...browserTestFiles], { stdio: "inherit" });
 testProcess.once("error", (error) => {
   console.error(error);
   process.exitCode = 1;

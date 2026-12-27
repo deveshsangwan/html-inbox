@@ -101,9 +101,10 @@ async function fixture(t: TestContext, offsetMs: number, direction: SyncRoute["d
   });
 
   const credentials = { token, ca };
-  const runSource = () => reconcileSyncRoutes({ store: source, peerId: a.inboxId, credentials: () => credentials, routeIds: [route.id], deadlineMs: 5000 });
+  // Lease expiry is driven by the two fixture clocks. Keep the normal pass budget for real I/O.
+  const runSource = () => reconcileSyncRoutes({ store: source, peerId: a.inboxId, credentials: () => credentials, routeIds: [route.id] });
   const run = () => direction === "outbound" ? runSource() : reconcileSyncRoutes({ store: receiver, peerId: b.inboxId,
-    credentials: () => credentials, routeIds: [route.id], deadlineMs: 5000 });
+    credentials: () => credentials, routeIds: [route.id] });
   const confirmSource = () => clock.run(direction === "outbound" ? localClock : remoteClock, runSource);
   return { source, receiver, route, server: direction === "outbound" ? destination.server : sender.server, identities, localClock, remoteClock,
     run, confirmSource, hooks, credentials };
