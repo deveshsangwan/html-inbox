@@ -41,7 +41,7 @@ Commands:
   delete <id> [--force] [--json]
       Delete a document after confirmation.
 
-  export --out <directory> [--capability <value>] [--json]
+  export --out <directory> [--capability=<value>] [--json]
       Build a static snapshot of eligible local originals only.
       Synced imports, detached imports and fork-inherited originals are excluded.
 

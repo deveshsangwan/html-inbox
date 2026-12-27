@@ -19,6 +19,27 @@ async function createOutput(directory: string, ownerId = randomUUID()) {
   return ownerId;
 }
 
+for (const mode of [0o300, 0o600]) {
+  test(`export refuses mode ${mode.toString(8)} before moving the output`, { skip: process.platform === "win32" }, async (t) => {
+    const home = await temporaryHome(t);
+    const outputDir = path.join(home, "snapshot");
+    await createOutput(outputDir);
+    const moves = t.mock.method(fs, "rename");
+    await fs.chmod(outputDir, mode);
+
+    try {
+      await assert.rejects(exportStaticSnapshot(emptySource, { outputDir }), /owner read and execute permissions/);
+      assert.equal(moves.mock.callCount(), 0);
+      assert.equal((await fs.stat(outputDir)).mode & 0o777, mode);
+    } finally {
+      await fs.chmod(outputDir, 0o700);
+    }
+
+    assert.equal(await fs.readFile(path.join(outputDir, "keep.txt"), "utf8"), "original");
+    assert.deepEqual(await fs.readdir(home), ["snapshot"]);
+  });
+}
+
 test("replacing a read-only owned export removes its backup", { skip: process.platform === "win32" }, async (t) => {
   const home = await temporaryHome(t);
   const outputDir = path.join(home, "snapshot");
@@ -57,6 +78,36 @@ test("backup permission repair leaves a replacement directory untouched", { skip
 
   await assert.rejects(exportStaticSnapshot(emptySource, { outputDir }), /Static export directory changed/);
   assert.equal((await fs.stat(replacement)).mode & 0o777, 0o755);
+});
+
+test("backup permission repair refuses a symlink to the original directory", { skip: process.platform === "win32" }, async (t) => {
+  const home = await temporaryHome(t);
+  const outputDir = path.join(home, "snapshot");
+  const original = path.join(home, "original");
+  await createOutput(outputDir);
+  await fs.chmod(outputDir, 0o500);
+
+  const open = fs.open;
+  let backup = "";
+  t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    const file = String(args[0]);
+
+    if (file.startsWith(`${outputDir}.backup-`) && path.dirname(file) === home) {
+      backup = file;
+      await fs.rename(file, original);
+      await fs.symlink(original, file);
+    }
+
+    return open(...args);
+  });
+
+  try {
+    await assert.rejects(exportStaticSnapshot(emptySource, { outputDir }), /cleanup failed/);
+    assert.equal(await fs.readlink(backup), original);
+    assert.equal((await fs.stat(original)).mode & 0o777, 0o500);
+  } finally {
+    await fs.chmod(original, 0o700);
+  }
 });
 
 test("a destination created during listing stays untouched, including its permissions", async (t) => {
@@ -202,6 +253,41 @@ for (const target of ["backup", "output", "marker"]) {
     } else {
       assert.equal(await fs.readFile(path.join(backup, "keep.txt"), "utf8"), "original");
     }
+  });
+}
+
+for (const change of ["replaced", "removed"]) {
+  test(`post-install cleanup preserves the backup when only the installed marker is ${change}`, async (t) => {
+    const home = await temporaryHome(t);
+    const outputDir = path.join(home, "snapshot");
+    await createOutput(outputDir);
+    const rename = fs.rename;
+    let backup = "";
+
+    t.mock.method(fs, "rename", async (...args: Parameters<typeof rename>) => {
+      await rename(...args);
+
+      if (args[0] === outputDir) {
+        backup = String(args[1]);
+      } else if (args[1] === outputDir) {
+        const marker = path.join(outputDir, "__html-inbox", "ownership.json");
+        const original = path.join(home, "installed-marker");
+        await rename(marker, original);
+
+        if (change === "replaced") {
+          await fs.copyFile(original, marker);
+        }
+      }
+    });
+
+    await assert.rejects(exportStaticSnapshot(emptySource, { outputDir }), (error: Error) => {
+      assert.ok(backup && error.message.includes(backup));
+      assert.ok(error.message.includes(outputDir));
+
+      return true;
+    });
+    assert.equal(await fs.readFile(path.join(backup, "keep.txt"), "utf8"), "original");
+    assert.ok((await fs.stat(path.join(outputDir, "index.html"))).isFile());
   });
 }
 
