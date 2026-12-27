@@ -51,8 +51,12 @@ export function renderSyncSupervisor(definition: SyncSupervisorDefinition): stri
       return `"${isCommand ? escaped.replace(/\$/g, () => "$$") : escaped}"`;
     };
     const commandQuote = (value: string) => quote(value, true);
+
+    // WorkingDirectory takes an unquoted path. A final slash protects trailing spaces and prevents backslash continuation.
+    const workingDirectory = definition.home.replace(/%/g, "%%").replace(/[ \\]$/, "$&/");
+
     return [`# html-inbox-sync-v1:${metadata}`, "[Unit]", `Description=HTML Inbox sync ${definition.inboxId}`, "Wants=network-online.target", "After=network-online.target", "StartLimitIntervalSec=60", "StartLimitBurst=5", "",
-      "[Service]", "Type=exec", `User=${definition.user}`, `Group=${definition.user}`, `WorkingDirectory=${quote(definition.home)}`,
+      "[Service]", "Type=exec", `User=${definition.user}`, `Group=${definition.user}`, `WorkingDirectory=${workingDirectory}`,
       `Environment=${quote(`HOME=${definition.home}`)}`, `Environment=${quote(`USER=${definition.user}`)}`, `Environment=${quote(`LOGNAME=${definition.user}`)}`,
       `Environment=${quote(`HTML_INBOX_HOME=${definition.home}`)}`, `Environment=${quote("HTML_INBOX_NAME=")}`, "Environment=NODE_ENV=production",
       `ExecStart=${args.map(commandQuote).join(" ")}`, "UMask=0077", "Restart=on-failure", "RestartSec=5", "TimeoutStartSec=20", "TimeoutStopSec=15", "KillMode=control-group",
