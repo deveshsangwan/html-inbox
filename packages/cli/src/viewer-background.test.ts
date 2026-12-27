@@ -6,6 +6,7 @@ import path from "node:path";
 import net from "node:net";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { createFixturePortScope } from "./fixture-port-leases";
 import { LocalDocumentBackend } from "./backend";
 import { availablePort, temporaryHome } from "./test-fixtures";
 import { ensureViewer, getViewerStatus, startViewer, stopViewer } from "./viewer-server";
@@ -157,6 +158,15 @@ test("foreground can select a free port when an unrelated service occupies the s
 
 test("a dead viewer record at a recycled port permits a verified detached start on another port", async (t) => {
   const home = await temporaryHome(t);
+
+  // A parallel listener can otherwise take the old control port before the CLI probes it.
+  const ports = process.platform === "linux" || process.platform === "darwin" ? await createFixturePortScope() : undefined;
+
+  if (ports) {
+    t.after(ports.release);
+  }
+
+  const allocatePort = ports?.allocatePort ?? availablePort;
   const occupied = net.createServer();
   await new Promise<void>((resolve) => occupied.listen(0, "127.0.0.1", resolve));
   const address = occupied.address();
@@ -171,16 +181,17 @@ test("a dead viewer record at a recycled port permits a verified detached start 
     protocolVersion: VIEWER_PROTOCOL_VERSION,
     config,
     urls,
-    controlUrl: `http://127.0.0.1:${await availablePort()}/control/${Buffer.alloc(32).toString("base64url")}`,
+    controlUrl: `http://127.0.0.1:${await allocatePort()}/control/${Buffer.alloc(32).toString("base64url")}`,
     startedAt: new Date().toISOString(),
   });
 
   try {
-    const started = await runCli(home, ["viewer", "--port", String(await availablePort())]);
+    const newPort = await allocatePort();
+    const started = await runCli(home, ["viewer", "--port", String(newPort)]);
     assert.equal(started.code, 0, started.stderr);
     const status = await getViewerStatus(home);
     assert.equal(status.state, "running");
-    assert.notEqual(status.port, address.port);
+    assert.equal(status.port, newPort);
   } finally {
     await stopViewer(home);
     await new Promise<void>((resolve, reject) => occupied.close((error) => error ? reject(error) : resolve()));
