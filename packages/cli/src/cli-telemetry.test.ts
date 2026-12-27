@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { utcMonday } from "./cli-telemetry";
+import { CLI_USAGE_HOST } from "./cli-telemetry-config";
 import { createInbox } from "./inbox-catalog";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { ManagedSyncStore } from "./sync-store";
@@ -19,7 +20,7 @@ test("UTC weeks start at Monday midnight across calendar years", () => {
   assert.equal(utcMonday(Date.parse("2027-01-04T00:00:00.000Z")), "2027-01-04");
 });
 
-async function fixture(t: TestContext, configured = true) {
+async function fixture(t: TestContext) {
   const root = await realpath(await temporaryHome(t));
   const home = path.join(root, "user profile");
   const catalog = path.join(root, "catalog");
@@ -55,7 +56,7 @@ async function fixture(t: TestContext, configured = true) {
   await copyFile(path.join(__dirname, "../package.json"), path.join(root, "package.json"));
   const config = path.join(dist, "cli-telemetry-config.js");
   await writeFile(config, `
-    exports.CLI_USAGE_HOST = ${JSON.stringify(configured ? "127.0.0.1" : "")};
+    exports.CLI_USAGE_HOST = "127.0.0.1";
     require("node:https").request = (options, callback) =>
       require("node:http").request({ ...options, hostname: "127.0.0.1", port: ${port} }, callback);
     require("node:module").syncBuiltinESMExports();
@@ -115,12 +116,37 @@ async function fixture(t: TestContext, configured = true) {
 }
 
 test("an unconfigured build ignores environment destinations and creates no usage state", async (t) => {
-  const f = await fixture(t, false);
-  assert.match((await f.run(["--help"])).stdout, /No collector is configured/);
-  await f.publish({ HTML_INBOX_TELEMETRY_URL: "https://127.0.0.1", CLI_USAGE_HOST: "127.0.0.1" });
+  assert.equal(CLI_USAGE_HOST, "", "The real CLI must have no usage collector");
 
-  assert.deepEqual(await readdir(f.home), []);
-  assert.deepEqual(f.requests, []);
+  const root = await realpath(await temporaryHome(t));
+  const home = path.join(root, "user profile");
+  const source = path.join(root, "private.html");
+  const cli = path.join(__dirname, "index.js");
+  const env = {
+    HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot, PATH: process.env.PATH,
+    HTML_INBOX_CATALOG_HOME: path.join(root, "catalog"), HTML_INBOX_HOME: path.join(root, "inbox"),
+    HTML_INBOX_TELEMETRY_URL: "https://127.0.0.1", CLI_USAGE_HOST: "127.0.0.1",
+  };
+  await mkdir(home);
+  await writeFile(source, "<!doctype html><html><body>Test</body></html>");
+
+  const help = await execute(process.execPath, [cli, "--help"], { env, timeout: 10_000 });
+  assert.match(help.stdout, /No collector is configured in this build\./);
+
+  // Exercise the real CLI with no opt-out. Fail before any unexpected sender can start.
+  const guard = path.join(root, "guard.cjs");
+  await writeFile(guard, `
+    require("node:child_process").fork = () => process.exit(1);
+    require("node:https").request = () => process.exit(1);
+    require("node:module").syncBuiltinESMExports();
+    require(${JSON.stringify(path.join(__dirname, "viewer-server.js"))}).ensureViewer =
+      async () => ({ url: "http://127.0.0.1:3217" });
+  `);
+  const args = ["-r", guard, cli, "publish", source, "--title", "Test", "--type", "report", "--json"];
+  const result = await execute(process.execPath, args, { env, timeout: 10_000 });
+
+  assert.match(JSON.parse(result.stdout).url, /\/documents\//);
+  assert.deepEqual(await readdir(home), []);
 });
 
 test("default-on saves share one claim across concurrent inboxes, agents and npx, even after a redirect", async (t) => {

@@ -106,6 +106,17 @@ try {
   const executable = path.join(installedRoot, "bundle", "index.js");
   assert.equal((await stat(executable)).isFile(), true);
   await assertNoStaleChunks(path.dirname(executable));
+
+  // Check the installed archive before any save, even when the caller supplied a prebuilt tarball.
+  const { stdout: help, stderr } = await run(process.execPath, [executable, "--help"], consumerRoot);
+  assert.equal(stderr, "");
+  assert.match(help, /^  No collector is configured in this build\.$/m);
+  assert.doesNotMatch(help, /Collector https:\/\//);
+  assert.match(help, /remote init --account/);
+  assert.match(help, /export --out <directory>/);
+  assert.match(help, /viewer \[--foreground\]/);
+  assert.match(help, /viewer service install/);
+
   assert.equal((await run(process.execPath, [executable, "--version"], consumerRoot)).output.trim(), installedPackage.version);
   const shimVersion = process.platform === "win32"
     ? await run("cmd.exe", ["/d", "/c", ".\\node_modules\\.bin\\html-inbox.cmd", "--version"], consumerRoot)
@@ -118,6 +129,7 @@ try {
       cwd: consumerRoot,
       env: {
         PATH: [installedBin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+        HTML_INBOX_TELEMETRY_DISABLED: "1",
         npm_config_offline: "true",
         npm_config_cache: path.join(temporaryRoot, "npm-cache"),
       },
@@ -126,12 +138,6 @@ try {
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.stdout.trim(), installedPackage.version, skill);
   }
-
-  const help = (await run(process.execPath, [executable, "--help"], consumerRoot)).output;
-  assert.match(help, /remote init --account/);
-  assert.match(help, /export --out <directory>/);
-  assert.match(help, /viewer \[--foreground\]/);
-  assert.match(help, /viewer service install/);
 
   const startupGuard = path.join(temporaryRoot, "startup-guard.cjs");
   await writeFile(startupGuard, `
