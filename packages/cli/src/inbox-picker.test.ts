@@ -169,10 +169,20 @@ test("q, Ctrl-C, and EOF cancel without an operation or storage mutation", { tim
       picker.input.write(ending === "interrupt" ? "\x03" : `${ending}\n`);
     }
 
-    await assert.rejects(picker.result, InboxPickerCancelledError);
-    assert.equal(picker.input.isPaused(), true);
-    assert.equal(picker.input.listenerCount("keypress"), 0);
-    assert.equal(picker.input.listenerCount("end"), 0);
+    await assert.rejects(picker.result, InboxPickerCancelledError, ending);
+
+    if (ending === "close") {
+      // Node 26 ignores pause() after destruction, so check the terminal state directly.
+      assert.equal(picker.input.destroyed, true);
+      assert.equal(picker.input.closed, true);
+      assert.equal(picker.input.readable, false);
+    } else {
+      assert.equal(picker.input.isPaused(), true, ending);
+    }
+
+    for (const event of ["keypress", "end", "close", "error"]) {
+      assert.equal(picker.input.listenerCount(event), 0, `${ending} retained a ${event} listener`);
+    }
   }
 
   const input = new PassThrough();
