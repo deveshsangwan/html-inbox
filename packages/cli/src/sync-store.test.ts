@@ -8,6 +8,7 @@ import { LocalDocumentBackend } from "./backend";
 import { formatDocumentTable } from "./cli-display";
 import { parseDocumentMetadata, type PublishInput } from "./documents";
 import { inspectInboxHome } from "./inbox-home";
+import * as validation from "./html-validation";
 import { LocalDocumentSource } from "./local-document-source";
 import { exportStaticSnapshot } from "./static-export";
 import { createOneShotStorageFault, type StorageEvent } from "./sync-files";
@@ -975,3 +976,72 @@ async function activateOutbound(store: ManagedSyncStore, route: SyncRoute) {
   await store.activateOutbound(authorization(route), { kind: "terminal-inventory-ready", evidence, ackNonce: "local_pending_nonce",
     receiverPeerId: route.peerId, destinationInboxId: route.destinationInboxId, storageIncarnation: randomUUID() }, evidence, "local_pending_nonce", route.peerId);
 }
+
+test("managed file publication owns one validated snapshot and permits one commit", async (t) => {
+  const { home, store } = await enrolled(t);
+  const filePath = path.join(home, "..", "snapshot.html");
+  const original = Buffer.from("\ufeff<!doctype html>\r\n<html><body onclick='x()'>π</body></html>\r\n");
+  await writeFile(filePath, original);
+
+  const target = { peerId: randomUUID(), destinationInboxId: randomUUID() };
+  const request = { filePath, title: "Original", type: "report", target: { ...target } };
+  const validate = t.mock.method(validation, "validateHtml");
+  const preparing = store.prepareFilePublication(request);
+  request.title = "Changed";
+  request.type = "note";
+  request.target.peerId = randomUUID();
+  request.filePath = "missing.html";
+
+  const prepared = await preparing;
+  assert.equal(validate.mock.callCount(), 1);
+  assert.equal(prepared.warnings.length, 1);
+  assert.match(prepared.warnings[0], /inline event handlers/);
+  prepared.warnings.length = 0;
+  await writeFile(filePath, "<html>changed</html>");
+
+  const saving = prepared.publish();
+  await assert.rejects(prepared.publish(), /already consumed/);
+  const result = await saving;
+  assert.equal(validate.mock.callCount(), 1);
+  assert.equal(result.metadata.title, "Original");
+  assert.equal(result.metadata.type, "report");
+  assert.equal(result.metadata.sourceFileName, "snapshot.html");
+  assert.deepEqual(result.target, target);
+  assert.equal(result.origin.sha256, sha256(original));
+  assert.deepEqual((await store.getDocument(result.metadata.id))?.originalBytes, original);
+  assert.equal(Object.keys((await store.snapshot()).records).length, 1);
+});
+
+test("file preparation and untrusted byte publication both enforce HTML policy", async (t) => {
+  const { home, store } = await enrolled(t);
+  const filePath = path.join(home, "..", "unsafe.html");
+  const request = { filePath, title: "Unsafe", type: "report" };
+  const originalBytes = Buffer.from('<html><meta http-equiv="refresh" content="0"></html>');
+  await writeFile(filePath, originalBytes);
+
+  await assert.rejects(store.prepareFilePublication(request), /HTML validation failed: .*refresh/);
+  await assert.rejects(store.publishWithIntent({ ...input, originalBytes }), /HTML validation failed: .*refresh/);
+  await writeFile(filePath, Buffer.from([0xff]));
+  await assert.rejects(store.prepareFilePublication(request), /valid UTF-8/);
+  assert.deepEqual(Object.keys((await store.snapshot()).records), []);
+});
+
+test("raising the file limit cannot raise the managed publication limit", async (t) => {
+  const { home, store } = await enrolled(t);
+  const filePath = path.join(home, "..", "large.html");
+  const bytes = Buffer.alloc(SYNC_LIMITS.htmlBytes + 1, 32);
+  bytes.write("<!doctype html>");
+  await writeFile(filePath, bytes);
+
+  const previous = process.env.HTML_INBOX_MAX_BYTES;
+  process.env.HTML_INBOX_MAX_BYTES = String(bytes.length);
+  t.after(() => {
+    if (previous === undefined) delete process.env.HTML_INBOX_MAX_BYTES;
+    else process.env.HTML_INBOX_MAX_BYTES = previous;
+  });
+
+  const validate = t.mock.method(validation, "validateHtml");
+  await assert.rejects(store.prepareFilePublication({ filePath, title: "Large", type: "report" }), /exceeds 10 MiB/);
+  assert.equal(validate.mock.callCount(), 0);
+  assert.deepEqual(Object.keys((await store.snapshot()).records), []);
+});
