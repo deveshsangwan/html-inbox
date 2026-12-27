@@ -125,7 +125,7 @@ export class LocalDocumentSource implements DocumentSource {
     if (await ManagedSyncStore.isEnrolled(this.location.home)) {
       const document = managed
         ? await managed.getDocument(id)
-        : await new ManagedSyncStore(this.location.home).getDocument(id, this.maximumDocumentBytes);
+        : await new ManagedSyncStore(this.location.home).getDocumentWithLimit(id, this.maximumDocumentBytes);
       await this.checkIdentity();
       return document;
     }

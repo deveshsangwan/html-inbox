@@ -2,9 +2,20 @@
 
 All notable changes to HTML Inbox will be documented here.
 
-## Unreleased
+## 0.7.4 - Unreleased
 
 - Add a favicon and home screen icon to live inboxes, shared hubs and report tabs. New static exports embed the favicon without adding a file.
+- Keep your place in the library when you go back after deleting the open document.
+- Recheck the destination and ownership marker when replacing a static export. If the exporter detects a replacement, it stops. If it cannot restore the original, the error includes the backup path.
+- Reject an invalid viewer port before saving a managed report. On POSIX, publishing a named pipe now fails without waiting for a writer.
+- Reject inconsistent sync checkpoints and incomplete publication settings. Clean up incomplete staging reservations when a write fails and the original lease can still be identified.
+- Fix the working directory in generated systemd sync worker units and reject misleading Cloudflare Pages hostnames in deployment output.
+
+### Upgrade to 0.7.4
+
+Node.js 20 and newer remain supported. The viewer protocol, managed ledger, ownership and sync wire formats are unchanged. No library conversion is required. Both skills keep their 0.7.1 npm fallback.
+
+Stop viewers, hubs and independent sync workers using the old CLI and confirm they have stopped. Keep a backup of the stopped library. After the release, install with `npm install -g html-inbox@0.7` and restart the components you use. Regenerate existing static exports to include the favicon. If you use a generated systemd sync worker unit, compare it with a newly rendered unit before updating the installed service.
 
 ## 0.7.3 - 2026-12-26
 

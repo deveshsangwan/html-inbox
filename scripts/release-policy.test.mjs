@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { isCompatibilityMinorQualified, isReleaseBranchApproved, verifyReleasePolicy } from "./release-policy.mjs";
+import { verifyReleasePolicy } from "./release-policy.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -21,11 +21,6 @@ const compatibilityRelease = {
   latestVersion: "0.6.1",
   isMinorQualified: true,
 };
-
-test("0.7 is qualified for main only", () => {
-  assert.equal(isCompatibilityMinorQualified, true);
-  assert.equal(isReleaseBranchApproved, false);
-});
 
 test("only one branch can publish qualified 0.7 releases to latest", () => {
   const releaseBranch = { ...compatibilityRelease, ref: "refs/heads/release/0.7" };
@@ -274,7 +269,7 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
       'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
       'echo "sha512=$digest" >> "$GITHUB_OUTPUT"',
       'node scripts/package-smoke.mjs "$archive"', digestCheck],
-    ["node-version: 20"],
+    ["node-version: 26"],
     [version, 'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"', digestCheck],
     ["uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
       "name: html-inbox-v${{ steps.release.outputs.version }}", "path: html-inbox-${{ steps.release.outputs.version }}.tgz"],

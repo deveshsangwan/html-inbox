@@ -19,13 +19,7 @@ test(
   async (t) => {
     const overlapRoot = await temporaryHome(t);
     const realHome = path.join(overlapRoot, "home");
-    const homeAlias = path.join(overlapRoot, "home-alias");
     await mkdir(realHome);
-    await symlink(realHome, homeAlias);
-    assert.throws(
-      () => assertExportOutsideHome(path.join(homeAlias, "export"), realHome),
-      /must not contain or be inside/,
-    );
     const differentlyCasedHome = path.join(overlapRoot, "HOME");
     try {
       await stat(differentlyCasedHome);

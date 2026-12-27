@@ -152,8 +152,8 @@
         <p class="docs-lead">
           Set up your agent or install the CLI for terminal use, then publish a
           report to your local library. The skills installer needs Node.js
-          22.20.0 or newer; the HTML Inbox CLI needs Node.js 20 or newer. Both
-          use npm. You do not need a source checkout.
+          22.20.0 or newer. The published 0.7 CLI needs Node.js 20 or newer.
+          Both use npm. You do not need a source checkout.
         </p>
         <p>
           Using T3 Code from another device?
@@ -192,8 +192,9 @@
         <p>
           The skill and CLI installers are independent. Adding a skill does not
           install a global executable. On first use, the skill reuses a working,
-          stable <code>html-inbox</code> 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x CLI or selects
-          <code>npx --yes html-inbox@0.7.1</code> for the operation. The fallback
+          stable <code>html-inbox</code> from 0.2.x through 0.7.x or 1.0.x.
+          An unsupported or failed version check stops the operation. Only a
+          missing CLI selects <code>npx --yes html-inbox@0.7.1</code>. The fallback
           needs registry access or a cached package and preserves your existing
           viewer settings.
         </p>
@@ -206,10 +207,12 @@
 
         <h2 id="install">Install the CLI for terminal use</h2>
         <p>
-          Install the latest published package from npm, then check its version.
+          Install the published 0.7 line from npm, then check its version.
+          The 1.0.0 candidate needs Node.js 24.19.0 or newer and a
+          <a href="development.html#source-checkout">source checkout</a> or local archive.
           Named libraries, the terminal picker, readable CLI output, and local
           hubs require 0.3.0 or newer. Reader copying requires 0.4.0 or newer;
-          live UI deletion requires a running 0.5.x, 0.6.x or 0.7.x reader. The skill fallback
+          live UI deletion requires a running reader with deletion support (0.5.0 or newer). The skill fallback
           is pinned to verified 0.7.1, with live-reader deletion and managed sync on
           Linux and macOS. Check actual
           <code>--help</code> and the running reader before relying on a feature.
@@ -220,12 +223,12 @@
             tabindex="0"
             aria-label="Terminal command"
           ><code>node --version
-npm install --global html-inbox@latest
+npm install --global html-inbox@0.7
 html-inbox --version
 html-inbox --help</code></pre>
         </div>
         <p>
-          For occasional use, <code>npx html-inbox --help</code> runs the npm
+          For occasional use, <code>npx html-inbox@0.7 --help</code> runs the npm
           package without a global install. Installing the npm package does not
           install agent skills. The examples in this guide use the installed
           <code>html-inbox</code> command. The CLI supports Linux,
@@ -399,7 +402,7 @@ html-inbox viewer stop</code></pre>
           that started it. Versions 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x share private control protocol 3;
           incompatible 0.1.0 viewers need their original executable for shutdown.
           The CLI refuses to signal a process it cannot verify. Confirm the old viewer has stopped
-          before installing the new version.
+          before installing the new version. This example updates within 0.7.
         </p>
         <div class="docs-code">
           <pre
@@ -407,7 +410,7 @@ html-inbox viewer stop</code></pre>
             tabindex="0"
             aria-label="Terminal command"
           ><code>html-inbox viewer stop
-npm install --global html-inbox@latest
+npm install --global html-inbox@0.7
 html-inbox --version
 html-inbox viewer</code></pre>
         </div>

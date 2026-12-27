@@ -13,15 +13,17 @@ This skill owns publishing and live viewer operation. Cloudflare Pages hosts a s
 npx skills@1.7.0 add deveshsangwan/html-inbox --skill html-inbox-remote
 ```
 
-The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox itself, including the fallback used by an already-installed skill, requires Node.js 20 or newer.
+The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox 1.0.x requires Node.js 24.19.0 or newer. The 0.7.x CLI and pinned 0.7.1 fallback support Node.js 20 or newer.
 
-Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, `references/library-selection.md`, `references/document-design.md`, `references/document-appearance.md`, `assets/document-template.html`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
+Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, `references/library-selection.md`, `references/document-design.md`, `references/document-appearance.md`, `assets/document-template.html`, `scripts/check-library.cjs`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
 
 Then follow the installed `html-inbox-remote` skill, or read its [repository guidance](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox-remote/SKILL.md). This skill requires neither a repository checkout nor that optional skill for live viewer operations.
 
 ## Resolve the CLI
 
-Before running commands, follow [CLI resolution](./references/cli-resolution.md). It selects a compatible installed CLI or the pinned npm fallback and defines the `inbox` command used below. Keep that selected prefix and inbox environment for the whole operation. Version compatibility alone does not establish feature support.
+Before running commands, follow [CLI resolution](./references/cli-resolution.md). It selects a compatible installed CLI or, only if absent, the pinned npm fallback and defines the `inbox` command used below. Keep that selected prefix and inbox environment for the whole operation. Version compatibility alone does not establish feature support.
+
+Run the resolver's read-only library check on the selected home and every mounted source before opening any of them. Stop on any failed check or unknown binding.
 
 ## Resolve the destination
 

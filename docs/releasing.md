@@ -1,6 +1,38 @@
 # Releasing HTML Inbox
 
-The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
+This checkout builds the **unpublished 1.0 candidate** with Node.js 24.19.0 or newer, Corepack and the pinned pnpm lockfile. The [candidate checks](performance/131-candidate.md) run without publishing. Release policy still rejects 1.x. Use the matching 0.7 checkout for all 0.7 release procedures below. The published 0.7 `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
+
+## Prepare 0.7.4
+
+Before merging the 1.0 candidate, publish the approved 0.7.4 patch on `main` with tag `latest` or complete the [maintenance handoff](performance/131-candidate.md#before-merging-or-publishing) first. Use only the branch designated by release policy. Keep both skill fallbacks at 0.7.1. Include the [upgrade notes](../CHANGELOG.md#upgrade-to-074) and replace the unreleased heading with the release date when cutting the patch.
+
+Coordinate the merge with the release owner. Merging these site changes into `main` triggers [GitHub Pages](../.github/workflows/pages.yml), so the CLI reference can show 0.7.4 while npm still serves 0.7.3. Wait for Verify on the merge commit and confirm that the `npm` environment requires approval before dispatching [Publish npm release](#publish-with-github-actions).
+
+Before dispatch, check an upgrade from the published 0.7.3 archive. In a clean checkout with pinned dependencies installed, run the following from the repository root on Linux with Node 24. Set `NODE20_BIN` to the absolute directory containing Node 20 and its npm. The checksum pins the previous release to the bytes recorded by npm.
+
+```bash
+set -euo pipefail
+: "${NODE20_BIN:?Set NODE20_BIN to the Node 20 bin directory}"
+test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+test "$("$NODE20_BIN/node" -p 'process.versions.node.split(".")[0]')" = 20
+archives=$(mktemp -d)
+previous="$archives/html-inbox-0.7.3.tgz"
+candidate="$archives/html-inbox-0.7.4.tgz"
+curl -fsS https://registry.npmjs.org/html-inbox/-/html-inbox-0.7.3.tgz -o "$previous"
+echo "8f3bef357bd2722ca2a4df10f22a7226066eb1938ac27ce278a46132eaf2172456f26ab89196825824100064526820170966bcf5bf96f257ed97a02a6dde27c9  $previous" | sha512sum -c -
+(cd ./packages/cli && npm pack --ignore-scripts=false --pack-destination "$archives")
+sha512sum "$candidate" > "$candidate.sha512"
+node scripts/package-smoke.mjs "$candidate" --upgrade-from "$previous"
+sha512sum -c "$candidate.sha512"
+PATH="$NODE20_BIN:$PATH" node scripts/package-smoke.mjs "$candidate" --upgrade-from "$previous"
+sha512sum -c "$candidate.sha512"
+```
+
+The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Follow the [mixed-version HTTPS check](../scripts/patch-upgrade-network.md) with these same archives before discarding them. Installed service upgrades require separate checks. Retain the candidate digest with the release evidence and compare it with the artifact from the approved build.
+
+**Before approving the `npm` deployment**, download the `html-inbox-v0.7.4` artifact from that Publish npm release run and extract it into an empty directory. Compare the SHA-512 of the extracted `html-inbox-0.7.4.tgz` with the local digest in `$candidate.sha512`. The workflow runs the ordinary smoke checks on Node 24 and 20 without `--upgrade-from`.
+
+If the digests differ, hold approval and investigate. From the dispatched commit, set `candidate` to the absolute path of the extracted tarball and repeat the last five commands above. Approve only after accounting for the difference, passing both upgrade checks and the mixed-version HTTPS check against the verified 0.7.3 archive, and confirming the workflow tarball stayed unchanged. Record both digests and the results with the release evidence.
 
 ## Prepare 0.7.2
 
@@ -71,7 +103,7 @@ On hosts where zsh startup adds Node to the resolver tests' restricted PATH, run
 
 ## Publish locally
 
-The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths use `main` for 0.7.x before 1.0. Under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
+The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths use `main` for 0.7.x until the approved handoff to `release/0.7`. Under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
 
 The explicit empty `--scope=` clears any default npm scope whose registry mapping could override the public registry for this unscoped package. Keep it on the authentication, publishing and verification commands. Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/ --scope=` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/ --scope=`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
@@ -167,7 +199,7 @@ Complete any npm authentication or 2FA challenge. Local publication does not cla
 
 The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. The build job installs dependencies and runs tests without permission to request an identity token. It smoke-tests the same archive on Node 24 and Node 20 and checks its digest after each run. A separate publishing job on a fresh GitHub-hosted Linux runner uses Node.js 24 and `id-token: write`. It fetches the public branch tip without saving checkout credentials. It downloads the archive outside the checkout and compares its SHA-512 to the build job’s pre-smoke digest before publishing with scripts disabled. It needs no npm token secret.
 
-The first authorized dispatch will be the first end-to-end check of GitHub artifact transfer, identity exchange, publication and registry confirmation together. Local fixtures use a recording substitute for publication. Never dispatch this workflow as a test.
+Local fixtures use a recording substitute for publication. Never dispatch this workflow as a test.
 
 The package owner must configure a trusted publisher once in [html-inbox package settings](https://www.npmjs.com/package/html-inbox/access). Use these exact values:
 
@@ -177,7 +209,7 @@ The package owner must configure a trusted publisher once in [html-inbox package
 | Organization or user | `deveshsangwan` |
 | Repository | `html-inbox` |
 | Workflow filename | `publish.yml` |
-| Environment name | `npm` (protected, restricted to `main` for 0.7.x before 1.0) |
+| Environment name | `npm` (protected, restricted to the approved 0.7.x branch) |
 | Allowed actions | Enable direct `npm publish` |
 
 The workflow file must already exist on GitHub. New trusted-publisher configurations can allow staged publishing alone; this workflow uses direct publishing, so select its permission explicitly. See the [current npm trusted-publisher documentation](https://docs.npmjs.com/trusted-publishers/).
@@ -194,7 +226,7 @@ Complete the browser 2FA challenge. Inspect existing relationships first; preser
 
 Complete the first successful publish within two days of creating the connection. Otherwise npm marks it expired and disables editing; delete that expired connection, recreate it with the values above, and publish before the new deadline.
 
-For each release, merge the reviewed version change into the designated branch (currently `main`) and confirm that every Verify job passed on that exact merge commit. Until branch protection enforces this, the release owner checks the results manually. Confirm the exact-archive checks passed for both skills and runtimes. Switching 0.7.x publication to `release/0.7` requires the branch and environment controls in the [release policy](release-policy.md) and disables 0.7.x publication from `main`.
+For each release, merge the reviewed version change into the branch selected by the release policy and confirm that every Verify job passed on that exact merge commit. Until branch protection enforces this, the release owner checks the results manually. Confirm the exact-archive checks passed for both skills and runtimes. Switching 0.7.x publication to `release/0.7` requires the branch and environment controls in the [release policy](release-policy.md) and disables 0.7.x publication from `main`.
 
 Open Actions, choose **Publish npm release**, select **Run workflow** on the designated branch, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection.
 

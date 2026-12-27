@@ -108,27 +108,33 @@ export function workflowOutputs(plan, isDraft) {
   const preview = isDraft && plan.source && !plan.skills && plan.tests.length === 0;
 
   const focused = plan.tests.length > 0;
-  const matrix = [{ os: "windows-latest", node: 24, shard: "1/1" }];
-
-  for (const node of preview ? [24] : [20, 24]) {
-    if (focused) {
-      matrix.push({ os: "ubuntu-latest", node, shard: "1/1" });
-    } else {
-      // The two serial sync suites fit on one Linux runner. General tests
-      // run separately so their worker pool cannot compete with timers.
-      matrix.push({ os: "ubuntu-latest", node, shard: "1/2", secondShard: "2/2" });
-      matrix.push({ os: "ubuntu-latest", node, shard: "general" });
-    }
-  }
+  const matrix = [{ os: "windows-latest", node: "24.19.0", shard: "1/1" }];
 
   // Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
-  if (!preview) {
+  const platforms = preview
+    ? [["ubuntu-latest", "24.19.0"]]
+    : [["ubuntu-latest", 26], ["ubuntu-latest", "24.19.0"], ["macos-latest", 26]];
+
+  for (const [os, node] of platforms) {
     for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "general"]) {
-      matrix.push({ os: "macos-latest", node: 20, shard });
+      matrix.push({ os, node, shard });
     }
   }
 
-  return { ...plan, preview, matrix };
+  // Keep Node 20 coverage for users of the published 0.7.x skill fallback.
+  const skillsMatrix = [
+    { os: "ubuntu-latest", node: 20 },
+    { os: "ubuntu-latest", node: "24.19.0" },
+    { os: "ubuntu-latest", node: 26 },
+    { os: "windows-latest", node: "24.19.0" },
+  ];
+
+  // Share the native browser runner when both checks need macOS.
+  if (!plan.browser) {
+    skillsMatrix.push({ os: "macos-latest", node: 26 });
+  }
+
+  return { ...plan, preview, matrix, skillsMatrix };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

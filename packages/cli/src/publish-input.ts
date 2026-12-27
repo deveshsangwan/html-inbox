@@ -27,6 +27,7 @@ export interface LoadedPublishInput {
 export async function loadPublishInput(
   request: PublishRequest,
   env: NodeJS.ProcessEnv = process.env,
+  storageLimit?: { bytes: number; message: string },
 ): Promise<LoadedPublishInput> {
   const absolutePath = path.resolve(request.filePath);
   const extension = path.extname(absolutePath).toLowerCase();
@@ -35,7 +36,10 @@ export async function loadPublishInput(
     throw new Error("Published file must use .html or .htm");
   }
 
-  const maximumBytes = getMaxDocumentBytes(env);
+  const configured = getMaxDocumentBytes(env);
+  const limit = storageLimit && storageLimit.bytes < configured
+    ? storageLimit
+    : { bytes: configured, message: `Published file exceeds the limit of ${configured} bytes` };
   const sourceFileName = path.basename(absolutePath);
   const metadataValidation = validatePublishMetadata({
     title: request.title,
@@ -53,9 +57,7 @@ export async function loadPublishInput(
       throw new Error("Published path must be a file");
     }
 
-    originalBytes = await readBoundedFile(
-      file, maximumBytes, `Published file exceeds the limit of ${maximumBytes} bytes`,
-    );
+    originalBytes = await readBoundedFile(file, limit.bytes, limit.message, { isolated: true });
   } finally {
     await file.close();
   }

@@ -151,6 +151,32 @@ test("only documents that arrive after the first visit are marked new", { timeou
   assert.equal(await page.locator(".doc__new").count(), 0);
 });
 
+test("paged unread counts include new arrivals when all seen documents are on another page", { timeout: 60_000 }, async (t) => {
+  const { page, inboxUrl, documents } = await createBrowserFixture(t, "local", async (backend) => {
+    const documents = [];
+
+    for (let index = 0; index < 52; index += 1) {
+      documents.push(await publishBrowserDocument(backend, `Report ${index}`, "report.html", "<!doctype html><html><body>Report</body></html>"));
+    }
+
+    return documents;
+  });
+
+  await openLibrary(page, `${inboxUrl}?page=1`);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), readKey), null);
+  await page.evaluate(([key, id]) => localStorage.setItem(key, JSON.stringify([id])), [readKey, documents[0].id]);
+  await page.reload();
+
+  assert.equal(await page.locator("[data-unread-count]").textContent(), "50 new");
+  assert.equal(await page.locator(".doc[data-unread]").count(), 50);
+  await page.getByRole("button", { name: "Mark page as seen" }).click();
+  assert.equal(await page.locator(".doc[data-unread]").count(), 0);
+
+  await openLibrary(page, `${inboxUrl}?page=2`);
+  assert.equal(await page.locator("[data-unread-count]").textContent(), "1 new");
+  assert.equal(await page.locator(".doc[data-unread]").getAttribute("data-document-key"), documents[1].id);
+});
+
 test("marking all as seen moves focus to something the search still shows", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl } = await createBrowserFixture(t, "static", publishRepeatedReports);
   const search = page.getByRole("searchbox", { name: "Search documents" });
@@ -393,13 +419,91 @@ test("going back to a deleted document keeps the browser's own place", { timeout
   await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 5_000 });
 });
 
+// The browser may apply its saved offset at any point during load. Record even a
+// temporary takeover by the app instead of sampling a browser-dependent offset.
+async function trackScrollRestoration(page) {
+  await page.addInitScript(() => {
+    const { get, set } = Object.getOwnPropertyDescriptor(History.prototype, "scrollRestoration");
+    window.tookScrollControl = false;
+    Object.defineProperty(history, "scrollRestoration", {
+      get,
+      set(mode) {
+        if (mode === "manual") window.tookScrollControl = true;
+
+        set.call(this, mode);
+      },
+    });
+  });
+}
+
+test("a fresh list leaves scroll restoration to the browser when the opened row is gone", { timeout: 30_000 }, async (t) => {
+  let backend;
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+
+    return publishRepeatedReports(backend);
+  });
+  await trackScrollRestoration(page);
+  // Force a fresh listing on Back. The cached listing exercises a separate reload path below.
+  await page.route(inboxUrl, route => route.continue());
+  await openLibrary(page, inboxUrl);
+  const link = page.getByRole("link", { name: "Release notes", exact: true });
+  await link.click();
+  await page.locator(".filmstrip").waitFor();
+  await backend.deleteDocument(documents[2].id);
+
+  await page.goBack();
+  await page.locator(".document-list").waitFor();
+  assert.equal(await link.count(), 0);
+  assert.equal(await page.evaluate(() => window.tookScrollControl), false);
+});
+
+// Playwright turns the back/forward cache off, and its headless shell has none.
+const cachedChromium = {
+  launch: (options) => chromium.launch({ ...options, channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] }),
+};
+
+test("going back refreshes same-title filmstrip neighbors across a page boundary", { timeout: 60_000 }, async (t) => {
+  let backend;
+  const publish = () => publishBrowserDocument(backend, "Report", "report.html", "<!doctype html><html><body>Report</body></html>");
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+    const documents = [];
+
+    for (let index = 0; index < 51; index += 1) {
+      documents.push(await publish());
+    }
+
+    return documents;
+  }, { browserType: cachedChromium });
+
+  const search = "?page=2&q=Report";
+  const row = page.locator(".doc__title");
+  const previous = page.getByRole("link", { name: "Previous Report" });
+  await openLibrary(page, inboxUrl + search);
+  await row.click();
+  await previous.waitFor();
+  const previousPath = `/documents/${documents[1].id}`;
+  assert.equal(await previous.getAttribute("href"), previousPath + search);
+
+  // Reading this preview hardens file permissions and can change ctime during deletion.
+  await page.locator(`.filmstrip [data-preview-src="${previousPath}/preview"][data-loaded]`).waitFor({ state: "attached" });
+
+  // Page two still has the same single row. Only its off-page neighbors change.
+  await backend.deleteDocument(documents[1].id);
+  await publish();
+  await page.goBack({ waitUntil: "commit" });
+  await page.locator(`[data-neighbor="before"][data-key="${documents[2].id}"]:last-child`).waitFor({ state: "attached" });
+  assert.equal(await row.getAttribute("href"), `/documents/${documents[0].id}${search}`);
+
+  await row.click();
+  await previous.click();
+  await page.waitForURL(`${inboxUrl}documents/${documents[2].id}${search}`);
+});
+
 test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {
   let backend;
   const publish = (title) => publishBrowserDocument(backend, title, "page.html", "<!doctype html><html><body>Page</body></html>");
-  // Playwright turns the back/forward cache off, and its headless shell has none.
-  const browserType = {
-    launch: (options) => chromium.launch({ ...options, channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] }),
-  };
   const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
     backend = localBackend;
     const documents = [];
@@ -411,7 +515,8 @@ test("going back shows the library kept in memory until its documents change", {
     documents.push(await publish("Plan 3"));
 
     return documents;
-  }, { browserType });
+  }, { browserType: cachedChromium });
+  await trackScrollRestoration(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const title = (name) => page.getByRole("link", { name, exact: true });
   const backLink = page.getByRole("link", { name: "Back to inbox" });
@@ -497,9 +602,21 @@ test("going back shows the library kept in memory until its documents change", {
     await goBack();
     await title(arrival).waitFor();
     await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
+    assert.equal(await page.evaluate(() => window.tookScrollControl), true);
     const { y } = await olderPlan.boundingBox();
     assert.ok(Math.abs(y - openedAt) < 2, `The older Plan 3 returned to ${openedAt} after the reload, not ${y}`);
   }
+
+  // A cached list must drop a deleted row even if it was the anchor for this visit.
+  await openLibrary(page, inboxUrl);
+  await openFrom("Plan 6");
+  await backend.deleteDocument(documents[6].id);
+  await page.goBack({ waitUntil: "commit" });
+  await title("Plan 6").waitFor({ state: "detached" });
+  await title("Plan 7").waitFor();
+  await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
+  assert.equal(await title("Plan 6").count(), 0);
+  assert.equal(await page.evaluate(() => window.tookScrollControl), false);
 });
 
 test("previews keep the rendering mode of their document", { timeout: 30_000 }, async (t) => {

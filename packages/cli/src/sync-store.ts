@@ -5,8 +5,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { TextDecoder } from "node:util";
 import { readBoundedFile } from "./bounded-file";
-import { parseDocumentMetadata, type DocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
+import { parseDocumentMetadata, type DocumentMetadata, type OriginalDocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
 import { withDocumentReadView } from "./document-read-view";
+import { loadPublishInput, type PublishRequest } from "./publish-input";
 import { validateHtml } from "./html-validation";
 import { readInboxIdentity } from "./inbox-home";
 import { writeAtomicPrivateFileIfAbsent } from "./private-storage";
@@ -71,6 +72,20 @@ export interface InventoryReadiness {
 
 const activeAttempts = new Map<string, Set<{ routeId: string; revision: number; locallyInitiated: boolean; controller: AbortController }>>();
 
+// A parsed ledger contains only plain objects, arrays and primitives. No reference
+// returned to the scheduler may be able to change what a later tick observes.
+function freezeScheduleState(value: unknown): void {
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+
+  for (const child of Object.values(value)) {
+    freezeScheduleState(child);
+  }
+
+  Object.freeze(value);
+}
+
 /** One inbox, one mutation lock. HTTP push and pull must both use apply/applyStream. */
 export class ManagedSyncStore {
   readonly counters = createStorageCounters();
@@ -80,6 +95,7 @@ export class ManagedSyncStore {
   private readonly directory: string;
   private readonly lockDeadlineMs: number;
   private recovered = false;
+  #scheduleCut?: { bytes: Buffer; ledger: SyncLedger };
 
   constructor(home: string, options: ManagedStoreOptions = {}) {
     if (!path.isAbsolute(home) || path.resolve(home) !== home || home.includes("\0")) {
@@ -151,9 +167,42 @@ export class ManagedSyncStore {
     });
   }
 
-  async snapshot(): Promise<SyncLedger> {
-    const { ledger } = await this.readSnapshot(async () => ({ ledger: await this.readLedger() }));
-    return ledger;
+  /** Scheduling observations may be frozen and shared. Ordinary snapshots remain independent. */
+  async snapshot(purpose?: "schedule"): Promise<SyncLedger> {
+    if (purpose !== "schedule") {
+      const { ledger } = await this.readSnapshot(async () => ({ ledger: await this.readLedger() }));
+      return ledger;
+    }
+
+    // Scheduling is serialized. Recheck the actual bytes and all external ownership
+    // and lifecycle state on every tick, even after a successful observation.
+    const previous = this.#scheduleCut;
+    this.#scheduleCut = undefined;
+    const cut = await this.readSnapshot(async () => {
+      const bytes = await readManagedLedgerBytes(this.ledgerPath());
+
+      if (previous?.bytes.equals(bytes)) {
+        return previous;
+      }
+
+      return { bytes, ledger: this.parseVerifiedLedger(bytes) };
+    });
+
+    // Keep at most one observation per worker. Larger ledgers still validate
+    // normally without pinning their bytes and object graph between ticks.
+    if (cut.bytes.length <= 2 * 1024 * 1024) {
+      if (cut !== previous) {
+        freezeScheduleState(cut.ledger);
+      }
+
+      this.#scheduleCut = cut;
+    }
+
+    return cut.ledger;
+  }
+
+  clearScheduleSnapshot(): void {
+    this.#scheduleCut = undefined;
   }
 
   async withReadView<T>(
@@ -216,12 +265,38 @@ export class ManagedSyncStore {
     return (await this.publishWithIntent(input, undefined, documentId)).metadata;
   }
 
+  /** Only this closure can commit the exact file snapshot validated by the loader. */
+  async prepareFilePublication({ filePath, title, type, target }: PublishRequest) {
+    const explicitTarget = target === undefined || target === null ? target : parseSyncTarget(target);
+    const { input, warnings } = await loadPublishInput({ filePath, title, type }, process.env, {
+      bytes: SYNC_LIMITS.htmlBytes, message: "HTML body exceeds 10 MiB",
+    });
+
+    let pending: PublishInput | undefined = input;
+    const publish = async () => {
+      if (!pending) {
+        throw new Error("Prepared publication already consumed");
+      }
+
+      const owned = pending;
+      pending = undefined;
+
+      return this.#commitPublication(owned.originalBytes, publicationMetadata(owned, randomUUID()), explicitTarget);
+    };
+
+    return { warnings, publish };
+  }
+
   async publishWithIntent(input: PublishInput, targetOverride?: SyncTarget | null, documentId: string = randomUUID()) {
     const explicitTarget = targetOverride === undefined || targetOverride === null ? targetOverride : parseSyncTarget(targetOverride);
     const bytes = Buffer.from(input.originalBytes);
-    const metadata = parseOriginalMetadata({ schemaVersion: 1, id: documentId, title: input.title, type: input.type,
-      createdAt: new Date().toISOString(), sourceFileName: input.sourceFileName });
+    const metadata = publicationMetadata(input, documentId);
     validateBody(bytes);
+
+    return this.#commitPublication(bytes, metadata, explicitTarget);
+  }
+
+  async #commitPublication(bytes: Buffer, metadata: OriginalDocumentMetadata, explicitTarget: SyncTarget | null | undefined) {
     const bodyHash = this.hashBody(bytes);
 
     return this.mutate(async (ledger) => {
@@ -735,6 +810,27 @@ export class ManagedSyncStore {
   }
 
   async inventory(authorization: unknown): Promise<{ generation: number; states: OriginState[]; scope: OriginGrant[] }> {
+    const states: OriginState[] = [];
+    const cut = await this.visitInventory(authorization, record => states.push(toOriginState(record)));
+
+    states.sort((a, b) => canonicalKey(a.originInboxId, a.originDocumentId) < canonicalKey(b.originInboxId, b.originDocumentId) ? -1 : 1);
+    return { generation: cut.generation, states, scope: cut.scope };
+  }
+
+  async pendingOffer(authorization: unknown, key: string, fingerprint: string): Promise<OriginState | null> {
+    let selected: OriginState | null = null;
+    await this.visitInventory(authorization, record => {
+      if (stateFingerprint(record) === fingerprint) {
+        selected = toOriginState(record);
+      }
+    }, key);
+
+    return selected;
+  }
+
+  // Even a single requested descriptor must fail on an unrelated history gap.
+  // Use the current locked ledger's canonical index and never retain it across offers.
+  private async visitInventory(authorization: unknown, visit: (record: ManagedRecord) => void, onlyKey?: string) {
     const auth = parseAuthorization(authorization);
     return this.mutate(async (ledger) => {
       const route = this.authorizeRoute(ledger, auth, "outbound");
@@ -743,24 +839,27 @@ export class ManagedSyncStore {
         throw new Error("Complete inventory is unavailable during migration, quarantine, or reconnection");
       }
 
-      const states: OriginState[] = [];
       for (const grant of route.allowedOrigins) {
         if (grant.inboxId !== ledger.inboxId && !hasTrustedOriginHistory(ledger, grant.inboxId, grant.historyEpoch)) {
           throw new IncompleteSyncHistoryError("Complete inventory lacks trusted origin history, including empty scopes");
         }
       }
 
+      const selected = onlyKey === undefined ? undefined : ledger.records[onlyKey];
       for (const record of Object.values(ledger.records)) {
-        const grant = route.allowedOrigins.find((grant) => grant.inboxId === record.originInboxId && grant.historyEpoch === record.historyEpoch);
-        if (grant && canForwardRecord(ledger, route, record, true)) {
-          states.push(toOriginState(record));
-        } else if (grant) {
+        const inScope = route.allowedOrigins.some(grant => grant.inboxId === record.originInboxId && grant.historyEpoch === record.historyEpoch);
+        if (!inScope) continue;
+
+        if (!canForwardRecord(ledger, route, record, true)) {
           throw new IncompleteSyncHistoryError("Complete inventory has a detached or unverified origin-history gap");
+        }
+
+        if (onlyKey === undefined || record === selected) {
+          visit(record);
         }
       }
 
-      states.sort((a, b) => canonicalKey(a.originInboxId, a.originDocumentId) < canonicalKey(b.originInboxId, b.originDocumentId) ? -1 : 1);
-      return { generation: ledger.generation, states, scope: route.allowedOrigins };
+      return { generation: ledger.generation, scope: route.allowedOrigins };
     });
   }
 
@@ -1175,7 +1274,11 @@ export class ManagedSyncStore {
     return record && isVisible(record) && await this.bodyAvailable(record) ? readerMetadata(record, ledger.inboxId) : null;
   }
 
-  async getDocument(localId: string, maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<StoredDocument | null> {
+  async getDocument(localId: string): Promise<StoredDocument | null> {
+    return this.getDocumentWithLimit(localId, SYNC_LIMITS.htmlBytes);
+  }
+
+  async getDocumentWithLimit(localId: string, maximumDocumentBytes: number): Promise<StoredDocument | null> {
     parseSafeId(localId);
     const ledger = await this.snapshot();
     const record = Object.values(ledger.records).find((record) => record.localId === localId);
@@ -1991,6 +2094,11 @@ function parseReceiptPage(values: unknown[]): DurableReceipt[] {
 
 function isVisible(record: ManagedRecord): boolean {
   return record.state === "live" && !record.suppressed;
+}
+
+function publicationMetadata(input: PublishInput, documentId: string) {
+  return parseOriginalMetadata({ schemaVersion: 1, id: documentId, title: input.title, type: input.type,
+    createdAt: new Date().toISOString(), sourceFileName: input.sourceFileName });
 }
 
 function validateBody(bytes: Buffer): void {

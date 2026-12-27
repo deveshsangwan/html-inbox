@@ -28,7 +28,6 @@ export interface SyncFixtureFault {
 
 export interface SyncFixtureProxyConfig {
   host: "127.0.0.1" | "::1";
-  profile: "lan" | "tailscale";
   upstreamUrl: string;
   upstreamCaPath: string;
   keyPath: string;
@@ -59,7 +58,7 @@ export interface SyncFixtureProxyStats {
 
 type RequestMetadata = { requestId: number; route: string };
 type ProxyEventPayload =
-  | { type: "ready"; url: string; pid: number; profile: "lan" | "tailscale" }
+  | { type: "ready"; url: string; pid: number }
   | ({ type: "request-start"; method: string } & RequestMetadata)
   | ({ type: "request-end"; requestBytes: number } & RequestMetadata)
   | ({ type: "upstream-response"; statusCode: number } & RequestMetadata)
@@ -121,7 +120,6 @@ export function loopbackHttpsOrigin(value: unknown): string {
 
 export function parseSyncFixtureProxyConfig(value: unknown): SyncFixtureProxyConfig {
   if (!isRecord(value) || (value.host !== "127.0.0.1" && value.host !== "::1")
-    || (value.profile !== "lan" && value.profile !== "tailscale")
     || !Array.isArray(value.routes) || value.routes.length > 128
     || !Array.isArray(value.faults) || value.faults.length > 128) {
     throw new Error("Invalid fixture proxy configuration");
@@ -175,7 +173,7 @@ export function parseSyncFixtureProxyConfig(value: unknown): SyncFixtureProxyCon
   }
 
   return {
-    host: value.host === "::1" ? "::1" : "127.0.0.1", profile: value.profile,
+    host: value.host === "::1" ? "::1" : "127.0.0.1",
     upstreamUrl: loopbackHttpsOrigin(value.upstreamUrl), upstreamCaPath: filePath(value.upstreamCaPath),
     keyPath: filePath(value.keyPath), certPath: filePath(value.certPath), routes, faults,
     requestTimeoutMs: integer(value.requestTimeoutMs, 60_000),
@@ -446,7 +444,7 @@ async function runProxy(config: SyncFixtureProxyConfig) {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Fixture listener has no TCP address");
 
-  emit({ type: "ready", pid: process.pid, profile: config.profile,
+  emit({ type: "ready", pid: process.pid,
     url: `https://${config.host === "::1" ? "[::1]" : config.host}:${address.port}` });
 }
 

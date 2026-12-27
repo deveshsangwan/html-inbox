@@ -19,19 +19,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 24]
+        include:
+          - node: 24
+            runtime: 24.19.0
+          - node: 26
+            runtime: 26
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 24
+          node-version: 24.19.0
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm build && pnpm --filter html-inbox bundle
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: ${{ matrix.node }}
+          node-version: ${{ matrix.runtime }}
       - name: Test benchmark helpers on the measured runtime
         run: node --test scripts/bench/*.test.cjs
       - name: Test resource collection and report verification

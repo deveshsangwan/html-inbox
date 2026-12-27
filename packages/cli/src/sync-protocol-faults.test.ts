@@ -9,7 +9,7 @@ import platformTest, { mock, type TestContext } from "node:test";
 import { SyncClient } from "./sync-client";
 import { createSyncHttpsCredentials, type SyncHttpsCredentials } from "./sync-https-fixtures";
 import { outboxKey, parseLedger } from "./sync-ledger";
-import { canonicalKey, parseObject, signOriginState, stateFingerprint, SYNC_DEFAULTS, type OriginGrant, type SyncRoute } from "./sync-model";
+import { canonicalKey, parseObject, signOriginState, stateFingerprint, type OriginGrant, type SyncRoute } from "./sync-model";
 import { startProtocolFaultChild } from "./sync-protocol-fault-child";
 import { assertLoopbackClosed, startSyncApplication } from "./sync-protocol-fixture";
 import { reconcileSyncRoutes, routeAuthorization, type ReconcileOptions } from "./sync-reconciliation";
@@ -50,7 +50,7 @@ async function connect(source: Inbox, receiver: Inbox, sourceUrl: string, receiv
 
 type FixtureContext = Pick<TestContext, "after" | "diagnostic">;
 
-async function application(t: FixtureContext, fixture: Inbox, tls: SyncHttpsCredentials, token: string, requestMs = 3000) {
+async function application(t: FixtureContext, fixture: Inbox, tls: SyncHttpsCredentials, token: string, requestMs?: number) {
   return startSyncApplication(t, { home: fixture.home, peerId: fixture.peerId, token, ...tls.trusted, requestMs });
 }
 
@@ -93,8 +93,10 @@ async function pair(t: TestContext, options: { proxy?: boolean; sourceListener?:
     caPath: tls.caPath, ...tls.trusted }) : undefined;
   const routes = await connect(source, receiver, sourceServer?.url ?? "https://127.0.0.1:1", proxy?.url ?? receiverServer.url);
   const credentials = () => ({ token, ca });
+
+  // Use the normal request budget. These cases must reach the injected fault before the client gives up.
   const run = (fixture = source, route = routes.outbound, settings: Partial<ReconcileOptions> = {}) =>
-    reconcileSyncRoutes({ store: fixture.store, peerId: fixture.peerId, credentials, routeIds: [route.id], requestMs: 1500, deadlineMs: 8000, ...settings });
+    reconcileSyncRoutes({ store: fixture.store, peerId: fixture.peerId, credentials, routeIds: [route.id], deadlineMs: 8000, ...settings });
 
   return { root, context, tls, token, ca, source, receiver, sourceServer, receiverServer, proxy, credentials, run, ...routes };
 }
@@ -278,13 +280,27 @@ test("malformed JSON, UTF-8, headers, URL and declared lengths cannot install or
   assert.equal(Object.keys((await f.receiver.store.snapshot()).receipts).length, 0);
 });
 
-for (const kind of ["accepted", "redirect", "compressed", "json", "utf8", "extra", "oversized", "headers", "length"]) {
+const identityFailures = {
+  accepted: "invalid-response-envelope",
+  redirect: "invalid-response-envelope",
+  compressed: "invalid-response-envelope",
+  json: "local-validation-or-storage-failed",
+  utf8: "local-validation-or-storage-failed",
+  extra: "local-validation-or-storage-failed",
+  oversized: "response-limit",
+  headers: "verified-transport-failed",
+  length: "response-truncated",
+};
+
+for (const [kind, expectedFailure] of Object.entries(identityFailures)) {
   test(`actual client rejects ${kind} identity response and leaves recoverable work`, { timeout: 20_000 }, async (t) => {
     const f = await pair(t, { proxy: true });
     assert.ok(f.proxy);
     await f.source.store.publish(input, "malformed-response");
     await f.proxy.command({ type: "arm", pathname: "/sync/v1/identity", method: "POST", kind });
-    const result = await f.run(f.source, f.outbound, { requestMs: 500 });
+
+    const result = await f.run();
+    assert.equal(result.routes[0].lastError, expectedFailure, JSON.stringify(result));
     assert.notEqual(result.routes[0].status, "confirmed", JSON.stringify(result));
     assert.equal(result.routes[0].historyReady, false);
     assert.equal((await f.source.store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, "malformed-response")).isCommitted, false);
@@ -293,25 +309,9 @@ for (const kind of ["accepted", "redirect", "compressed", "json", "utf8", "extra
     assert.equal(Object.keys(ledger.receipts).length, 0);
     assert.equal(Object.keys((await f.receiver.store.snapshot()).records).length, 0);
     const { network } = await serverStatus(f.receiverServer);
-    try {
-      assert.equal(network.requests, 1, "expected exactly one receiver request for the identity exchange");
-    } catch (error) {
-      // A proxy hit can precede forwarding. Neither count proves a response was delivered.
-      const { status, historyReady, lastError } = result.routes[0];
-      const knownErrors = ["local-acquisition-deadline", "request-deadline", "request-aborted", "verified-transport-failed",
-        "tls-verification-failed", "response-truncated", "invalid-response-envelope", "invalid-response-bytes", "response-limit",
-        "local-validation-or-storage-failed", "unauthorized"];
-      const { requests, requestBytes, responseBytes } = result.counters;
-      try {
-        t.diagnostic(JSON.stringify({ kind, status, historyReady, lastError: lastError === null || knownErrors.includes(lastError) ? lastError : "unknown",
-          requests, requestBytes, responseBytes, receiverRequests: typeof network.requests === "number" ? network.requests : null,
-          bufferedFaults: f.proxy.messages.filter(message => message.type === "fault").length }));
-      } finally {
-        throw error;
-      }
-    }
-
+    assert.equal(network.requests, 1, "expected exactly one receiver request for the identity exchange");
     await faultProof(f.proxy);
+
     await f.source.store.retry(routeAuthorization(f.outbound));
     assert.equal((await f.run()).routes[0].status, "confirmed");
     assert.equal((await f.receiver.store.listDocuments()).length, 1);
@@ -329,8 +329,7 @@ for (const fault of [
     assert.ok(f.proxy);
     await f.source.store.publish(input, "custody-proof");
     await f.proxy.command({ type: "arm", pathname: `/sync/v1/${fault.endpoint}`, method: fault.method, kind: fault.kind });
-    // The injected response tests receipt validation, independently of a short request deadline.
-    const result = await f.run(f.source, f.outbound, { requestMs: SYNC_DEFAULTS.attemptMs });
+    const result = await f.run();
     assert.notEqual(result.routes[0].status, "confirmed", JSON.stringify(result));
     assert.equal((await f.source.store.deliveryStatus(f.outbound.id, f.outbound.sourceInboxId, "custody-proof")).isCommitted, false);
     assert.equal(Object.keys((await f.source.store.snapshot()).receipts).length, 0);
@@ -338,8 +337,9 @@ for (const fault of [
     assert.equal(Object.keys(receiver.receipts).length, fault.hasRemoteCommit ? 1 : 0);
     assert.equal(Object.keys(receiver.records).length, fault.hasRemoteCommit ? 1 : 0);
     await faultProof(f.proxy);
+
     await f.source.store.retry(routeAuthorization(f.outbound));
-    const recovered = await f.run(f.source, f.outbound, { requestMs: SYNC_DEFAULTS.attemptMs });
+    const recovered = await f.run();
     assert.equal(recovered.routes[0].status, "confirmed", JSON.stringify(recovered));
     assert.equal(recovered.routes[0].transferred, fault.hasRemoteCommit ? 0 : 1);
     const after = await f.receiver.store.snapshot();
@@ -468,7 +468,7 @@ for (const damage of ["missing", "truncated", "nonregular"]) {
 
     const before = await serverStatus(f.receiverServer);
     await f.proxy.command({ type: "arm", pathname: "/sync/v1/offer", method: "POST", kind: "pause" });
-    const sending = f.run(f.source, f.outbound, { requestMs: 2500 });
+    const sending = f.run();
     const observed = Promise.allSettled([sending]);
     try {
       await f.proxy.waitFor("paused");
@@ -652,11 +652,19 @@ test("abort while authenticated offer is pending prevents new starts while retai
   await f.proxy.command({ type: "arm", pathname: "/sync/v1/offer", method: "POST", kind: "pause" });
   const controller = new AbortController();
   const sending = f.run(f.source, f.outbound, { signal: controller.signal });
-  const observed = Promise.allSettled([sending]);
-  await f.proxy.waitFor("paused");
-  controller.abort();
+
+  try {
+    const first = await Promise.race([
+      f.proxy.waitFor("paused").then(() => "paused"),
+      sending.then(result => result.routes[0].status),
+    ]);
+    assert.equal(first, "paused", "the sender must reach the authenticated offer before finishing");
+  } finally {
+    controller.abort();
+    await Promise.allSettled([sending]);
+  }
+
   assert.equal((await sending).routes[0].status, "aborted");
-  await observed;
   const before = parseObject((await f.proxy.command({ type: "status" })).starts, "proxy starts");
   let resolutions = 0;
   for (let pass = 0; pass < 5; pass += 1) {

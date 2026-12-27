@@ -149,8 +149,9 @@
         </details>
         <h1>Work on HTML Inbox</h1>
         <p class="docs-lead">
-          Use Node.js 24 for the source workspace and its release tooling. The
-          published CLI continues to support Node.js 20 or newer.
+          Use Node.js 24.19.0 with bundled Corepack for this checkout. The 1.0.0
+          candidate requires at least this runtime. The published 0.7 CLI
+          continues to support Node.js 20 or newer.
         </p>
         <p>
           Live UI deletion is available in running 0.5.x, 0.6.x and 0.7.x readers.
@@ -162,6 +163,12 @@
         </p>
 
         <h2 id="source-checkout">Set up a source checkout</h2>
+        <p>
+          To try the 1.0.0 candidate, select its revision in your checkout
+          before installing dependencies. To test a local archive instead, run
+          <code>npm exec --offline --yes --package=./html-inbox-1.0.0.tgz -- html-inbox --version</code>
+          in the directory containing it. Your global command stays unchanged.
+        </p>
         <div class="docs-code">
           <pre
             role="region"

@@ -1,0 +1,26 @@
+name: Set up Node for Verify
+description: Allow one more attempt to provision the same runtime before starting tests.
+inputs:
+  node-version:
+    description: Node.js version or major release line
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: setup
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      continue-on-error: true
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # A runner lost DNS for both GitHub and nodejs.org while installing Node 20.
+    - if: steps.setup.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::warning::Node setup failed. Retrying runtime setup once in 10 seconds."
+        sleep 10
+
+    - if: steps.setup.outcome == 'failure'
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}

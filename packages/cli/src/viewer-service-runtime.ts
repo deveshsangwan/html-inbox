@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, chown, lstat, mkdir, open, realpath, type FileHandle } from "node:fs/promises";
 import { userInfo } from "node:os";
 import path from "node:path";
+import { getMaxDocumentBytes } from "./publish-input";
 import { CommandRunner, NodeCommandRunner } from "./command-runner";
 import { ViewerServiceDefinition } from "./viewer-service-definition";
 import { resolveViewerNetworkConfig } from "./viewer-network";
@@ -115,6 +116,10 @@ export async function prepareDefinition(options: ViewerServiceOptions, runtime: 
   };
   if (platform === "darwin") {
     environment.HTML_INBOX_VIEWER_SERVICE_LOG = "1";
+  }
+
+  if (runtime.environment.HTML_INBOX_MAX_BYTES !== undefined) {
+    environment.HTML_INBOX_MAX_BYTES = String(getMaxDocumentBytes(runtime.environment));
   }
 
   for (const key of ["NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]) {

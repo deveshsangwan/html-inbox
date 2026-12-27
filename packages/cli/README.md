@@ -14,7 +14,7 @@ HTML Inbox is a searchable local library for HTML reports, dashboards and plans 
 
 ## Try it
 
-Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/examples/report.html) as `report.html`. With Node.js 20 or newer and npm, run this command in the same folder.
+Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/examples/report.html) as `report.html`. For the published 0.7 CLI, use Node.js 20 or newer and npm in the same folder.
 
 ```sh
 npx html-inbox@0.7 publish ./report.html --title "SvelteKit migration report" --type report
@@ -72,7 +72,7 @@ Later, ask “Find my Release review in HTML Inbox.” See [how to save and reop
 
 A skill supplies agent instructions; this npm package supplies the executable. The installers are independent. Adding a skill does not install a global CLI, and installing the CLI does not add a skill.
 
-On first use, the skill reuses a working, stable `html-inbox` 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x executable or uses its tested, version-pinned npm fallback for the operation. The tested fallback is the published `npx --yes html-inbox@0.7.1`; it includes named selection, the picker, hubs, reader copying, live-reader deletion and managed sync on Linux and macOS. The [CLI resolution reference](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and pin. It preserves your inbox selection, catalog, port, saved viewer exposure, and Tailscale executable override. It checks actual command support before using newer features and reports unavailable capabilities without changing your destination or upgrading the pin. The HTML Inbox runtime requires Node.js 20 or newer. The fallback needs npm and registry access or a cached package.
+The skills paired with the 1.0 candidate accept a working, stable installed CLI from 0.2.x through 0.7.x on Node.js 20 or newer, or 1.0.x on Node.js 24.19.0 or newer. Update your skills before testing 1.0. If the installed CLI fails its version check or reports an unsupported version, the skill stops. Only a missing executable selects the published fallback `npx --yes html-inbox@0.7.1`, which needs npm and registry access or a cached package. The [CLI resolution reference](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and pin. The skill keeps the selected command and inbox for the operation and checks feature support before running newer commands.
 
 `-g` installs for your user across projects. Omit it for the current project. Choose an agent interactively or add `--agent codex` or `--agent claude-code`:
 
@@ -91,18 +91,20 @@ The main skill handles the live viewer, LAN, Tailscale, and boot services. The r
 
 ## Install the CLI for terminal use
 
-Node.js 20 or newer is required. Install once for regular use:
+The published 0.7 line (currently 0.7.3) requires Node.js 20 or newer. Install it globally with npm.
 
 ```sh
-npm install --global html-inbox
+npm install --global html-inbox@0.7
 html-inbox --help
 ```
 
 Or run it without a global install:
 
 ```sh
-npx html-inbox --help
+npx html-inbox@0.7 --help
 ```
+
+**Testing the 1.0.0 candidate** requires Node.js 24.19.0 or newer. With a locally built archive, run `npm exec --offline --yes --package=./html-inbox-1.0.0.tgz -- html-inbox --version` from the archive directory. This exercises the candidate without replacing your global CLI. The public installation instructions above stay on 0.7.
 
 You can add a skill later with the commands above. Read the [documentation website](https://deveshsangwan.github.io/html-inbox/docs/) for installation, publishing, self-hosting, static sharing, command reference, and troubleshooting. Source and maintainer guides are in the [project repository](https://github.com/deveshsangwan/html-inbox#readme).
 
@@ -134,9 +136,9 @@ Use the old executable to stop all verified viewers, hubs and independent sync w
 
 If ownership checks fail, publishing and signing stay blocked. Preserve the inbox and follow the [ownership recovery guide](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/ownership-recovery.md). Never bypass the checks. Quarantine does not restore the old identity or re-enable publishing.
 
-Read the [changelog](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md) or go straight to the upgrade notes for [0.7.3](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-073), [0.7.2](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-072), [0.7.1](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-071), [0.7.0](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-070) and [0.6.2](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-062).
+Read the [changelog](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md) or go straight to the upgrade notes for [0.7.4](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-074), [0.7.3](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-073), [0.7.2](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-072), [0.7.1](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-071), [0.7.0](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-070) and [0.6.2](https://github.com/deveshsangwan/html-inbox/blob/main/CHANGELOG.md#upgrade-to-062).
 
-HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
+HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The 1.0 candidate checks for Node.js 24.19.0 or newer before opening a library. See the [release policy and remaining activation gates](https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md).
 
 Version 0.6.0 adds opt-in managed synchronization on POSIX systems, with independent workers and explicit route, credential and TLS configuration. Ordinary unenrolled libraries remain supported on Windows. Read the [0.6.0 migration and rollback limits](https://github.com/deveshsangwan/html-inbox/blob/main/docs/named-inboxes.md#upgrade-to-060) before enrollment. Version 0.5.0 introduced live-reader deletion, 0.4.0 reader copying, and 0.3.0 named libraries and local hubs. Check the executable's `--help` and the running reader for actual capabilities. Updating a skill does not update the CLI or a running viewer.
 
@@ -148,11 +150,11 @@ Versions 0.2.x through 0.7.x share private control protocol 3. Compatible runnin
 
 For the 0.3 upgrade, add `--json` to viewer status/stop and service commands used by automation. Once catalog entries exist, bind unbound jobs with `--inbox`, absolute `--home`, `HTML_INBOX_NAME` / `HTML_INBOX_HOME`, or a deliberate default. With no entries, legacy home selection remains. The [named-inbox migration guide](https://github.com/deveshsangwan/html-inbox/blob/main/docs/named-inboxes.md#upgrade-from-02x) covers the change.
 
-Before changing CLI versions, stop an older viewer with the executable that started it. The new CLI refuses unverified older process records. Confirm the viewer has stopped before installing the new version:
+Before changing CLI versions, stop an older viewer with the executable that started it. The new CLI refuses unverified older process records. Confirm the viewer has stopped before installing the new version. For a global update within 0.7, run these commands.
 
 ```sh
 html-inbox viewer stop
-npm install --global html-inbox@latest
+npm install --global html-inbox@0.7
 html-inbox --version
 html-inbox viewer
 ```

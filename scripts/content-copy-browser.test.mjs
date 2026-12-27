@@ -257,6 +257,93 @@ for (const mode of ["local", "static"]) {
     assert.equal(copyRequests.length, 2, "Reopening prepares fresh content");
   });
 
+  test(`${mode} contains modal focus, restores Escape focus and keeps frame state at narrow widths`, { timeout: 30_000 }, async (t) => {
+    const { page } = await createCopyFixture(t, mode);
+    const documentFrame = page.locator("[data-document-frame]");
+    const frame = page.frameLocator("[data-document-frame]");
+    const originalFrame = await documentFrame.elementHandle();
+    const originalSrc = await documentFrame.getAttribute("src");
+    await frame.getByRole("button", { name: "Increment runtime" }).click();
+    await frame.locator("body").evaluate(() => scrollTo(0, 350));
+    const originalScroll = await frame.locator("body").evaluate(() => scrollY);
+
+    for (const theme of ["light", "dark"]) {
+      await page.getByLabel("Viewer options", { exact: true }).click();
+      await page.getByText(theme === "light" ? "Light" : "Dark", { exact: true }).click();
+      await page.getByLabel("Viewer options", { exact: true }).click();
+      await page.setViewportSize({ width: 320, height: 568 });
+      await openCopy(page);
+      assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+      assert.equal(await page.locator("[data-copy-status]").getAttribute("role"), "status");
+      assert.equal(await page.locator("[data-copy-status]").getAttribute("aria-live"), "polite");
+      await page.keyboard.press("Shift+Tab");
+      // Native modal navigation can visit browser chrome, but must skip background controls.
+      assert.equal(await page.evaluate(() => document.activeElement === document.body || document.querySelector("dialog").contains(document.activeElement)), true);
+      await page.keyboard.press("Tab");
+      assert.equal(await page.locator("[data-copy-close]").evaluate((element) => element === document.activeElement), true);
+
+      for (const fontSize of ["100%", "200%"]) {
+        await page.evaluate((fontSize) => { document.documentElement.style.fontSize = fontSize; }, fontSize);
+        const layout = await page.locator("dialog[open]").evaluate((dialog) => {
+          const bounds = dialog.getBoundingClientRect();
+
+          return {
+            left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
+            width: innerWidth, height: innerHeight, outerWidth: document.documentElement.scrollWidth,
+            outerHeight: document.documentElement.scrollHeight, internalWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth,
+            controls: [...dialog.querySelectorAll("button, select")].filter((element) => element.checkVisibility()).map((element) => {
+              const rect = element.getBoundingClientRect();
+
+              return { width: rect.width, height: rect.height, left: rect.left, right: rect.right };
+            }),
+          };
+        });
+        assert(layout.left >= 0 && layout.right <= layout.width, JSON.stringify(layout));
+        assert(layout.top >= 0 && layout.bottom <= layout.height, JSON.stringify(layout));
+        assert(layout.outerWidth <= layout.width && layout.outerHeight <= layout.height, JSON.stringify(layout));
+        assert(layout.internalWidth <= layout.clientWidth, JSON.stringify(layout));
+        assert(layout.controls.every((control) => control.width >= 44 && control.height >= 44 && control.left >= 0 && control.right <= layout.width), JSON.stringify(layout));
+      }
+
+      await page.evaluate(() => { document.documentElement.style.fontSize = "100%"; });
+      await page.locator("[data-copy-preview]").focus();
+      await page.keyboard.press("Escape");
+      await page.locator("[data-copy-dialog]:not([open])").waitFor({ state: "attached" });
+      assert.equal(await page.getByLabel("Viewer options", { exact: true }).evaluate((element) => element === document.activeElement), true);
+      assert.equal(await documentFrame.evaluate((element, original) => element === original, originalFrame), true);
+      assert.equal(await documentFrame.getAttribute("src"), originalSrc);
+      assert.equal(await documentFrame.getAttribute("sandbox"), "allow-scripts");
+      assert.equal(await frame.locator("#counter").textContent(), "1");
+      assert.equal(await frame.locator("body").evaluate(() => scrollY), originalScroll);
+      await frame.locator(`html[data-bridge-theme="${theme}"]`).waitFor();
+    }
+
+    await page.getByRole("button", { name: "Hide frame", exact: true }).click();
+    await page.getByRole("button", { name: "Show frame", exact: true }).click();
+    assert.equal(await documentFrame.evaluate((element, original) => element === original, originalFrame), true);
+    assert.equal(await frame.locator("#counter").textContent(), "1");
+    assert.equal(await frame.locator("body").evaluate(() => scrollY), originalScroll);
+    await frame.locator("body").evaluate(() => {
+      window.nativeCopyEvents = 0;
+      document.addEventListener("copy", () => { window.nativeCopyEvents += 1; });
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector("pre"));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      document.body.focus();
+    });
+    await documentFrame.focus();
+    await page.keyboard.press("ControlOrMeta+c");
+    assert.equal(await frame.locator("body").evaluate(() => window.nativeCopyEvents), 1);
+    assert.deepEqual(await writes(page), []);
+  });
+}
+
+// These client interactions use the same script in both shells. The tests above
+// exercise actual content delivery and focus in each shell.
+{
+  const mode = "local";
+
   test(`${mode} keeps text selectable when clipboard access is missing or rejected`, { timeout: 30_000 }, async (t) => {
     const { page } = await createCopyFixture(t, mode);
     await openCopy(page);
@@ -428,89 +515,6 @@ for (const mode of ["local", "static"]) {
     assert.deepEqual(await writes(page), [" \t\n"]);
   });
 
-  test(`${mode} contains modal focus, restores Escape focus and keeps frame state at narrow widths`, { timeout: 30_000 }, async (t) => {
-    const { page } = await createCopyFixture(t, mode);
-    const documentFrame = page.locator("[data-document-frame]");
-    const frame = page.frameLocator("[data-document-frame]");
-    const originalFrame = await documentFrame.elementHandle();
-    const originalSrc = await documentFrame.getAttribute("src");
-    await frame.getByRole("button", { name: "Increment runtime" }).click();
-    await frame.locator("body").evaluate(() => scrollTo(0, 350));
-    const originalScroll = await frame.locator("body").evaluate(() => scrollY);
-
-    for (const theme of ["light", "dark"]) {
-      await page.getByLabel("Viewer options", { exact: true }).click();
-      await page.getByText(theme === "light" ? "Light" : "Dark", { exact: true }).click();
-      await page.getByLabel("Viewer options", { exact: true }).click();
-      await page.setViewportSize({ width: 320, height: 568 });
-      await openCopy(page);
-      assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-      assert.equal(await page.locator("[data-copy-status]").getAttribute("role"), "status");
-      assert.equal(await page.locator("[data-copy-status]").getAttribute("aria-live"), "polite");
-      await page.keyboard.press("Shift+Tab");
-      // Native modal navigation can visit browser chrome, but must skip background controls.
-      assert.equal(await page.evaluate(() => document.activeElement === document.body || document.querySelector("dialog").contains(document.activeElement)), true);
-      await page.keyboard.press("Tab");
-      assert.equal(await page.locator("[data-copy-close]").evaluate((element) => element === document.activeElement), true);
-
-      for (const fontSize of ["100%", "200%"]) {
-        await page.evaluate((fontSize) => { document.documentElement.style.fontSize = fontSize; }, fontSize);
-        const layout = await page.locator("dialog[open]").evaluate((dialog) => {
-          const bounds = dialog.getBoundingClientRect();
-
-          return {
-            left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
-            width: innerWidth, height: innerHeight, outerWidth: document.documentElement.scrollWidth,
-            outerHeight: document.documentElement.scrollHeight, internalWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth,
-            controls: [...dialog.querySelectorAll("button, select")].filter((element) => element.checkVisibility()).map((element) => {
-              const rect = element.getBoundingClientRect();
-
-              return { width: rect.width, height: rect.height, left: rect.left, right: rect.right };
-            }),
-          };
-        });
-        assert(layout.left >= 0 && layout.right <= layout.width, JSON.stringify(layout));
-        assert(layout.top >= 0 && layout.bottom <= layout.height, JSON.stringify(layout));
-        assert(layout.outerWidth <= layout.width && layout.outerHeight <= layout.height, JSON.stringify(layout));
-        assert(layout.internalWidth <= layout.clientWidth, JSON.stringify(layout));
-        assert(layout.controls.every((control) => control.width >= 44 && control.height >= 44 && control.left >= 0 && control.right <= layout.width), JSON.stringify(layout));
-      }
-
-      await page.evaluate(() => { document.documentElement.style.fontSize = "100%"; });
-      await page.locator("[data-copy-preview]").focus();
-      await page.keyboard.press("Escape");
-      await page.locator("[data-copy-dialog]:not([open])").waitFor({ state: "attached" });
-      assert.equal(await page.getByLabel("Viewer options", { exact: true }).evaluate((element) => element === document.activeElement), true);
-      assert.equal(await documentFrame.evaluate((element, original) => element === original, originalFrame), true);
-      assert.equal(await documentFrame.getAttribute("src"), originalSrc);
-      assert.equal(await documentFrame.getAttribute("sandbox"), "allow-scripts");
-      assert.equal(await frame.locator("#counter").textContent(), "1");
-      assert.equal(await frame.locator("body").evaluate(() => scrollY), originalScroll);
-      await frame.locator(`html[data-bridge-theme="${theme}"]`).waitFor();
-    }
-
-    await page.getByRole("button", { name: "Hide frame", exact: true }).click();
-    await page.getByRole("button", { name: "Show frame", exact: true }).click();
-    assert.equal(await documentFrame.evaluate((element, original) => element === original, originalFrame), true);
-    assert.equal(await frame.locator("#counter").textContent(), "1");
-    assert.equal(await frame.locator("body").evaluate(() => scrollY), originalScroll);
-    await frame.locator("body").evaluate(() => {
-      window.nativeCopyEvents = 0;
-      document.addEventListener("copy", () => { window.nativeCopyEvents += 1; });
-      const range = document.createRange();
-      range.selectNodeContents(document.querySelector("pre"));
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-      document.body.focus();
-    });
-    await documentFrame.focus();
-    await page.keyboard.press("ControlOrMeta+c");
-    assert.equal(await frame.locator("body").evaluate(() => window.nativeCopyEvents), 1);
-    assert.deepEqual(await writes(page), []);
-  });
-}
-
-for (const mode of ["local", "static"]) {
   test(`${mode} clears copy feedback when the displayed content changes`, { timeout: 30_000 }, async (t) => {
     const { page } = await createCopyFixture(t, mode);
     await openCopy(page);

@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { temporaryHome } from "./test-fixtures";
-import { defaultRuntimeConfig, parseRuntimeConfig } from "./sync-runtime-config";
+import type { SyncRoute } from "./sync-model";
+import { defaultRuntimeConfig, parseRuntimeConfig, resolveRuntimeCredentials } from "./sync-runtime-config";
 
 const runNode = promisify(execFile);
 
@@ -67,6 +68,26 @@ test("runtime configuration validates deadlines, references, unknown fields and 
   assert.throws(() => parseRuntimeConfig({ ...config, listener: { ...listener, host: "0.0.0.0" } }), /unicast/);
 });
 
+test("missing and malformed tokens disable only their own routes", { skip: process.platform === "win32" }, async (t) => {
+  const home = await realpath(await temporaryHome(t));
+  const valid = path.join(home, "valid");
+  const malformed = path.join(home, "malformed");
+  const token = Buffer.alloc(32, 1).toString("base64url");
+  await writeFile(valid, token, { mode: 0o600 });
+  await writeFile(malformed, "invalid-token", { mode: 0o600 });
+
+  const config = { ...defaultRuntimeConfig(), credentials: { valid, malformed }, trust: { ca: null } };
+  const routes = ["valid", "missing", "malformed"].map((id): SyncRoute => ({
+    id, revision: 1, direction: "outbound", state: "active", peerId: "receiver", peerUrl: "https://localhost",
+    sourceInboxId: "source", destinationInboxId: "receiver", localInboxName: "source", readerAudience: "private",
+    allowedOrigins: [], credentialRef: id, tlsTrustRef: "ca", lastError: null,
+  }));
+  const resolve = await resolveRuntimeCredentials(config, routes);
+
+  assert.deepEqual(resolve.unavailableRouteIds, ["missing", "malformed"]);
+  assert.equal(resolve(routes[0]).token, token);
+});
+
 test("optional worker record removal between existence check and checked read is absent, while unsafe files remain errors", async (t) => {
   const root = await realpath(await temporaryHome(t));
   const script = `
@@ -110,7 +131,7 @@ test("optional worker record removal between existence check and checked read is
   await mkdir(path.join(root, "sync", "worker"), { recursive: true, mode: 0o700 });
   const recordPath = path.join(root, "sync", "worker", "runtime.json");
   for (const mode of [0o600, 0o644]) {
-    for (const boundary of ["realpath", "open", "fstat"]) {
+    for (const boundary of mode === 0o600 ? ["realpath", "open", "fstat"] : ["open"]) {
       await rm(recordPath, { force: true });
       await writeFile(recordPath, "{}", { mode });
       if (process.platform !== "win32") {

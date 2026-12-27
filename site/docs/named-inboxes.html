@@ -477,7 +477,8 @@ html-inbox hub --config /absolute/path/to/reading-hub.json --port 4322</code></p
             Use <code>--inbox</code>, absolute <code>--home</code>, an environment
             binding, or a deliberate default. No entries preserves legacy behavior.</li>
           <li>Update skills separately. The skill accepts stable installed 0.2.x,
-            0.3.x, 0.4.x, 0.5.x, 0.6.x, and 0.7.x CLIs and keeps its fallback on published
+            0.3.x, 0.4.x, 0.5.x, 0.6.x, 0.7.x and 1.0.x CLIs. A failed or unsupported
+            version check stops the operation. Only a missing CLI selects the published
             <code>npx --yes html-inbox@0.7.1</code>. That fallback supports named
             selection, hubs, the picker, publish JSON, viewer/service JSON
             flags, reader copying, live-reader deletion, and managed sync on Linux and macOS. Check actual help for each capability, including

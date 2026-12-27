@@ -15,19 +15,21 @@ Install the optional main skill only when the user chooses installation:
 npx skills@1.7.0 add deveshsangwan/html-inbox --skill html-inbox
 ```
 
-The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox itself, including the fallback used by an already-installed skill, requires Node.js 20 or newer.
+The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox 1.0.x requires Node.js 24.19.0 or newer. The 0.7.x CLI and pinned 0.7.1 fallback support Node.js 20 or newer.
 
-Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
+Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, `scripts/check-library.cjs`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
 
 ## Resolve the CLI
 
-Before running commands, follow [CLI resolution](./references/cli-resolution.md). It selects a compatible installed CLI or the pinned npm fallback and defines the `inbox` command used below. Keep that selected prefix for the whole operation. The resolver inherits `HTML_INBOX_NAME`, `HTML_INBOX_HOME`, and `HTML_INBOX_CATALOG_HOME`; preserve those values, port/Tailscale overrides, authentication, and the selected library's saved viewer mode throughout checks and commands.
+Before running commands, follow [CLI resolution](./references/cli-resolution.md). It selects a compatible installed CLI or, only if absent, the pinned npm fallback and defines the `inbox` command used below. Keep that selected prefix for the whole operation. The resolver inherits `HTML_INBOX_NAME`, `HTML_INBOX_HOME`, and `HTML_INBOX_CATALOG_HOME`; preserve those values, port/Tailscale overrides, authentication, and the selected library's saved viewer mode throughout checks and commands.
+
+Run the resolver's read-only library check on the selected home and every mounted source before opening any of them. Stop on any failed check or unknown binding.
 
 ## Resolve the destination and capabilities
 
 Before any remote command, read the main skill's [library selection and hub operation](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/library-selection.md). It defines selection precedence, root/UUID validation, human exact-name or `#N` choices, non-interactive choice-required handling, default recovery, and output compatibility. Its local hub rules apply only when the user requests combined reading; a hub never selects or combines remote publication sources.
 
-Check the selected executable's `inbox --help` for every required command and flag. Named routing, the local hub, and revised picker/output features are available starting in 0.3.0, including the published `html-inbox@0.7.1` fallback. That fallback includes copying, live-reader deletion and managed sync on Linux and macOS. Live UI deletion requires a running 0.5.x, 0.6.x or 0.7.x reader; static snapshots remain read-only. Check the generated snapshot for reader features. A checkout can report the same version with different capabilities. Named commands do not establish `--running` support or viewer/service JSON support; follow the linked reference's separate gates before using them.
+Check the selected executable's `inbox --help` for every required command and flag. Named routing, the local hub, and revised picker/output features are available starting in 0.3.0, including the published `html-inbox@0.7.1` fallback. That fallback includes copying, live-reader deletion and managed sync on Linux and macOS. Live UI deletion requires a running 0.5.x, 0.6.x, 0.7.x or 1.0.x reader; static snapshots remain read-only. Check the generated snapshot for reader features. A checkout can report the same version with different capabilities. Named commands do not establish `--running` support or viewer/service JSON support; follow the linked reference's separate gates before using them.
 
 With named routing support, use the intended explicit selector, process binding, or configured default on every remote command. Apply the linked reference's precedence and same-tier name/home agreement. A missing, conflicting, or invalid destination/default fails without fallback. Treat a choice-required error as an unresolved destination and ask which listed library the user intends; even one registered entry needs a choice. Only an empty catalog retains unbound legacy-home first use. The linked reference defines every redirected-stream and JSON case; resolve the intended destination before retrying.
 

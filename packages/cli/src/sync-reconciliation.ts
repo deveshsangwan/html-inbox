@@ -275,8 +275,8 @@ export async function reconcileSyncRoutes(options: ReconcileOptions) {
         continue;
       }
 
-      const state = (await options.store.inventory(auth)).states.find((state) => canonicalKey(state.originInboxId, state.originDocumentId) === entry.canonicalKey);
-      if (!state || stateFingerprint(state) !== entry.fingerprint) {
+      const state = await options.store.pendingOffer(auth, entry.canonicalKey, entry.fingerprint);
+      if (!state) {
         continue;
       }
 

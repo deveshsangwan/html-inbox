@@ -14,7 +14,7 @@ HTML Inbox is a searchable local library for HTML reports, dashboards and plans 
 
 ## Try it
 
-Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/examples/report.html) as `report.html`. With Node.js 20 or newer and npm, run this command in the same folder.
+Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-inbox/main/examples/report.html) as `report.html`. For the published 0.7 CLI, use Node.js 20 or newer and npm in the same folder.
 
 ```sh
 npx html-inbox@0.7 publish ./report.html --title "SvelteKit migration report" --type report
@@ -72,7 +72,7 @@ Later, ask “Find my Release review in HTML Inbox.” See [how to save and reop
 
 The skill installs agent instructions. The npm package supplies the executable. The installers are independent: adding a skill does not install a global CLI, and installing the CLI does not add a skill.
 
-On first use, the skill reuses a working, stable `html-inbox` 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x executable or selects the tested fallback `npx --yes html-inbox@0.7.1`. That published fallback supports named libraries, hubs, reader copying, live-reader deletion and managed sync on Linux and macOS. The [CLI resolution reference](skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and fallback pin. It keeps that command prefix for the operation and preserves your inbox selection, catalog, port, saved viewer exposure, and Tailscale executable override. It checks actual command support before using newer features and reports unavailable capabilities without changing your destination or upgrading the pin. The HTML Inbox runtime requires Node.js 20 or newer. The fallback needs npm and registry access or a cached package.
+The skills paired with the 1.0 candidate accept a working, stable installed CLI from 0.2.x through 0.7.x on Node.js 20 or newer, or 1.0.x on Node.js 24.19.0 or newer. Update your skills before testing 1.0. If the installed CLI fails its version check or reports an unsupported version, the skill stops. Only a missing executable selects the published fallback `npx --yes html-inbox@0.7.1`, which needs npm and registry access or a cached package. The [CLI resolution reference](skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and fallback pin. The skill keeps the selected command and inbox for the operation and checks feature support before running newer commands.
 
 `-g` installs the skill for your user across projects. Omit it to install in the current project. The installer lets you choose target agents; use `--agent codex` or `--agent claude-code` to choose explicitly:
 
@@ -96,18 +96,20 @@ The main skill covers the live viewer, LAN, Tailscale, and boot services. The re
 
 ## Install the CLI for terminal use
 
-Node.js 20 or newer is required. Install the CLI globally:
+The published 0.7 line (currently 0.7.3) requires Node.js 20 or newer. Install it globally with npm.
 
 ```sh
-npm install --global html-inbox
+npm install --global html-inbox@0.7
 html-inbox --help
 ```
 
 For occasional use without a global install:
 
 ```sh
-npx html-inbox --help
+npx html-inbox@0.7 --help
 ```
+
+**Testing the 1.0.0 candidate** requires Node.js 24.19.0 or newer. With a locally built archive, run `npm exec --offline --yes --package=./html-inbox-1.0.0.tgz -- html-inbox --version` from the archive directory. This exercises the candidate without replacing your global CLI. The public installation instructions above stay on 0.7.
 
 You can add a skill later using the commands above. The operational examples below assume the installed `html-inbox` command; from a source checkout, run the same command as `corepack pnpm html-inbox ...`.
 
@@ -141,9 +143,9 @@ Use the old executable to stop all verified viewers, hubs and independent sync w
 
 If ownership checks fail, publishing and signing stay blocked. Preserve the inbox and follow the [ownership recovery guide](docs/phase2-sync/ownership-recovery.md). Never bypass the checks. Quarantine does not restore the old identity or re-enable publishing.
 
-Read the [changelog](CHANGELOG.md) or go straight to the upgrade notes for [0.7.3](CHANGELOG.md#upgrade-to-073), [0.7.2](CHANGELOG.md#upgrade-to-072), [0.7.1](CHANGELOG.md#upgrade-to-071), [0.7.0](CHANGELOG.md#upgrade-to-070) and [0.6.2](CHANGELOG.md#upgrade-to-062).
+Read the [changelog](CHANGELOG.md) or go straight to the upgrade notes for [0.7.4](CHANGELOG.md#upgrade-to-074), [0.7.3](CHANGELOG.md#upgrade-to-073), [0.7.2](CHANGELOG.md#upgrade-to-072), [0.7.1](CHANGELOG.md#upgrade-to-071), [0.7.0](CHANGELOG.md#upgrade-to-070) and [0.6.2](CHANGELOG.md#upgrade-to-062).
 
-HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The planned 1.x line initially targets Node >=24.19.0, subject to qualification. See the [release policy and remaining activation gates](docs/release-policy.md).
+HTML Inbox 0.7.x supports Node.js 20 and newer. Install the compatibility line with `npm install -g html-inbox@0.7`. The 1.0 candidate checks for Node.js 24.19.0 or newer before opening a library. See the [release policy and remaining activation gates](docs/release-policy.md).
 
 Version 0.6.0 adds opt-in managed synchronization on POSIX systems, with independently running workers and explicit route, credential and TLS configuration. Ordinary unenrolled libraries remain supported on Windows. Managed publication and deletion have different delivery and retention outcomes; read the [0.6.0 migration and rollback limits](docs/named-inboxes.md#upgrade-to-060) before enrollment. Version 0.5.0 introduced live-reader deletion, 0.4.0 reader copying, and 0.3.0 named libraries and local hubs. Check the executable's `--help` and the running reader for actual capabilities. Updating a skill does not update the CLI or a running viewer.
 
@@ -155,11 +157,11 @@ Versions 0.2.x through 0.7.x share private control protocol 3. Compatible runnin
 
 For the 0.3 upgrade, add `--json` to viewer status/stop and service commands used by automation. Once catalog entries exist, bind unbound jobs with `--inbox`, absolute `--home`, `HTML_INBOX_NAME` / `HTML_INBOX_HOME`, or a deliberate default. With no entries, legacy home selection remains. The [named-inbox migration guide](docs/named-inboxes.md#upgrade-from-02x) covers the change.
 
-Before changing CLI versions, stop an older viewer using the executable that started it. The new CLI refuses to control unverifiable older process records. Confirm the viewer has stopped before installing the new version. For a global install:
+Before changing CLI versions, stop an older viewer using the executable that started it. The new CLI refuses to control unverifiable older process records. Confirm the viewer has stopped before installing the new version. For a global update within 0.7, run these commands.
 
 ```sh
 html-inbox viewer stop
-npm install --global html-inbox@latest
+npm install --global html-inbox@0.7
 html-inbox --version
 html-inbox viewer
 ```
@@ -168,7 +170,7 @@ Stop an old foreground viewer with Ctrl-C. If you use a boot service, follow the
 
 ## Set up a source checkout for development
 
-Use Node.js 24 for source development and release tooling. The installed CLI supports Node.js 20 or newer. Clone the repository and use its pinned pnpm version and lockfile:
+Use Node.js 24.19.0 for source development with bundled Corepack. Clone the repository and use its pinned pnpm version and lockfile:
 
 ```sh
 git clone https://github.com/deveshsangwan/html-inbox.git
@@ -287,7 +289,7 @@ html-inbox export --out ./html-inbox-export
 
 The command prints the private inbox path, document count, and content hash. The deployed site root deliberately does not link to the inbox. Treat the generated `/i/<capability>/` path as a bearer secret: anyone who receives it can read that snapshot.
 
-Exports preserve the original document bytes, include a browser-side library search, and replace a recognized prior export from a sibling staging directory. The same filesystem privacy prerequisites apply to the export output and its parent directory. Unrelated directories are refused. `security-headers.json` records the semantic security policies that a hosting adapter must install on every corresponding route alias. Use `--json` for automation or `--capability <value>` to reproduce a known 128-bit path; normally the command should generate the capability for you.
+Exports preserve the original document bytes, include a browser-side library search, and replace a recognized prior export from a sibling staging directory. The same filesystem privacy prerequisites apply to the export output and its parent directory. Unrelated directories are refused. `security-headers.json` records the semantic security policies that a hosting adapter must install on every corresponding route alias. Use `--json` for automation or `--capability=<value>` to reproduce a known 128-bit path. The equals sign also works for values beginning with a dash. Normally the command should generate the capability for you.
 
 ## Publish a remote inbox
 
@@ -342,7 +344,7 @@ Existing local users can follow the [remote migration guide](docs/remote-migrati
 
 ## Development
 
-Use Node.js 24 from the checkout root. Build or run the unit and integration tests:
+Use Node.js 24.19.0 from the checkout root. Build or run the unit and integration tests:
 
 ```sh
 corepack pnpm typecheck
@@ -357,13 +359,13 @@ corepack pnpm exec playwright install chromium
 corepack pnpm verify
 ```
 
-`verify` runs typechecking, a clean build, unit and integration tests, Chromium browser tests, website checks, and the package smoke test. Named tests exercise validation, storage, static export determinism, Cloudflare command recording, remote-operation recovery, security headers, and escaping of untrusted metadata. The browser suite checks theme persistence, search, and document isolation. The full CI matrix builds with Node 24 and tests the CLI on Linux with Node 20 and 24, macOS with Node 20, and Windows with Node 24.
+`verify` runs typechecking, a clean build, unit and integration tests, Chromium browser tests, website checks, and the package smoke test. Named tests exercise validation, storage, static export determinism, Cloudflare command recording, remote-operation recovery, security headers, and escaping of untrusted metadata. The browser suite checks theme persistence, search, and document isolation. The full CI matrix builds with Node.js 24.19.0 and tests the CLI on Linux with 24.19.0 and 26, macOS with 26, and Windows with 24.19.0. Linux also tests skill resolution and the published fallback on Node.js 20 and checks that the 1.0 bundle rejects that runtime before opening storage.
 
 Pull requests select checks from the complete merge diff, including when the target branch changes. Title and description edits leave running checks alone. The **Select checks** log lists the decision. Website checks always run. Changes to the website checker scripts run the full matrix. CLI source edits run Source and Browser, while the independent Skills checks use disposable executables and the published npm fallback. Edits to up to six top-level CLI test files alone run those suites on all four platform combinations, alongside typechecking, the build, harness and package checks. Deleted suites, larger batches and changes to shared inputs expand coverage. An unknown path, an unverifiable diff or a push to `main` or `release/0.7` runs the full matrix.
 
-For draft PRs that need the broad Source suite but no Skills checks, **Draft feedback** runs all source tests on Linux and Windows with Node 24. Browser coverage stays unchanged. Marking the PR ready for review triggers **Verify** with Linux and macOS Node 20 source coverage restored. Only Verify should be required for merging. Workflow edits and unknown inputs always get the full matrix, even in drafts.
+For draft PRs that need the broad Source suite but no Skills checks, **Draft feedback** runs all source tests on Linux and Windows with Node.js 24.19.0. Browser coverage stays unchanged. Marking the PR ready for review triggers **Verify** with Linux and macOS Node.js 26 source coverage restored. Only Verify should be required for merging. Workflow edits and unknown inputs always get the full matrix, even in drafts.
 
-Linux runs the two deadline-sensitive sync groups in separate steps on the same runner for each Node version. macOS keeps these groups on separate runners. General tests use their own runners on both systems. When renaming a serial suite, update its [shard assignment](scripts/run-unit-tests.mjs). Each serial group checks its compiled inventory before running.
+Linux and macOS run the two deadline-sensitive sync groups on separate runners for each Node version. Each group runs serially. When both browser and skill checks are selected, they share a macOS runner. The general job runs all other suites in parallel. When renaming a serial suite, update its [shard assignment](scripts/run-unit-tests.mjs). Each serial group checks its compiled inventory before running.
 
 When adding dependencies between suites, update [the selection rules](scripts/ci-scope.mjs) and run `pnpm test:harness`. Local `pnpm verify` always runs the full local suite.
 

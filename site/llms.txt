@@ -6,6 +6,8 @@ Use it to revisit a report after a coding session or keep it when removing a Git
 
 ## Quick start
 
+The public install commands target 0.7.x on Node.js 20+. The 1.0.0 candidate requires Node.js 24.19.0+ and updated skills. A failed or unsupported installed CLI version check stops the operation. Only a missing executable selects the 0.7.1 npm fallback.
+
 - [Install the skill and try a prompt](https://deveshsangwan.github.io/html-inbox/docs/agent-setup.html#reports): With Node.js 22.20.0+ and npm, run `npx skills add deveshsangwan/html-inbox --skill html-inbox -g` for use across projects. Omit `-g` for one project.
 - [Publish an existing file](https://deveshsangwan.github.io/html-inbox/docs/publishing.html#publish): With Node.js 20+ and npm, run `npx html-inbox@0.7 publish ./report.html --title "Release review" --type report`. A fresh local setup returns a reader URL.
 - [Find a saved report](https://deveshsangwan.github.io/html-inbox/docs/viewer.html#library): Choose Back to inbox or run `npx html-inbox@0.7 list --json` for metadata in the selected library.

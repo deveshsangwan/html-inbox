@@ -15,6 +15,8 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { checkRuntimeFloor } from "./compat/check-runtime-floor.mjs";
+import { isStableVersion } from "./npm-registry.mjs";
 import { readResolution, runResolvedCli } from "./skill-cli-fixtures.mjs";
 import { superviseFixtureChild } from "./fixture-child.mjs";
 import { createPackageTailscaleFixture } from "./package-tailscale-fixture.mjs";
@@ -28,20 +30,22 @@ let viewer;
 let tailscaleEnvironment;
 let shouldRetainFixture = false;
 let primaryFailure;
-let viewerEnvironment;
+let viewerOwner;
 
 try {
   await writeFile(npmUserConfig, "");
   await writeFile(npmGlobalConfig, "");
-  assert.equal(process.argv.length <= 3, true, "Pass at most one package tarball");
-  let tarballPath = process.argv[2]
-    ? path.resolve(repositoryRoot, process.argv[2])
-    : "";
 
-  if (tarballPath) {
-    assert.equal(path.extname(tarballPath), ".tgz", "Package artifact must be a .tgz file");
-    assert.equal((await stat(tarballPath)).isFile(), true);
-  } else {
+  const [, , candidate, option, previous] = process.argv;
+  const hasCandidate = process.argv.length === 3 && candidate;
+  const hasUpgrade = process.argv.length === 5 && candidate && option === "--upgrade-from" && previous;
+
+  assert(process.argv.length === 2 || hasCandidate || hasUpgrade,
+    "Usage: node scripts/package-smoke.mjs [candidate.tgz [--upgrade-from previous.tgz]]");
+
+  let tarballPath = candidate ? path.resolve(repositoryRoot, candidate) : "";
+
+  if (!tarballPath) {
     const packResult = await runNpm(
       // Explicit, so an inherited ignore-scripts setting cannot skip the prepack build being qualified.
       ["pack", "--ignore-scripts=false", "--pack-destination", temporaryRoot],
@@ -54,31 +58,7 @@ try {
   }
 
   const consumerRoot = path.join(temporaryRoot, "consumer");
-  await mkdir(consumerRoot);
-  await writeFile(
-    path.join(consumerRoot, "package.json"),
-    `${JSON.stringify({ name: "html-inbox-package-smoke", private: true }, null, 2)}\n`,
-  );
-  await runNpm(
-    [
-      "install",
-      // Explicit, so inherited global, location or workspace settings cannot install outside the consumer.
-      "--global=false",
-      "--location=project",
-      `--prefix=${consumerRoot}`,
-      "--workspaces=false",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      "--package-lock=false",
-      "--offline",
-      tarballPath,
-    ],
-    consumerRoot,
-    { npm_config_cache: path.join(temporaryRoot, "npm-cache") },
-  );
-
-  const installedRoot = path.join(consumerRoot, "node_modules", "html-inbox");
+  const installedRoot = await installArchive(tarballPath, consumerRoot);
   const installedPackage = JSON.parse(
     await readFile(path.join(installedRoot, "package.json"), "utf8"),
   );
@@ -106,6 +86,8 @@ try {
   const executable = path.join(installedRoot, "bundle", "index.js");
   assert.equal((await stat(executable)).isFile(), true);
   await assertNoStaleChunks(path.dirname(executable));
+  assert.equal(installedPackage.engines.node, ">=24.19.0");
+  await checkRuntimeFloor(executable);
   assert.equal((await run(process.execPath, [executable, "--version"], consumerRoot)).output.trim(), installedPackage.version);
   const shimVersion = process.platform === "win32"
     ? await run("cmd.exe", ["/d", "/c", ".\\node_modules\\.bin\\html-inbox.cmd", "--version"], consumerRoot)
@@ -152,6 +134,31 @@ Module._load = function (request, ...args) {
     assert.equal(result.stderr, "");
   }
 
+  if (previous) {
+    assert(isStableVersion(installedPackage.version));
+    const [major, minor, patch] = installedPackage.version.split(".").map(Number);
+    const isModernTransition = installedPackage.version === "1.0.0";
+    assert(isModernTransition || patch > 0, "Expected the 1.0 transition or a patch upgrade");
+
+    const previousRoot = path.join(temporaryRoot, "previous");
+    const previousPackage = await installArchive(path.resolve(repositoryRoot, previous), previousRoot);
+    const manifest = JSON.parse(await readFile(path.join(previousPackage, "package.json"), "utf8"));
+    assert.equal(manifest.name, "html-inbox");
+    if (isModernTransition) {
+      assert(["0.7.3", "0.7.4"].includes(manifest.version), "Expected the published baseline or reviewed patch candidate");
+    } else {
+      assert.equal(manifest.version, `${major}.${minor}.${patch - 1}`, "Expected the previous stable patch");
+    }
+
+    const previousCli = path.join(previousPackage, "bundle", "index.js");
+    assert.equal((await run(process.execPath, [previousCli, "--version"], previousRoot)).stdout.trim(), manifest.version);
+    await checkInstalledUpgrade(previousCli, executable, "ordinary", installedPackage.version);
+
+    if (process.platform !== "win32") {
+      await checkInstalledUpgrade(previousCli, executable, "managed", installedPackage.version);
+    }
+  }
+
   const isolatedHome = path.join(temporaryRoot, "home");
   const viewerPort = await findAvailablePort();
   const cliEnvironment = {
@@ -180,7 +187,7 @@ Module._load = function (request, ...args) {
   await assert.rejects(runInstalledCli(["--internal-viewer-owner-preflight", "x".repeat(8193)]), /input is too large/);
 
   // Own a foreground process so even a failed publish cannot strand a detached viewer.
-  viewerEnvironment = cliEnvironment;
+  viewerOwner = { executable, env: cliEnvironment };
   viewer = await startInstalledViewer(executable, consumerRoot, cliEnvironment);
   const originalHtml = Buffer.from(
     '<!doctype html><html><head><title>Installed report</title></head><body><h1>Packaged quarterly results</h1><p>Revenue grew by 12%.</p></body></html>\n',
@@ -459,11 +466,10 @@ Module._load = function (request, ...args) {
   }
 
   // Once a viewer may have started, an unconfirmed stop could leave it running against this fixture.
-  if (viewerEnvironment) {
-    const installedExecutable = path.join(temporaryRoot, "consumer", "node_modules", "html-inbox", "bundle", "index.js");
+  if (viewerOwner) {
     try {
-      const stopped = await run(process.execPath, [installedExecutable, "viewer", "stop", "--json"], temporaryRoot, {
-        ...viewerEnvironment,
+      const stopped = await run(process.execPath, [viewerOwner.executable, "viewer", "stop", "--json"], temporaryRoot, {
+        ...viewerOwner.env,
         ...tailscaleEnvironment,
       });
       // Conflict and incompatible also exit 0, but leave the viewer unsignalled.
@@ -498,6 +504,143 @@ Module._load = function (request, ...args) {
   }
 
   if (primaryFailure) throw primaryFailure;
+}
+
+async function installArchive(tarballPath, consumerRoot) {
+  assert.equal(path.extname(tarballPath), ".tgz", "Package artifact must be a .tgz file");
+  assert.equal((await stat(tarballPath)).isFile(), true);
+
+  await mkdir(consumerRoot);
+  await writeFile(
+    path.join(consumerRoot, "package.json"),
+    `${JSON.stringify({ name: "html-inbox-package-smoke", private: true }, null, 2)}\n`,
+  );
+  await runNpm(
+    [
+      "install",
+      // Explicit, so inherited global, location or workspace settings cannot install outside the consumer.
+      "--global=false",
+      "--location=project",
+      `--prefix=${consumerRoot}`,
+      "--workspaces=false",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--package-lock=false",
+      "--offline",
+      tarballPath,
+    ],
+    consumerRoot,
+    { npm_config_cache: path.join(temporaryRoot, "npm-cache") },
+  );
+
+  return path.join(consumerRoot, "node_modules", "html-inbox");
+}
+
+async function checkInstalledUpgrade(previous, candidate, name, version) {
+  const root = path.join(temporaryRoot, `upgrade-${name}`);
+  const home = path.join(root, "library");
+  const output = path.join(root, "export");
+  const env = {
+    HTML_INBOX_CATALOG_HOME: path.join(root, "catalog"),
+    HTML_INBOX_HOME: home,
+    HTML_INBOX_PORT: String(await findAvailablePort()),
+  };
+  await mkdir(root);
+
+  const cli = async (executable, ...args) => {
+    const result = await run(process.execPath, [executable, ...args, "--json"], root, env);
+    return JSON.parse(result.stdout);
+  };
+
+  async function publish(executable, title) {
+    // The outer cleanup must use the version that started this viewer, even on failure.
+    viewerOwner = { executable, env };
+    viewer = await startInstalledViewer(executable, root, env);
+
+    const source = path.join(root, `${title}.html`);
+    const bytes = Buffer.from(`<!doctype html><html><title>${title}</title><body>${title} π</body></html>`);
+    await writeFile(source, bytes);
+    const result = await cli(executable, "publish", source, "--title", title, "--type", "report");
+
+    if (name === "managed") {
+      assert.equal(result.local.durable, true);
+      assert.equal(result.delivery.state, "local-only");
+    }
+
+    assert.equal((await cli(executable, "viewer", "stop")).state, "stopped");
+    await viewer.close({ stopRequested: true });
+    assert.equal((await cli(executable, "viewer", "status")).state, "stopped");
+    viewerOwner = undefined;
+
+    return bytes;
+  }
+
+  await cli(previous, "inbox", "create", name, "--home", home);
+  env.HTML_INBOX_NAME = name;
+
+  if (name === "managed") {
+    assert.equal((await cli(previous, "sync", "enroll", "--inbox", name, "--yes")).enrolled, true);
+  }
+
+  await cli(previous, "preferences", "--appearance", "dark");
+  const original = await publish(previous, "Before");
+  const before = await cli(previous, "list");
+  assert.equal(before.length, 1);
+  assert.equal(before[0].title, "Before");
+
+  // A generated base64url token can start with a dash. Exercise it on every upgrade.
+  const capability = Buffer.alloc(16, 0xfb).toString("base64url");
+  const snapshot = await cli(previous, "export", "--out", output, `--capability=${capability}`);
+  assert.equal(snapshot.capability, capability);
+  assert.equal(snapshot.manifest.documentCount, 1);
+  assert.equal(snapshot.inboxPath, `/i/${snapshot.capability}`);
+  assert.ok(snapshot.ownerId);
+
+  const statusArgs = ["sync", "status", "--document", before[0].id];
+  const status = name === "managed" ? await cli(previous, ...statusArgs) : undefined;
+
+  for (const skill of ["html-inbox", "html-inbox-remote"]) {
+    const preflight = path.join(repositoryRoot, "skills", skill, "scripts", "check-library.cjs");
+    await run(process.execPath, [preflight, version, home], root, env);
+  }
+
+  assert.deepEqual(await cli(candidate, "list"), before);
+  assert.equal((await cli(candidate, "preferences")).appearance, "dark");
+  const added = await publish(candidate, "After");
+  const after = await cli(candidate, "list");
+  assert.equal(after.length, 2);
+  assert.deepEqual(after.find((doc) => doc.id === before[0].id), before[0]);
+
+  if (name === "managed") {
+    assert.equal(status.document.localId, before[0].id);
+    const updated = await cli(candidate, ...statusArgs);
+    assert.equal(updated.inbox.id, status.inbox.id);
+    assert.deepEqual(updated.document, status.document);
+  }
+
+  const exported = await cli(candidate, "export", "--out", output, `--capability=${snapshot.capability}`);
+  assert.equal(exported.ownerId, snapshot.ownerId);
+  assert.equal(exported.inboxPath, snapshot.inboxPath);
+  assert.equal(exported.manifest.documentCount, 2);
+
+  for (const [title, bytes] of [["Before", original], ["After", added]]) {
+    const document = after.find((doc) => doc.title === title);
+    assert(document);
+    const content = path.join(output, exported.inboxPath.slice(1), "documents", document.id, "content", "index.html");
+    assert.deepEqual(await readFile(content), bytes);
+  }
+
+  // 1.0 retains the 0.7 format. A previous client must see the post-upgrade write.
+  assert.deepEqual(await cli(previous, "list"), after);
+
+  if (name === "managed") {
+    const reopened = await cli(previous, ...statusArgs);
+    assert.equal(reopened.inbox.id, status.inbox.id);
+    assert.deepEqual(reopened.document, status.document);
+  }
+
+  console.log(`Installed upgrade passed for the ${name} library and its existing static export.`);
 }
 
 // ncc writes into bundle/ without clearing it, so a pack that skips the clean bundle script can carry

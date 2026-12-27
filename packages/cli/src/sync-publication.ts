@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PublishRequest } from "./publish-input";
-import { loadPublishInput } from "./publish-input";
 import type { ResolvedInboxSelection } from "./inbox-selection";
 import { assertManagedLifecycle } from "./sync-lifecycle";
 import { ManagedSyncStore } from "./sync-store";
@@ -22,32 +21,35 @@ interface DeliveryResult {
   retriesEnabled: boolean;
 }
 
-export async function publishManagedDocument(request: PublishRequest, selection: ResolvedInboxSelection) {
-  const ledger = await assertManagedLifecycle(selection.home);
+export async function publishManagedDocument(request: PublishRequest, { home, name }: ResolvedInboxSelection) {
+  const { filePath, title, type, waitMs, requestTimeoutMs, target } = request;
+  const intendedTarget = target && { ...target };
+  const ledger = await assertManagedLifecycle(home);
   if (!ledger) {
     throw new Error("Managed publication requires an enrolled inbox");
   }
 
   const viewerPort = process.env.HTML_INBOX_PORT ? getViewerPort() : undefined;
-  const { input, warnings } = await loadPublishInput(request);
+  const store = new ManagedSyncStore(home);
+  const { warnings, publish } = await store.prepareFilePublication({ filePath, title, type, target: intendedTarget });
   for (const warning of warnings) console.error(`html-inbox: ${warning}`);
-  const store = new ManagedSyncStore(selection.home);
+
   let interrupted = false;
   const viewerController = new AbortController();
   const onInterrupt = () => { interrupted = true; viewerController.abort(); };
   process.on("SIGINT", onInterrupt);
   try {
-    const publication = await store.publishWithIntent(input, request.target);
+    const publication = await publish();
     const timings = publication.timings;
-    const deadlineAt = publication.committedAt + (request.waitMs ?? timings.foregroundMs);
-    const requestMs = request.requestTimeoutMs ?? timings.requestMs;
+    const deadlineAt = publication.committedAt + (waitMs ?? timings.foregroundMs);
+    const requestMs = requestTimeoutMs ?? timings.requestMs;
     const ticketId = randomUUID();
     let ticketSubmissionAttempted = false;
     let ticketSubmitted = false;
     let cancellationAttempted = false;
     let viewer: { url: string | null; state: "running" | "failed"; error: string | null } = { url: null, state: "failed", error: "viewer-not-ready-within-foreground-budget" };
     const viewerTimer = setTimeout(() => viewerController.abort(), Math.max(1, deadlineAt - Date.now() - 150));
-    const viewerPromise = ensureViewer(selection.home, viewerPort, selection.name, { deadlineAt, signal: viewerController.signal })
+    const viewerPromise = ensureViewer(home, viewerPort, name, { deadlineAt, signal: viewerController.signal })
       .then((ready) => { viewer = { url: `${ready.url}/documents/${publication.metadata.id}`, state: "running", error: null }; })
       .catch(() => { viewer = { url: null, state: "failed", error: "viewer-startup-failed-after-durable-save" }; }).finally(() => clearTimeout(viewerTimer));
     const finishAt = Math.max(publication.committedAt, deadlineAt - Math.min(250, Math.floor((deadlineAt - publication.committedAt) / 4)));
@@ -65,11 +67,11 @@ export async function publishManagedDocument(request: PublishRequest, selection:
     if (publication.target && delivery.state === "pending" && ledger.worker.enabled && !ledger.worker.retryPaused && !interrupted && Date.now() < finishAt) {
       console.error(`html-inbox: Saved locally. Waiting for intended peer ${publication.target.peerId}, destination ${publication.target.destinationInboxId}.`);
       try {
-        await ensureOwnedSyncWorker(selection.home, { deadlineAt: finishAt, signal: viewerController.signal });
+        await ensureOwnedSyncWorker(home, { deadlineAt: finishAt, signal: viewerController.signal });
         const routes = await matchingRoutes();
         if (routes.length && Date.now() < finishAt) {
           ticketSubmissionAttempted = true;
-          await contactWorker(selection.home, "run", { ticketId, routeIds: routes.map((route) => route.id), deadlineAt: finishAt, requestMs }, finishAt, viewerController.signal);
+          await contactWorker(home, "run", { ticketId, routeIds: routes.map((route) => route.id), deadlineAt: finishAt, requestMs }, finishAt, viewerController.signal);
           ticketSubmitted = true;
         }
 
@@ -112,7 +114,7 @@ export async function publishManagedDocument(request: PublishRequest, selection:
     }
 
     await viewerPromise;
-    const worker = await getOwnedWorkerStatus(selection.home, Math.min(deadlineAt, Date.now() + 100)).catch(() => ({ enabled: ledger.worker.enabled, running: null,
+    const worker = await getOwnedWorkerStatus(home, Math.min(deadlineAt, Date.now() + 100)).catch(() => ({ enabled: ledger.worker.enabled, running: null,
       processState: "unknown", retryPaused: ledger.worker.retryPaused, ingestion: { state: "unknown", url: null }, bootSupervised: null, setupReasons: ["Worker status could not be verified within the foreground budget."] }));
 
     if (interrupted && ticketSubmissionAttempted && !cancellationAttempted) {
@@ -125,7 +127,7 @@ export async function publishManagedDocument(request: PublishRequest, selection:
       delivery.reason = "foreground-deadline";
     }
 
-    const result = { schemaVersion: 1, command: "publish", inbox: { id: publication.origin.originInboxId, name: selection.name ?? null, home: selection.home },
+    const result = { schemaVersion: 1, command: "publish", inbox: { id: publication.origin.originInboxId, name: name ?? null, home },
       document: { localId: publication.metadata.id, originInboxId: publication.origin.originInboxId, originDocumentId: publication.origin.originDocumentId,
         historyEpoch: publication.origin.historyEpoch, version: publication.origin.version, fingerprint: publication.fingerprint },
       local: { durable: true, queued: publication.queued }, viewer, delivery, worker, onward: { awaited: false } };
@@ -133,7 +135,7 @@ export async function publishManagedDocument(request: PublishRequest, selection:
 
     async function cancelForegroundTicket() {
       cancellationAttempted = true;
-      await contactWorker(selection.home, "cancel", ticketId, Math.min(deadlineAt, Date.now() + 150)).catch(() => {});
+      await contactWorker(home, "cancel", ticketId, Math.min(deadlineAt, Date.now() + 150)).catch(() => {});
     }
 
     async function matchingRoutes(snapshot?: SyncLedger) {

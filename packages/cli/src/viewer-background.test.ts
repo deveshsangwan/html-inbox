@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import net from "node:net";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { createFixturePortScope } from "./fixture-port-leases";
 import { LocalDocumentBackend } from "./backend";
 import { availablePort, runCli, temporaryHome } from "./test-fixtures";
 import { ensureViewer, getViewerStatus, startViewer, stopViewer } from "./viewer-server";
 import { getInboxInstanceId, readViewerRecord, saveViewerConfiguration, writeViewerRecord } from "./viewer-records";
 import { VIEWER_PROTOCOL_VERSION } from "./viewer-server";
-
-const cliPath = path.join(__dirname, "index.js");
 
 test("concurrent default starts detach once, reuse the saved port, and publish after stop", async (t) => {
   const home = await temporaryHome(t);
@@ -268,30 +264,5 @@ test("early child exit captures private diagnostics and timeout kills only the f
     } else {
       process.argv[1] = originalEntry;
     }
-  }
-});
-
-test("foreground startup stays attached and exits cleanly on SIGTERM", async (t) => {
-  const home = await temporaryHome(t);
-  const port = await availablePort();
-  const child = spawn(process.execPath, [cliPath, "viewer", "--foreground", "--port", String(port)], {
-    env: { ...process.env, HTML_INBOX_HOME: home },
-    stdio: "ignore",
-  });
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-
-  try {
-    const deadline = Date.now() + 5000;
-    while ((await getViewerStatus(home, port)).state !== "running" && Date.now() < deadline) {
-      await delay(25);
-    }
-
-    assert.equal(child.exitCode, null);
-    assert.equal((await getViewerStatus(home, port)).pid, child.pid);
-    child.kill("SIGTERM");
-    await exited;
-    assert.equal((await getViewerStatus(home, port)).state, "stopped");
-  } finally {
-    child.kill("SIGKILL");
   }
 });

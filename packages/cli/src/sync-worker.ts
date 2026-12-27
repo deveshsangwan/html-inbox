@@ -583,7 +583,7 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
 
   async function observeSchedule() {
     try {
-      const ledger = await store.snapshot();
+      const ledger = await store.snapshot("schedule");
       if (closing) {
         return;
       }
@@ -713,6 +713,8 @@ export async function startOwnedSyncWorker(home: string, options: { temporary?: 
         failures.push(error);
         fatalStop();
       }
+
+      store.clearScheduleSnapshot();
 
       // Failed listener/drain cleanup cannot prove that replication has stopped.
       // Retain ownership evidence rather than allowing another worker to act.

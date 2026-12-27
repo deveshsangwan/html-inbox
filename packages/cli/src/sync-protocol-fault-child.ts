@@ -7,7 +7,7 @@ import https from "node:https";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { mock, type TestContext } from "node:test";
-import { parseChoice, parseInteger, parseObject, parseString, parseUuid } from "./sync-model";
+import { parseChoice, parseInteger, parseObject, parseString, parseUuid, SYNC_DEFAULTS } from "./sync-model";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { reconcileSyncRoutes } from "./sync-reconciliation";
 import { ManagedSyncStore } from "./sync-store";
@@ -187,7 +187,7 @@ async function runReconciler(config: Record<string, unknown>, home: string) {
           }
         }
 
-        const requestMs = message.requestMs === undefined ? 2000 : parseInteger(message.requestMs, 1, 60_000);
+        const requestMs = message.requestMs === undefined ? SYNC_DEFAULTS.attemptMs : parseInteger(message.requestMs, 1, 60_000);
         const deadlineMs = message.deadlineMs === undefined ? 8000 : parseInteger(message.deadlineMs, 1, 300_000);
         result = await reconcileSyncRoutes({ store, peerId, routeIds, credentials: () => ({ token, ca }), requestMs, deadlineMs });
       } else if (message.type === "read") {
@@ -229,8 +229,6 @@ async function runProxy(config: Record<string, unknown>) {
     const mutation = armed?.pathname === url.pathname && armed.method === incoming.method ? armed : undefined;
     if (mutation) {
       armed = undefined;
-      hits += 1;
-      process.send?.({ type: "fault", kind: mutation.kind, hits });
     }
 
     const upstream = https.request(url, { method: incoming.method, headers: { ...incoming.headers, host: url.host }, ca, agent: false }, (response) => {
@@ -251,6 +249,12 @@ async function runProxy(config: Record<string, unknown>) {
         }
 
         let body = Buffer.concat(chunks);
+        // Receiving the client request alone does not prove the upstream response was reached.
+        if (mutation) {
+          hits += 1;
+          process.send?.({ type: "fault", kind: mutation.kind, hits });
+        }
+
         if (mutation?.kind === "pause") {
           await new Promise<void>((resolve) => {
             release = resolve;

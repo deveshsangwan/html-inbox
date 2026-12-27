@@ -42,7 +42,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: 24.19.0
 
       # The policy reads npm latest itself and validates it before anything reaches GITHUB_OUTPUT.
       - name: Verify release policy against npm latest
@@ -80,12 +80,12 @@ jobs:
           node scripts/package-smoke.mjs "$archive"
           sha512sum --strict --check "$RUNNER_TEMP/release.sha512"
 
-      - name: Select the compatibility runtime
+      - name: Select the second candidate runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 26
 
-      - name: Smoke the same archive on Node 20
+      - name: Smoke the same archive on Node 26
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -118,7 +118,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: 24.19.0
           registry-url: https://registry.npmjs.org/
 
       - name: Download the tested archive outside the checkout

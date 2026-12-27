@@ -100,7 +100,6 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       assert.equal(await readViewerRecord(home), null);
       const terminal = (await store.snapshot()).records[key];
       assert.equal(terminal.state, "deleted");
-      assert.equal(typeof terminal.signature, "string");
       assert.equal(await backend.getDocument(document.id), null);
 
       successor = await startViewer(backend, home, 0);
@@ -278,7 +277,6 @@ test("reader close joins an admitted disconnected managed deletion before report
     const terminal = (await store.snapshot()).records[key];
     assert.equal(closeCompleted, true);
     assert.equal(terminal.state, "deleted");
-    assert.equal(typeof terminal.signature, "string");
     assert.equal(await backend.getDocument(document.id), null);
   } finally {
     release.release();

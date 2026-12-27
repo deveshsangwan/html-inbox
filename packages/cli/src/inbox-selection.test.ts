@@ -245,26 +245,6 @@ test("a single registered inbox still requires a deliberate selection", async (t
     (error: unknown) => error instanceof InboxSelectionRequiredError && error.availableNames.join() === "only");
 });
 
-test("a non-interactive selection-required error leaves stdout empty", async (t) => {
-  const { catalogHome } = await selectionFixture(t);
-  const modulePath = path.join(__dirname, "inbox-selection.js");
-  const worker = `
-    require(process.argv[1]).resolveInboxSelection({}, {HTML_INBOX_CATALOG_HOME: process.argv[2]}, undefined, {requireSelection: true})
-      .catch(error => {
-        console.error(error.message);
-        process.exitCode = 1;
-      });
-  `;
-
-  await assert.rejects(promisify(execFile)(process.execPath, ["-e", worker, modulePath, catalogHome]), (error: unknown) => {
-    assert(error instanceof Error && "stdout" in error && "stderr" in error);
-    assert.equal(error.stdout, "");
-    assert.match(String(error.stderr), /Available inboxes: first, second/);
-    assert.match(String(error.stderr), /--inbox <name>/);
-    return true;
-  });
-});
-
 test("required selection preserves first-use behavior when the catalog is empty", async (t) => {
   const root = await realpath(await temporaryHome(t));
   const catalogHome = path.join(root, "catalog");

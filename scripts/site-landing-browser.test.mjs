@@ -82,6 +82,8 @@ test("the install link reaches both commands, also without scripts", { timeout: 
   for (const javaScriptEnabled of [true, false]) {
     const { page } = await openLanding(t, { javaScriptEnabled }, `${landingPage}#install`);
 
+    assert.equal(await page.locator("#install-command").textContent(), "npm install --global html-inbox@0.7");
+
     for (const id of ["install-command", "publish-command"]) {
       const bounds = await page.locator(`#${id}`).boundingBox();
       assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, `${id} is on screen`);

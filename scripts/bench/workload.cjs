@@ -160,6 +160,10 @@ async function main() {
     assert.equal(typeof validate, 'function');
     const fixtures = [html(size, shape), '<html><a href="javascript:alert(1)">x</a></html>',
       '<html><template><img src="remote.png"></template></html>', '<select><html></select>',
+      '<html><title>Explicit root</title>', '<title>Implied root</title>',
+      '<!doctype html><p>π\u0000end', '<html><body onclick="x()">warning only',
+      '<html><!---><a title=">" href="&#106;avascript:x">x</a>',
+      '<html><meta http-equiv="re&#x66;resh" content="0"><base href="/">',
       '<html><svg><style><a href="javascript:x">x</a></style></svg></html>'];
     const bytes = Buffer.byteLength(fixtures[0]);
     assert.equal(bytes, size, 'Parser fixture has the wrong byte length');
