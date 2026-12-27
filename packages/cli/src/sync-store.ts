@@ -1175,7 +1175,11 @@ export class ManagedSyncStore {
     return record && isVisible(record) && await this.bodyAvailable(record) ? readerMetadata(record, ledger.inboxId) : null;
   }
 
-  async getDocument(localId: string, maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<StoredDocument | null> {
+  async getDocument(localId: string): Promise<StoredDocument | null> {
+    return this.getDocumentWithLimit(localId, SYNC_LIMITS.htmlBytes);
+  }
+
+  async getDocumentWithLimit(localId: string, maximumDocumentBytes: number): Promise<StoredDocument | null> {
     parseSafeId(localId);
     const ledger = await this.snapshot();
     const record = Object.values(ledger.records).find((record) => record.localId === localId);

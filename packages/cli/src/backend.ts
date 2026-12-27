@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { ManagedSyncStore } from "./sync-store";
 import { parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, DeleteResult, DocumentBackend, DocumentMetadata, isSafeDocumentId, PublishInput, StoredDocument, type DocumentReadView } from "./documents";
+import { getMaxDocumentBytes } from "./publish-input";
+import { readOrdinaryBody } from "./ordinary-body";
 import { withLocalDocumentReadView } from "./local-document-read-view";
 import { deleteStoredDocument } from "./document-deletion";
 import {
@@ -60,6 +62,9 @@ export function getViewerPort(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 export class LocalDocumentBackend implements DocumentBackend {
+  // Capture the reader's configuration at startup. Validate only for ordinary body reads.
+  private readonly bodyLimit = process.env.HTML_INBOX_MAX_BYTES;
+
   constructor(
     private readonly home: string = getInboxHome(),
     private readonly onWarning: (message: string) => void = (message) =>
@@ -105,7 +110,7 @@ export class LocalDocumentBackend implements DocumentBackend {
     return withLocalDocumentReadView(this.home, (managed) => ({
       listDocuments: () => this.listCurrentDocuments(managed),
       getDocumentMetadata: (id) => this.readCurrentMetadata(id, managed),
-      getDocument: (id) => this.readCurrentDocument(id, managed),
+      getDocument: (id) => this.readCurrentDocument(id, managed, signal),
     }), operation, signal);
   }
 
@@ -173,11 +178,11 @@ export class LocalDocumentBackend implements DocumentBackend {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async getDocument(id: string): Promise<StoredDocument | null> {
-    return this.readCurrentDocument(id);
+  async getDocument(id: string, signal?: AbortSignal): Promise<StoredDocument | null> {
+    return this.readCurrentDocument(id, undefined, signal);
   }
 
-  private async readCurrentDocument(id: string, managed?: DocumentReadView): Promise<StoredDocument | null> {
+  private async readCurrentDocument(id: string, managed?: DocumentReadView, signal?: AbortSignal): Promise<StoredDocument | null> {
     if (await ManagedSyncStore.isEnrolled(this.home)) {
       if (!isSafeDocumentId(id)) {
         return null;
@@ -192,7 +197,8 @@ export class LocalDocumentBackend implements DocumentBackend {
     }
 
     try {
-      const originalBytes = await readFile(path.join(this.documentDir(id), "index.html"));
+      const maximumBytes = getMaxDocumentBytes({ HTML_INBOX_MAX_BYTES: this.bodyLimit });
+      const originalBytes = await readOrdinaryBody(path.join(this.documentDir(id), "index.html"), maximumBytes, signal);
       return { metadata, originalBytes };
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {

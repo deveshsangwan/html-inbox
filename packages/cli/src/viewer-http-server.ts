@@ -1,7 +1,7 @@
 import { assertManagedLifecycle } from "./sync-lifecycle";
 import http, { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
-import { type DocumentSource, isSafeDocumentId } from "./documents";
+import { type DocumentSource, DocumentTooLargeError, isSafeDocumentId } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
 import { createDocumentPreview, PREVIEW_CSP } from "./document-preview";
 import {
@@ -283,7 +283,11 @@ async function routeReaderRequest(
 
   try {
     if (resource) {
-      const document = await source.getDocument(id);
+      const document = await readViewerDocument(source, id, response);
+      if (response.destroyed) {
+        return;
+      }
+
       if (!document) {
         sendText(response, 404, "Not Found");
         return;
@@ -317,6 +321,20 @@ async function routeReaderRequest(
       } : {}),
     }), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
   } catch (error) {
+    if (response.destroyed) {
+      return;
+    }
+
+    if (error instanceof DocumentTooLargeError && "source" in reader) {
+      if (resource === "/copy.json") {
+        sendJson(response, { schemaVersion: 1, status: "unavailable", reason: "too-large" });
+      } else {
+        sendText(response, 503, "Document exceeds the viewer's configured byte limit.");
+      }
+
+      return;
+    }
+
     if (!("mounts" in reader)) {
       throw error;
     }
@@ -325,6 +343,22 @@ async function routeReaderRequest(
     console.error(`html-inbox: Hub source ${sourceName} unavailable: ${message}`);
 
     sendText(response, 503, "Inbox unavailable. Results may be incomplete.");
+  }
+}
+
+async function readViewerDocument(source: DocumentSource, id: string, response: ServerResponse) {
+  if (response.destroyed) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const disconnect = () => controller.abort();
+  response.once("close", disconnect);
+
+  try {
+    return await source.getDocument(id, controller.signal);
+  } finally {
+    response.off("close", disconnect);
   }
 }
 

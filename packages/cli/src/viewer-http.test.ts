@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import http from "node:http";
+import { once } from "node:events";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { LocalDocumentBackend } from "./backend";
@@ -11,6 +12,7 @@ import {
 } from "./viewer-server";
 import { preserveEnvironmentVariable, temporaryHome } from "./test-fixtures";
 import { DOCUMENT_CSP } from "./viewer-assets";
+import { createDocumentPreview, PREVIEW_CSP } from "./document-preview";
 import { readPreferences, setAppearancePreference } from "./preferences";
 import { startViewerHttpServer } from "./viewer-http-server";
 import { resolveViewerNetworkConfig } from "./viewer-network";
@@ -102,6 +104,85 @@ test("viewer copy failures leave shells and original content readable", async (t
     assert.equal(content.headers.get("content-security-policy"), DOCUMENT_CSP);
     assert.deepEqual(Buffer.from(await content.arrayBuffer()), bytes);
   }
+});
+
+test("concurrent ordinary reads at the byte limit keep original, preview and copy responses distinct", async (t) => {
+  const home = await temporaryHome(t);
+  const originalBytes = Buffer.from(`<!doctype html><body><p>Report</p><!--${"x".repeat(128 * 1024)}--></body>`);
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
+  process.env.HTML_INBOX_MAX_BYTES = String(originalBytes.length);
+  const backend = new LocalDocumentBackend(home);
+  const metadata = await backend.publish({ originalBytes, title: "Report", type: "report", sourceFileName: "report.html" });
+  const server = await startViewerHttpServer(backend, resolveViewerNetworkConfig(0), {
+    instanceId: "test-instance", processId: "test-process", protocolVersion: 1, pid: process.pid,
+  });
+  t.after(() => server.close());
+
+  const url = `${server.urls[0]}/documents/${metadata.id}`;
+  const [content, preview, copy] = await Promise.all(["content", "preview", "copy.json"].map((name) => fetch(`${url}/${name}`)));
+  assert.deepEqual([content.status, preview.status, copy.status], [200, 200, 200]);
+  assert.equal(content.headers.get("content-security-policy"), DOCUMENT_CSP);
+  assert.equal(preview.headers.get("content-security-policy"), PREVIEW_CSP);
+  assert.deepEqual(Buffer.from(await content.arrayBuffer()), originalBytes);
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), createDocumentPreview(originalBytes));
+  assert.deepEqual(await copy.json(), { schemaVersion: 1, status: "ready", text: "Report", codeBlocks: [] });
+});
+
+test("a disconnected preview cancels the admitted body read", async (t) => {
+  const backend = new LocalDocumentBackend(await temporaryHome(t));
+  const deadline = AbortSignal.timeout(5000);
+  const stop = new Error("test client closed");
+  let request: http.ClientRequest;
+  const cancelled = new Promise<void>((resolve, reject) => {
+    t.mock.method(backend, "getDocument", async (_id: string, signal: AbortSignal) => {
+      try {
+        const disconnected = once(signal, "abort", { signal: deadline });
+        request.destroy(stop);
+        await disconnected;
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+
+      return null;
+    });
+  });
+
+  const server = await startViewerHttpServer(backend, resolveViewerNetworkConfig(0), {
+    instanceId: "test-instance", processId: "test-process", protocolVersion: 1, pid: process.pid,
+  });
+  t.after(() => server.close());
+  request = http.get(`${server.urls[0]}/documents/held/preview`, { signal: deadline });
+  const [[error]] = await Promise.all([once(request, "error", { signal: deadline }), cancelled]);
+  assert.equal(error, stop);
+});
+
+test("oversized ordinary reports keep their shell and copy status without serving any original bytes", async (t) => {
+  const home = await temporaryHome(t);
+  const originalBytes = Buffer.from("<!doctype html><p>private oversized report</p>");
+  const metadata = await new LocalDocumentBackend(home).publish({
+    originalBytes, title: "Report", type: "report", sourceFileName: "report.html",
+  });
+
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
+  process.env.HTML_INBOX_MAX_BYTES = String(originalBytes.length - 1);
+  const server = await startViewerHttpServer(new LocalDocumentBackend(home), resolveViewerNetworkConfig(0), {
+    instanceId: "test-instance", processId: "test-process", protocolVersion: 1, pid: process.pid,
+  });
+  t.after(() => server.close());
+  const url = `${server.urls[0]}/documents/${metadata.id}`;
+  assert.equal((await fetch(url)).status, 200);
+
+  for (const resource of ["content", "preview"]) {
+    const response = await fetch(`${url}/${resource}`);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(await response.text(), "Document exceeds the viewer's configured byte limit.");
+  }
+
+  const copy = await fetch(`${url}/copy.json`);
+  assert.equal(copy.status, 200);
+  assert.deepEqual(await copy.json(), { schemaVersion: 1, status: "unavailable", reason: "too-large" });
 });
 
 test("viewer falls back to system for unreadable preferences without repairing them", async (t) => {
