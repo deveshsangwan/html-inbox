@@ -1,5 +1,6 @@
 import type { SyncTarget } from "./sync-runtime-config";
 import { readBoundedFile } from "./bounded-file";
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { TextDecoder } from "node:util";
@@ -45,7 +46,7 @@ export async function loadPublishInput(
     throw new Error(`Document metadata is invalid: ${metadataValidation.errors.join("; ")}`);
   }
 
-  const file = await open(absolutePath, "r");
+  const file = await open(absolutePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   let originalBytes: Buffer;
   try {
     if (!(await file.stat()).isFile()) {

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import http from "node:http";
 import { test, type TestContext } from "node:test";
 import { LocalDocumentBackend } from "./backend";
-import { temporaryHome } from "./test-fixtures";
+import { assertPortReleased, temporaryHome } from "./test-fixtures";
 import * as records from "./viewer-records";
 import { startViewerLifecycle } from "./viewer-server";
 import * as startLock from "./viewer-start-lock";
@@ -33,8 +32,8 @@ for (const hasSuccessor of [false, true]) {
         closing.then(() => assert.fail("owned close settled before record removal started")),
       ]);
       assert.equal(viewer.server.listening, false);
-      await rebind(record.config.port);
-      await rebind(Number(new URL(record.controlUrl).port));
+      await assertPortReleased(record.config.port);
+      await assertPortReleased(Number(new URL(record.controlUrl).port));
       assert.equal((await records.readViewerRecord(home))?.processId, record.processId);
       const successor = { ...record, processId: randomUUID() };
       if (hasSuccessor) {
@@ -70,8 +69,8 @@ test("owned close memoizes rejection and completes failure journaling once", asy
     await assert.rejects(viewer.close(), (error) => error === cleanupError);
     assert.equal(removal.mock.callCount(), 1);
     assert.equal((await records.readViewerRecord(home))?.shutdownError, cleanupError.message);
-    await rebind(record.config.port);
-    await rebind(Number(new URL(record.controlUrl).port));
+    await assertPortReleased(record.config.port);
+    await assertPortReleased(Number(new URL(record.controlUrl).port));
   } finally {
     await closing.catch(() => undefined);
     process.exitCode = previousExitCode;
@@ -97,8 +96,8 @@ test("start-lock release failure after readiness rolls back the live viewer", as
   assert.equal(failure.cause, releaseError);
   assert.match(failure.message, /rolling the viewer back/);
   assert.deepEqual(signalListenerCounts(), listeners);
-  await rebind(written.config.port);
-  await rebind(Number(new URL(written.controlUrl).port));
+  await assertPortReleased(written.config.port);
+  await assertPortReleased(Number(new URL(written.controlUrl).port));
 });
 
 test("startup failure keeps both its cause and a start-lock release failure", async (t) => {
@@ -143,8 +142,8 @@ test("release failure after readiness with a failed rollback keeps both causes a
     assert.equal(record.shutdownError, cleanupError.message);
     assert.equal(process.exitCode, 1);
     assert.deepEqual(signalListenerCounts(), listeners);
-    await rebind(record.config.port);
-    await rebind(Number(new URL(record.controlUrl).port));
+    await assertPortReleased(record.config.port);
+    await assertPortReleased(Number(new URL(record.controlUrl).port));
   } finally {
     process.exitCode = previousExitCode;
   }
@@ -181,8 +180,8 @@ test("a signal during readiness preserves the interruption and a failed shutdown
     assert.equal(record.shutdownError, cleanupError.message);
     assert.equal(process.exitCode, 1);
     assert.deepEqual(signalListenerCounts(), listeners);
-    await rebind(record.config.port);
-    await rebind(Number(new URL(record.controlUrl).port));
+    await assertPortReleased(record.config.port);
+    await assertPortReleased(Number(new URL(record.controlUrl).port));
   } finally {
     process.exitCode = previousExitCode;
   }
@@ -216,8 +215,8 @@ test("a signal during start-lock release rejects startup after its shared shutdo
   assert(written, "startup must reach readiness before the lock is released");
   assert.equal(await records.readViewerRecord(home), null);
   assert.deepEqual(signalListenerCounts(), listeners);
-  await rebind(written.config.port);
-  await rebind(Number(new URL(written.controlUrl).port));
+  await assertPortReleased(written.config.port);
+  await assertPortReleased(Number(new URL(written.controlUrl).port));
 });
 
 function signalListenerCounts() {
@@ -240,13 +239,4 @@ function failLockRelease(t: TestContext, releaseError: Error) {
       },
     };
   });
-}
-
-async function rebind(port: number) {
-  const server = http.createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
-  });
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }

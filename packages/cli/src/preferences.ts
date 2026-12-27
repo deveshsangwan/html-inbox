@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import { readBoundedFile } from "./bounded-file";
 import { hardenPrivateDirectory, ManagedStorageError, PRIVATE_FILE_MODE, writeAtomicPrivateJson } from "./private-storage";
+import { hasCode, optionalStat } from "./sync-files";
 import { isRecord } from "./validation";
 
 export type Appearance = "system" | "light" | "dark";
@@ -19,7 +20,7 @@ export async function readPreferences(home: string): Promise<{ appearance: Appea
   try {
     await hardenPrivateDirectory(home);
   } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) {
+    if (hasCode(error, "ENOENT")) {
       return { appearance: "system" };
     }
 
@@ -27,13 +28,8 @@ export async function readPreferences(home: string): Promise<{ appearance: Appea
   }
 
   const filePath = path.join(home, "preferences.json");
-  const checked = await lstat(filePath).catch((error: unknown) => {
-    if (hasErrorCode(error, "ENOENT")) {
-      return null;
-    }
+  const checked = await optionalStat(filePath);
 
-    throw error;
-  });
   if (!checked) {
     return { appearance: "system" };
   }
@@ -74,8 +70,4 @@ export async function setAppearancePreference(home: string, appearance: Appearan
 
   await writeAtomicPrivateJson(path.join(home, "preferences.json"), { schemaVersion: 1, ...preferences });
   return preferences;
-}
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
 }

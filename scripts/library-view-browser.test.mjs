@@ -359,6 +359,40 @@ test("a return holds its place while the page settles and gives way to the reade
   }
 });
 
+test("going back to a deleted document keeps the browser's own place", { timeout: 30_000 }, async (t) => {
+  let backend;
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+    const documents = [];
+
+    for (let index = 0; index < 24; index += 1) {
+      documents.push(await publishBrowserDocument(backend, `Plan ${index}`, "page.html", "<!doctype html><html><body>Page</body></html>"));
+    }
+
+    return documents;
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openLibrary(page, inboxUrl);
+  const link = page.getByRole("link", { name: "Plan 6", exact: true });
+  await link.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 400));
+  await link.click();
+  await page.locator(".filmstrip").waitFor();
+
+  await backend.deleteDocument(documents[6].id);
+  // Let the cached list discover the deletion before its fonts finish loading.
+  await page.addInitScript(() => {
+    if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") {
+      Object.defineProperty(document.fonts, "ready", { value: new Promise(() => {}) });
+    }
+  });
+
+  await page.goBack();
+  await page.locator(".document-list").waitFor();
+  // The browser can show its own copy of the list first, until the page notices the change and reloads.
+  await link.waitFor({ state: "detached" });
+  await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 5_000 });
+});
+
 // The browser may apply its saved offset at any point during load. Record even a
 // temporary takeover by the app instead of sampling a browser-dependent offset.
 async function trackScrollRestoration(page) {
@@ -376,7 +410,7 @@ async function trackScrollRestoration(page) {
   });
 }
 
-test("going back to a deleted document keeps the browser's own place", { timeout: 30_000 }, async (t) => {
+test("a fresh list leaves scroll restoration to the browser when the opened row is gone", { timeout: 30_000 }, async (t) => {
   let backend;
   const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
     backend = localBackend;
@@ -391,6 +425,7 @@ test("going back to a deleted document keeps the browser's own place", { timeout
   await link.click();
   await page.locator(".filmstrip").waitFor();
   await backend.deleteDocument(documents[2].id);
+
 
   await page.goBack();
   await page.locator(".document-list").waitFor();

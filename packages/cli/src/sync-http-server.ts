@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { type SyncCredentialResolver } from "./sync-client";
 import { type RouteAuthorization, type SyncRoute, type OriginState, type CompleteInventory, parseInteger, parseUuid, parseDigest, parseSafeId, stateFingerprint, SYNC_DEFAULTS, SYNC_LIMITS, IncompleteSyncHistoryError, SYNC_HISTORY_UNAVAILABLE } from "./sync-model";
+import { StagingLeaseCleanupError } from "./sync-staging";
 import { ManagedSyncStore, type InventoryReadiness } from "./sync-store";
 import { routeOriginGrant } from "./sync-ledger-policy";
 import { BINDING_HEADER, credentialsMatch, createEvidence, decodeJson, opaqueToken, parseBinding, parseIdentities, parseIdentityRequest, parseManifestRequest,
@@ -638,7 +639,7 @@ function protocolFailure(error: unknown, authorized: boolean): SyncProtocolError
     return new SyncProtocolError(413, "resource-limit");
   }
 
-  if (/fsync|uncertain|recovery|EIO|ENOSPC|lock deadline/.test(message)) {
+  if (error instanceof StagingLeaseCleanupError || /fsync|uncertain|recovery|EIO|ENOSPC|lock deadline/.test(message)) {
     return new SyncProtocolError(503, "storage-unavailable");
   }
 
