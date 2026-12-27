@@ -549,6 +549,7 @@ test("going back shows the library kept in memory until its documents change", {
   await page.goBack({ waitUntil: "commit" });
   await title("Plan 6").waitFor({ state: "detached" });
   await title("Plan 7").waitFor();
+  await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
   assert.equal(await title("Plan 6").count(), 0);
   assert.equal(await page.evaluate(() => window.tookScrollControl), false);
 });
