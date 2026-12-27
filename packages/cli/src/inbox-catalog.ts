@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { acquireSyncOwnership, createStorageCounters, DurableFiles, openPrivateFile, readPrivateFile } from "./sync-files";
+import { acquireSyncOwnership, createStorageCounters, DurableFiles, openPrivateFile, optionalStat, readPrivateFile } from "./sync-files";
 import { constants } from "node:fs";
-import { lstat, open, readdir, rm, unlink } from "node:fs/promises";
+import { lstat, open, readdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { readBoundedFile } from "./bounded-file";
 import { canonicalizeInboxHome, InboxInspectionError, inspectInboxHome, readInboxIdentity } from "./inbox-home";
 import { ensurePrivateDirectory, hardenPrivateDirectory, ManagedStorageError, PRIVATE_FILE_MODE, writeAtomicPrivateJson } from "./private-storage";
@@ -166,13 +165,7 @@ export async function setDefaultInbox(name: string, catalogHome = getInboxCatalo
 
   await inspectRegisteredInbox(entry);
   const defaultPath = path.join(checkedCatalogHome(catalogHome), "default.json");
-  const existing = await lstat(defaultPath).catch((error: unknown) => {
-    if (hasErrorCode(error, "ENOENT")) {
-      return null;
-    }
-
-    throw error;
-  });
+  const existing = await optionalStat(defaultPath);
 
   // The atomic writer hardens an existing file before replacement, so reject shared inodes first.
   if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) {
@@ -349,11 +342,11 @@ export interface CatalogIdentityTransition {
 
 export async function readCatalogIdentityTransition(home: string, oldInboxId: string, catalogHome = getInboxCatalogHome()): Promise<CatalogIdentityTransition | null> {
   const file = path.join(checkedCatalogHome(catalogHome), "identity-transition.json");
-  const exists = await lstat(file).catch((error: unknown) => {
-    if (hasErrorCode(error, "ENOENT")) return null;
-    throw error;
-  });
-  if (!exists) return null;
+
+  if (!await optionalStat(file)) {
+    return null;
+  }
+
   const value: unknown = JSON.parse((await readPrivateFile(file, 8192)).toString("utf8"));
   if (!isRecord(value) || value.schemaVersion !== 1 || (value.name !== null && typeof value.name !== "string") || typeof value.home !== "string" ||
       typeof value.oldInboxId !== "string" || typeof value.newInboxId !== "string" || Object.keys(value).length !== 5) {
@@ -380,12 +373,9 @@ export async function withCatalogIdentityTransition<T>(
   return withCatalogRegistration(catalogHome, async (root) => {
     const journalPath = path.join(root, "identity-transition.json");
     const files = new DurableFiles(createStorageCounters(), {}, root);
-    const existing = await lstat(journalPath).catch((error: unknown) => {
-      if (hasErrorCode(error, "ENOENT")) return null;
-      throw error;
-    });
     let transition: CatalogIdentityTransition;
-    if (existing) {
+
+    if (await optionalStat(journalPath)) {
       const intent = await openPrivateFile(journalPath, 8192);
       try {
         const value: unknown = JSON.parse((await readBoundedFile(intent, 8192, "Catalog identity transition is too large")).toString("utf8"));
