@@ -194,6 +194,13 @@
           <a href="named-inboxes.html#catalog">Register existing libraries</a>
           in place instead of recreating them.
         </p>
+        <p>
+          On each host, give scripts an
+          <a href="named-inboxes.html#selection">explicit destination</a>
+          before registering the first inbox. Scripts that relied on the
+          automatic choice of <code>~/.html-inbox</code> can keep using it
+          with <code>--home "$HOME/.html-inbox"</code>.
+        </p>
         <div class="docs-code">
           <pre role="region" tabindex="0" aria-label="Create separate inboxes on the Mac"><code>html-inbox inbox create work --home "$HOME/html-work"
 html-inbox inbox create personal --home "$HOME/html-personal"</code></pre>
@@ -294,7 +301,8 @@ html-inbox sync configure --inbox personal --config "$config/runtime.json" --jso
 html-inbox sync mapping add --inbox personal --config "$config/mapping.json" --json</code></pre>
         </div>
         <p>
-          Check both responses for the same route ID and revision.
+          Compare the two hosts’ <code>sync mapping add</code> results.
+          The route ID and revision should match.
           <code>reconnecting</code> is normal during setup. Enable the server
           worker first, then run the same commands on the Mac.
         </p>

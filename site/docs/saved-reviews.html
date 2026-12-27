@@ -202,6 +202,16 @@ html-inbox viewer status --inbox reviews</code></pre>
           <a href="security-storage.html#storage">File permissions</a> don’t
           encrypt reports or isolate agents running as you.
         </p>
+        <p>
+          If status shows <code>conflict</code> because another viewer uses
+          the default port <code>3217</code>, leave it running. Start the new
+          viewer on a free port before publishing. For example, if
+          <code>4321</code> is free, run
+          <code>html-inbox viewer --inbox reviews --port 4321</code>.
+          Later publishes reuse that port unless
+          <a href="viewer.html#configuration"><code>HTML_INBOX_PORT</code></a>
+          overrides it.
+        </p>
 
         <h2 id="save">Save the first review in Codex</h2>
         <p>In a worktree with a change to review, adapt this prompt to your diff.</p>
@@ -222,6 +232,14 @@ html-inbox viewer status --inbox reviews</code></pre>
           <pre role="region" tabindex="0" aria-label="Save an existing review"><code>html-inbox publish ./checkout-before.html --inbox reviews \
   --title "Checkout retries" --type review</code></pre>
         </div>
+        <p>
+          In a new inbox, a viewer startup failure can prevent the save.
+          If you don’t get a document URL, keep the source file and check
+          <code>html-inbox list --inbox reviews --json</code> for the filename
+          and creation time. After resolving the viewer issue, reopen an
+          existing copy from the library. Publish again only if the review
+          is missing.
+        </p>
         <p>
           Open the printed document URL on the host. Choose <strong>Back to
           inbox</strong> and bookmark the library. The saved page is a copy.
@@ -246,8 +264,8 @@ html-inbox viewer status --inbox reviews</code></pre>
           <li>
             From a terminal outside the worktree, run the commands below.
             Match the ID in the list to the end of the saved URL and reopen
-            the report. Finish your usual Git cleanup only after saving any
-            other work you need.
+            the report. Keep the worktree until you’ve verified the saved
+            copy and saved any other work you need.
           </li>
         </ol>
         <div class="docs-code">

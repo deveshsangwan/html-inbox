@@ -186,6 +186,12 @@
           run both lines. For an existing inbox, run only the status check
           with its name and review what’s already in the library.
         </p>
+        <p>
+          Once you register the first inbox, scripts can no longer rely on
+          the automatic choice of <code>~/.html-inbox</code>. Give them an
+          <a href="named-inboxes.html#selection">explicit destination</a>
+          such as <code>--home "$HOME/.html-inbox"</code> to keep using that library.
+        </p>
         <div class="docs-code">
           <pre role="region" tabindex="0" aria-label="Check the phone library on the host"><code>html-inbox inbox create phone --home "$HOME/html-phone"
 html-inbox viewer status --inbox phone</code></pre>
@@ -201,11 +207,16 @@ html-inbox viewer status --inbox phone</code></pre>
 
         <h2 id="access">Choose how the phone connects</h2>
         <p>
-          If status already shows the access you want and a running viewer,
-          keep its URL and skip to the prompt. Otherwise, stop the selected
-          running viewer with <code>html-inbox viewer stop --inbox phone</code>
-          before switching modes. A new inbox starts out stopped. Choose one
-          of the following options only if you want to change its saved access.
+          If the saved access already works for your phone, use the running
+          viewer’s URL or start it with <code>html-inbox viewer --inbox phone</code>
+          and skip to the prompt. Before changing access, stop any running
+          viewer for this inbox with <code>html-inbox viewer stop --inbox phone</code>.
+          Then choose one of the options below.
+        </p>
+        <p>
+          If another viewer uses port <code>3217</code>, add a free local
+          port such as <code>--port 4321</code> to the start command for
+          either mode. This leaves the Tailscale HTTPS port unchanged.
         </p>
         <h3>Across networks with Tailscale</h3>
         <p>
@@ -237,8 +248,6 @@ html-inbox viewer status --inbox phone</code></pre>
           An empty library is a successful first check. If it times out,
           check the address, firewall and
           <a href="lan.html#network-reachability">device isolation on the network</a>.
-          For either mode, if another inbox uses the default local port,
-          add a free port such as <code>--port 4321</code> to the start command.
         </p>
 
         <h2 id="review">Ask for a review you can read on a narrow screen</h2>
