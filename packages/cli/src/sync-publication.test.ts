@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -30,6 +30,21 @@ async function publicationFixture(t: TestContext) {
   const env = { PATH: process.env.PATH, HOME: root, HTML_INBOX_CATALOG_HOME: catalogHome, HTML_INBOX_HOME: entry.home };
   return { root, entry, store, route, filePath, env };
 }
+
+test("an invalid viewer port rejects managed publish before saving or queueing a document", async (t) => {
+  const { env, filePath, store } = await publicationFixture(t);
+  const before = await store.snapshot();
+
+  const result = spawnSync(process.execPath, [
+    path.join(__dirname, "index.js"), "publish", filePath, "--title", "Port check", "--type", "report",
+    "--inbox", "source", "--wait-ms", "100", "--json",
+  ], { env: { ...env, HTML_INBOX_PORT: "invalid" }, encoding: "utf8", timeout: 5000 });
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /HTML_INBOX_PORT must be an integer/);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(await store.snapshot(), before);
+});
 
 for (const failure of [
   { code: "unauthorized", recorded: false },
