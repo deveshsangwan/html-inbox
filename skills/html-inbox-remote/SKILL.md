@@ -1,9 +1,11 @@
 ---
 name: html-inbox-remote
-description: Publish a read-only HTML Inbox snapshot to Cloudflare Pages. Use for configuring, inspecting, recovering or revoking a hosted snapshot. For a live library over LAN or Tailscale, use html-inbox.
+description: Use only to configure, publish, inspect, recover or revoke a read-only HTML Inbox snapshot on Cloudflare Pages. For saved reports, sync or live access over LAN or Tailscale, use html-inbox. Skip ordinary website deployments.
 ---
 
 # Remote HTML Inbox
+
+Confirm the request concerns a hosted HTML Inbox snapshot before choosing an operation. A request to open a report on a phone or share a link alone does not authorize an upload. If the sharing model is unclear, explain the choices and wait for the user's selection. A snapshot can expose every eligible original in the selected library to anyone with the link.
 
 Operate a Cloudflare Pages static snapshot of eligible local originals in the selected HTML Inbox. Public static and cloud exports exclude synced imports, detached imports and fork-inherited originals. Reading or relaying an authorized copy does not authorize public republication. The local library remains the document source of truth; this skill never edits stored documents. Local publishing or deletion changes the live library, while Cloudflare changes only after a successful remote snapshot operation. Exported and hosted snapshots are read-only independent copies with no live deletion controls or live viewer credentials. Live deletion preserves the original source file and existing snapshots.
 
@@ -17,7 +19,7 @@ npx skills@1.7.0 add deveshsangwan/html-inbox --skill html-inbox
 
 The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox itself, including the fallback used by an already-installed skill, requires Node.js 20 or newer.
 
-Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
+Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed `html-inbox` directory contains `SKILL.md`, `references/cli-resolution.md`, `references/library-selection.md`, `references/document-design.md`, `references/document-appearance.md`, `assets/document-template.html` and `scripts/windows-cli.cjs`. Installer exit code zero alone does not prove every selected agent target succeeded.
 
 ## Resolve the CLI
 
