@@ -235,9 +235,14 @@ export async function getControlHealth(controlUrl: string, options: { deadlineAt
     }
 
     assertUuidV4(value.processId, "Viewer process identity");
+    const { ordinaryReadLimit } = value;
+    if (ordinaryReadLimit !== undefined &&
+        (typeof ordinaryReadLimit !== "number" || !Number.isSafeInteger(ordinaryReadLimit) || ordinaryReadLimit < 0)) {
+      return { state: "invalid" };
+    }
+
     return { state: "ready", instanceId: value.instanceId, processId: value.processId, pid: value.pid,
-      ordinaryReadLimit: typeof value.ordinaryReadLimit === "number" && Number.isSafeInteger(value.ordinaryReadLimit)
-        ? value.ordinaryReadLimit : undefined,
+      ...(ordinaryReadLimit === undefined ? {} : { ordinaryReadLimit }),
       managedCompatible: isRecord(value.capabilities) && Array.isArray(value.capabilities.managedLedgerSchemas) &&
         value.capabilities.managedLedgerSchemas.includes(1) && value.capabilities.dynamicFormatSwitch === true };
   } catch (error) {

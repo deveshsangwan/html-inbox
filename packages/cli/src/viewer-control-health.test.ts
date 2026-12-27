@@ -47,6 +47,23 @@ test("viewer health uses native HTTP without entering the runtime fetch dispatch
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test("viewer health distinguishes an advertised zero limit from an older viewer", async (t) => {
+  let ordinaryReadLimit = 0;
+  const url = await controlServer(t, (_request, response) => {
+    response.end(JSON.stringify({ ...health, ordinaryReadLimit }));
+  });
+
+  for (ordinaryReadLimit of [0, 1024]) {
+    const result = await getControlHealth(url);
+    assert.equal(result.state, "ready");
+    assert.equal(result.ordinaryReadLimit, ordinaryReadLimit);
+  }
+
+  for (ordinaryReadLimit of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(await getControlHealth(url), { state: "invalid" });
+  }
+});
+
 for (const budget of ["default", "caller"] as const) {
   test(`viewer health rejects an HTTP upgrade with the ${budget} deadline and closes its socket`, { timeout: 2000 }, async (t) => {
     let closed = () => {};
