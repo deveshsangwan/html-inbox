@@ -1,0 +1,1909 @@
+{
+  "node": "v20.20.2",
+  "platform": "linux",
+  "seed": "0.7.3",
+  "results": [
+    {
+      "version": "0.2.2",
+      "observations": {
+        "ordinary": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "managed": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "missing-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "unknown-schema": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "truncated-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "interrupted-enrollment": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "unknown-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "missing-barrier": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "empty",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Document not found: <uuid>",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          }
+        ],
+        "both-missing": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "empty",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Document not found: <uuid>",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          }
+        ],
+        "ordinary-over-unknown": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.5.0",
+      "observations": {
+        "ordinary": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "managed": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "missing-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "unknown-schema": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "truncated-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "interrupted-enrollment": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "unknown-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: EEXIST: file already exists, mkdir '<fixture>/library/documents'",
+            "changed": [],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "missing-barrier": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "empty",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Document not found: <uuid>",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          }
+        ],
+        "both-missing": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "empty",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Document not found: <uuid>",
+            "changed": [
+              ".",
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": []
+          }
+        ],
+        "ordinary-over-unknown": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.6.2",
+      "observations": {
+        "ordinary": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "managed": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "sync/ledger.json"
+            ],
+            "touched": [
+              "sync",
+              "sync/bodies",
+              "sync/staging"
+            ]
+          }
+        ],
+        "missing-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-schema": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "truncated-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "interrupted-enrollment": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "missing-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "both-missing": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "ordinary-over-unknown": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.7.1",
+      "observations": {
+        "ordinary": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "managed": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "sync/ledger.json"
+            ],
+            "touched": [
+              "sync",
+              "sync/bodies",
+              "sync/staging"
+            ]
+          }
+        ],
+        "missing-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-schema": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "truncated-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "interrupted-enrollment": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "missing-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "both-missing": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "ordinary-over-unknown": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.7.3",
+      "observations": {
+        "ordinary": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "managed": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "sync/ledger.json"
+            ],
+            "touched": [
+              "sync",
+              "sync/bodies",
+              "sync/staging"
+            ]
+          }
+        ],
+        "missing-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-schema": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "truncated-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "interrupted-enrollment": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "missing-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "both-missing": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "ordinary-over-unknown": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ]
+      }
+    },
+    {
+      "version": "0.7.4",
+      "observations": {
+        "ordinary": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash"
+            ],
+            "touched": [
+              ".",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ]
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "documents",
+              "documents/.staging",
+              "documents/.trash",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/index.html",
+              "documents/e880c643-33eb-4098-a877-60032bc782e2/metadata.json"
+            ],
+            "touched": [
+              "."
+            ]
+          }
+        ],
+        "managed": [
+          {
+            "command": "list",
+            "exit": 0,
+            "outcome": "listed",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 0,
+            "outcome": "saved",
+            "changed": [
+              "preferences.json"
+            ],
+            "touched": [
+              "."
+            ]
+          },
+          {
+            "command": "delete",
+            "exit": 0,
+            "outcome": "deleted",
+            "changed": [
+              "sync/ledger.json"
+            ],
+            "touched": [
+              "sync",
+              "sync/bodies",
+              "sync/staging"
+            ]
+          }
+        ],
+        "missing-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier or invalid sync area has no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-schema": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "truncated-ledger": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Expected double-quoted property name in JSON at position 19",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "interrupted-enrollment": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed enrollment is incomplete; explicit recovery is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "unknown-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed format barrier is missing or invalid",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "missing-barrier": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: ENOENT: no such file or directory, lstat '<fixture>/library/documents'",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "both-missing": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Managed artifacts have no authoritative ledger; offline inspection is required",
+            "changed": [],
+            "touched": []
+          }
+        ],
+        "ordinary-over-unknown": [
+          {
+            "command": "list",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "preferences",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          },
+          {
+            "command": "delete",
+            "exit": 1,
+            "outcome": "error",
+            "diagnostic": "html-inbox: Unsupported managed store schema version",
+            "changed": [],
+            "touched": []
+          }
+        ]
+      }
+    }
+  ]
+}

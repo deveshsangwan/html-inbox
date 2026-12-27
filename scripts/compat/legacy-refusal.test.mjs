@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkRefusal } from "./check-refusal.mjs";
 import { changes, copyTree, observe, snapshot } from "./legacy-refusal.mjs";
 
@@ -71,14 +73,14 @@ test("restoring the fixture keeps the anchor and private modes", { skip: process
   assert.equal(lstatSync(join(target, "sync", "ledger.json")).mode & 0o777, 0o600);
 });
 
+const reportPath = fileURLToPath(new URL("./results/probe-20.20.2.json", import.meta.url));
+
+function readReport() {
+  return JSON.parse(readFileSync(reportPath, "utf8"));
+}
+
 test("a refusal must cover every command and leave the fixture intact", () => {
-  const observations = Object.fromEntries([
-    "missing-ledger", "unknown-schema", "truncated-ledger", "interrupted-enrollment",
-    "unknown-barrier", "missing-barrier", "both-missing", "ordinary-over-unknown",
-  ].map(name => [name, ["list", "preferences", "delete"].map(command => ({
-    command, outcome: "error", exit: 1, diagnostic: "unknown format", changed: [], touched: [],
-  }))]));
-  const result = { version: "0.7.4", observations };
+  const result = readReport().results.find(client => client.version === "0.7.4");
   checkRefusal(result);
 
   for (const mutation of [{ outcome: "empty", exit: 0 }, { changed: ["documents"] }, { touched: ["."] }]) {
@@ -87,6 +89,50 @@ test("a refusal must cover every command and leave the fixture intact", () => {
     assert.throws(() => checkRefusal(copy), /missing-barrier list/);
   }
 
-  observations["unknown-schema"].pop();
+  result.observations["unknown-schema"].pop();
   assert.throws(() => checkRefusal(result), /unknown-schema/);
+});
+
+test("a client that also fails on a healthy managed library cannot prove refusal", () => {
+  const result = readReport().results.find(client => client.version === "0.6.2");
+  checkRefusal(result);
+
+  for (const [index, row] of result.observations["missing-ledger"].entries()) {
+    const copy = structuredClone(result);
+    copy.observations.managed[index] = row;
+
+    assert.throws(() => checkRefusal(copy), /managed control for 0\.6\.2/);
+  }
+
+  result.observations.managed[2].changed = [];
+  assert.throws(() => checkRefusal(result), /managed control for 0\.6\.2/);
+});
+
+test("symlinked entry points still validate reports and probe arguments", { skip: process.platform === "win32" }, t => {
+  const root = mkdtempSync(join(tmpdir(), "refusal-links-"));
+  t.after(() => rmSync(root, { recursive: true }));
+
+  for (const name of ["check-refusal.mjs", "legacy-refusal.mjs"]) {
+    symlinkSync(fileURLToPath(new URL(name, import.meta.url)), join(root, name));
+  }
+
+  const run = (...args) => spawnSync(process.execPath, args, { cwd: root, encoding: "utf8" });
+  const probe = run("legacy-refusal.mjs");
+  assert.equal(probe.status, 1);
+  assert.match(probe.stderr, /Pass a seed CLI/);
+
+  const baseline = run("check-refusal.mjs", reportPath);
+  assert.equal(baseline.status, 0, baseline.stderr);
+  assert.match(baseline.stdout, /96 refusals/);
+
+  for (const layout of ["missing-ledger", "truncated-ledger"]) {
+    const report = readReport();
+    const legacy = report.results.find(client => client.version === "0.5.0");
+    legacy.observations[layout][1].changed = [];
+    writeFileSync(join(root, "bad.json"), JSON.stringify(report));
+
+    const check = run("check-refusal.mjs", "bad.json");
+    assert.equal(check.status, 1);
+    assert.ok(check.stderr.includes(`0.5.0 ${layout}`), check.stderr);
+  }
 });

@@ -6,7 +6,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const id = "e880c643-33eb-4098-a877-60032bc782e2";
 const commands = {
@@ -198,17 +198,27 @@ function probe(executable, root, layout, command) {
   return { command, exit: result.status, ...observe(command, result, root), ...delta };
 }
 
+export function checkControl(version, layout, rows) {
+  const context = `Failed ${layout} control for ${version}: ${JSON.stringify(rows)}`;
+  assert.deepEqual(rows?.map(row => [row.command, row.exit, row.outcome]), [
+    ["list", 0, "listed"], ["preferences", 0, "saved"], ["delete", 0, "deleted"],
+  ], context);
+
+  const deletedPath = layout === "managed" ? "sync/ledger.json" : `documents/${id}/metadata.json`;
+  assert(rows[1].changed.includes("preferences.json"), context);
+  assert(rows[2].changed.includes(deletedPath), context);
+}
+
 function probeClient(executable, root) {
   const version = requireSuccess(run(executable, root, ["--version"]));
   const observations = {};
+  const supportsManaged = version === "0.6.2" || /^0\.7\./.test(version);
 
   for (const layout of layouts) {
     const rows = Object.keys(commands).map(command => probe(executable, root, layout, command));
-    if (layout === "ordinary" || (layout === "managed" && /^0\.7\./.test(version))) {
-      assert.deepEqual(rows.map(row => row.outcome), ["listed", "saved", "deleted"],
-        `Failed ${layout} control for ${version}: ${JSON.stringify(rows)}`);
-      assert(rows[1].changed.includes("preferences.json"));
-      assert(rows[2].changed.includes(layout === "managed" ? "sync/ledger.json" : `documents/${id}/metadata.json`));
+
+    if (layout === "ordinary" || (layout === "managed" && supportsManaged)) {
+      checkControl(version, layout, rows);
     }
 
     observations[layout] = rows;
@@ -234,6 +244,6 @@ function main([seedPath, ...clientPaths]) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2));
 }

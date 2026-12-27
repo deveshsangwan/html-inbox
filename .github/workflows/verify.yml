@@ -110,7 +110,7 @@ jobs:
 
       - name: Test harness checks
         if: startsWith(matrix.shard, '1/')
-        run: node --expose-gc --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/verify-published-release.test.mjs
+        run: node --expose-gc --test scripts/viewer-systemd-cleanup.test.mjs scripts/run-unit-tests.test.mjs scripts/release-policy.test.mjs scripts/verify-published-release.test.mjs scripts/compat/legacy-refusal.test.mjs
 
       - name: Package smoke test
         if: startsWith(matrix.shard, '1/')

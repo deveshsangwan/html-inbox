@@ -6,12 +6,13 @@ const { DatabaseSync } = require("node:sqlite");
 const { ManagedSyncStore } = require("../../../packages/cli/dist/sync-store");
 
 function measure(run) {
-  const start = performance.now();
   const cpu = process.cpuUsage();
+  const start = performance.now();
   const value = run();
+  const wallMs = performance.now() - start;
   const delta = process.cpuUsage(cpu);
 
-  return { value, wallMs: performance.now() - start, cpuMs: (delta.user + delta.system) / 1000 };
+  return { value, wallMs, cpuMs: (delta.user + delta.system) / 1000 };
 }
 
 function compare(ledger) {
