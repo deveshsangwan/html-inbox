@@ -108,18 +108,23 @@ export function workflowOutputs(plan, isDraft) {
   const preview = isDraft && plan.source && !plan.skills && plan.tests.length === 0;
 
   const focused = plan.tests.length > 0;
-  const matrix = [{ os: "windows-latest", node: 24, shard: "1/1" }];
+  const matrix = [];
 
+  // Queue the long macOS jobs first because they compete for fewer runners.
   // Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
   const platforms = preview
     ? [["ubuntu-latest", 24]]
-    : [["ubuntu-latest", 20], ["ubuntu-latest", 24], ["macos-latest", 20]];
+    : [["macos-latest", 20], ["ubuntu-latest", 24], ["ubuntu-latest", 20]];
 
   for (const [os, node] of platforms) {
-    for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "general"]) {
+    const shards = os === "macos-latest" ? ["2/2", "1/2", "general"] : ["1/2", "2/2", "general"];
+
+    for (const shard of focused ? ["1/1"] : shards) {
       matrix.push({ os, node, shard });
     }
   }
+
+  matrix.push({ os: "windows-latest", node: 24, shard: "1/1" });
 
   return { ...plan, preview, matrix };
 }
