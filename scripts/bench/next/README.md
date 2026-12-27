@@ -7,7 +7,7 @@ These are local diagnostics. Run one at a time after `pnpm build` from the repos
 | [Listing, pages and search](library.md) (#91, #106, #107) | Try paging live output before indexing search. Preserve complete static output. Measure admission under actual concurrent HTTP load separately. |
 | [Copy and preview](copy.md) (#100, #101) | Repeat HTTP requests benefit from reuse. Measure distinct-copy stalls and browser traffic before retaining user content or starting a worker. |
 | [Managed reads and export](export.md) (#96, #109) | Preserve per-body validation and full output replacement. Both cached input and reused output can outlive their authority. |
-| [Notification hints and storage ownership](notifications.md) (#111) | Keep polling. A simulated missed notification can change the outcome at a deadline. |
+| [Notification hints and storage ownership](notifications.md) (#111) | Keep polling. Stretching the fallback from 40 to 120 ms can miss a deadline when a hint is lost. The 40 ms hint variant saves no reads on normal completion. |
 | [Retention and old readers](retention.md) (#105, #112) | Keep final bodies and enrollment copies. A durable delete can coexist with active readers and outbound work. |
 
 ## What would justify indexed storage?
