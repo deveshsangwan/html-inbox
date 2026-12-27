@@ -2,6 +2,32 @@
 
 The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
 
+## Prepare 0.7.4
+
+Use `main`, version `0.7.4` and tag `latest` after approval. Keep both skill fallbacks at 0.7.1. Include the [upgrade notes](../CHANGELOG.md#upgrade-to-074) and replace the unreleased heading with the release date when cutting the patch.
+
+Before dispatch, check an upgrade from the published 0.7.3 archive. In a clean checkout with pinned dependencies installed, run the following from the repository root on Linux with Node 24. Set `NODE20_BIN` to the absolute directory containing Node 20 and its npm. The checksum pins the previous release to the bytes recorded by npm.
+
+```bash
+set -euo pipefail
+: "${NODE20_BIN:?Set NODE20_BIN to the Node 20 bin directory}"
+test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+test "$("$NODE20_BIN/node" -p 'process.versions.node.split(".")[0]')" = 20
+archives=$(mktemp -d)
+previous="$archives/html-inbox-0.7.3.tgz"
+candidate="$archives/html-inbox-0.7.4.tgz"
+curl -fsS https://registry.npmjs.org/html-inbox/-/html-inbox-0.7.3.tgz -o "$previous"
+echo "8f3bef357bd2722ca2a4df10f22a7226066eb1938ac27ce278a46132eaf2172456f26ab89196825824100064526820170966bcf5bf96f257ed97a02a6dde27c9  $previous" | sha512sum -c -
+(cd ./packages/cli && npm pack --ignore-scripts=false --pack-destination "$archives")
+sha512sum "$candidate" > "$archives/candidate.sha512"
+node scripts/package-smoke.mjs "$candidate" --upgrade-from "$previous"
+sha512sum -c "$archives/candidate.sha512"
+PATH="$NODE20_BIN:$PATH" node scripts/package-smoke.mjs "$candidate" --upgrade-from "$previous"
+sha512sum -c "$archives/candidate.sha512"
+```
+
+The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Network replication and service upgrades need separate checks. Retain the candidate digest with the release evidence and compare it with the artifact from the approved build.
+
 ## Prepare 0.7.2
 
 This patch release accepts a changed device number for an otherwise unchanged managed inbox and replaces the library's toolbar. Use `main`, version `0.7.2` and tag `latest`. It keeps the 0.7.1 commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2. Both skill fallbacks stay pinned to the published 0.7.1. Include the [0.7.2 upgrade notes](../CHANGELOG.md#upgrade-to-072).
