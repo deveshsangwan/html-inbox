@@ -102,6 +102,32 @@ test("Search Console verification is independent of GA4 and scoped to the homepa
   assert.equal(await readFile(homepage, "utf8"), combined);
 });
 
+test("Bing verification works alone or alongside Google verification on the homepage", async t => {
+  const output = await mkdtemp(join(tmpdir(), "site-bing-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const homepage = join(output, "index.html");
+  const token = "0123ABcd".repeat(4);
+  const tag = `<meta name="msvalidate.01" content="${token}" />`;
+
+  await buildSite(output, "", "", token);
+  const html = await readFile(homepage, "utf8");
+  assert.ok(html.split("</head>")[0].includes(tag));
+  assert.doesNotMatch(html, /analytics\.js|google-site-verification/);
+  assert.doesNotMatch(await readFile(join(output, "docs/index.html"), "utf8"), /msvalidate/);
+
+  await buildSite(output, testId, "google-token", token);
+  const combined = await readFile(homepage, "utf8");
+  assert.ok(combined.includes(tag));
+  assert.match(combined, /google-site-verification/);
+  assert.match(combined, /analytics\.js/);
+
+  await assert.rejects(buildSite(output, "", "", '"><script>'), /BING_SITE_VERIFICATION/);
+  assert.equal(await readFile(homepage, "utf8"), combined);
+
+  await buildSite(output, "");
+  assert.doesNotMatch(await readFile(homepage, "utf8"), /msvalidate/);
+});
+
 test("configured builds reject missing or duplicate head endings and identify the page", async t => {
   const cwd = await mkdtemp(join(tmpdir(), "site-head-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));

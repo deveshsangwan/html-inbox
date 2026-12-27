@@ -11,6 +11,13 @@ With a measurement ID configured, the production [website](https://deveshsangwan
 
 The build adds the verification tag only on the homepage. This works independently of Google Analytics. Both variables can be set before a single deployment.
 
+## Verify the site in Bing Webmaster Tools
+
+1. In [Bing Webmaster Tools](https://www.bing.com/webmasters/), add `https://deveshsangwan.github.io/html-inbox/` manually and choose **HTML Meta Tag**.
+2. Set the `BING_SITE_VERIFICATION` variable on the `github-pages` environment to the 32 hexadecimal characters in the `msvalidate.01` tag's `content` attribute.
+3. After the Pages deployment from `main`, confirm the tag on the live homepage and click **Verify**. Keep the variable in place. This works independently of Google verification and analytics.
+4. Check **Sitemaps** and submit the [sitemap](https://deveshsangwan.github.io/html-inbox/sitemap.xml) if missing.
+
 ## Configure the existing stream
 
 1. Review the [Analytics terms](https://marketingplatform.google.com/about/analytics/terms/us/) and applicable privacy, disclosure and consent requirements before enabling. Cookieless measurement still sends data to Google. This implementation does not obtain consent. Leave the variable unset where prior consent is required.
