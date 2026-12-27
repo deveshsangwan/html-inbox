@@ -110,7 +110,7 @@ export function parseLedger(value: unknown): SyncLedger {
     record.checkpoints = {};
   }
 
-  if (!Object.hasOwn(record, "runtime")) {
+  if (!Object.hasOwn(record, "runtime") && !Object.hasOwn(record, "publicationIntents")) {
     record.runtime = null;
     record.publicationIntents = {};
   }
@@ -119,14 +119,14 @@ export function parseLedger(value: unknown): SyncLedger {
     record.routeRetries = {};
   }
 
-  const runtime = record.runtime === null ? null : parseObject(record.runtime, "runtime configuration");
-  if (runtime) {
-    assertExactKeys(runtime, ["revision", "config"]);
-  }
-
   assertExactKeys(record, ["routeRetries", "runtime", "publicationIntents", "schemaVersion", "inboxId", "historyEpoch", "storageIncarnation", "ownerAnchor", "generation", "nextOriginVersion", "originKeys", "records", "routes", "outbox", "receipts", "checkpoints", "historyCheckpoints", "migration", "worker"]);
   if (record.schemaVersion !== 1) {
     throw new Error("Unsupported managed store schema version");
+  }
+
+  const runtime = record.runtime === null ? null : parseObject(record.runtime, "runtime configuration");
+  if (runtime) {
+    assertExactKeys(runtime, ["revision", "config"]);
   }
 
   const anchor = parseObject(record.ownerAnchor, "owner anchor");
@@ -206,9 +206,11 @@ export function parseLedger(value: unknown): SyncLedger {
     }
   }
 
-  for (const [key, checkpoint] of Object.entries({ ...ledger.historyCheckpoints, ...ledger.checkpoints })) {
-    if (key !== outboxKey(checkpoint.routeId, checkpoint.revision, "inventory") || !ledger.routes[checkpoint.routeId]) {
-      throw new Error("Ledger checkpoint binding conflict");
+  for (const checkpoints of [ledger.historyCheckpoints, ledger.checkpoints]) {
+    for (const [key, checkpoint] of Object.entries(checkpoints)) {
+      if (key !== outboxKey(checkpoint.routeId, checkpoint.revision, "inventory") || !ledger.routes[checkpoint.routeId]) {
+        throw new Error("Ledger checkpoint binding conflict");
+      }
     }
   }
 
