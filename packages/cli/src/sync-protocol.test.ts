@@ -84,6 +84,25 @@ async function descriptor(a: Inbox, id: string): Promise<OriginState> {
   return toOriginState(record);
 }
 
+test("a push builds only the manifest and holdings inventories across multiple offers", { timeout: 30_000 }, async (t) => {
+  const f = await pair(t);
+  const inventory = t.mock.method(f.a.store, "inventory");
+  for (const id of ["z", "a", "c"]) {
+    await f.a.store.publish(input, id);
+  }
+
+  const initial = await f.run(f.a, f.outbound);
+  assert.equal(initial.routes[0].status, "confirmed");
+  assert.equal(initial.routes[0].transferred, 3);
+  assert.equal(inventory.mock.callCount(), 2);
+  assert.equal((await f.b.store.listDocuments()).length, 3);
+
+  const unchanged = await f.run(f.a, f.outbound);
+  assert.equal(unchanged.routes[0].status, "confirmed");
+  assert.equal(unchanged.routes[0].transferred, 0);
+  assert.equal(inventory.mock.callCount(), 4);
+});
+
 test("real HTTPS payload push works with source listener unavailable; exact bytes, durable receipts and no-op scans", { timeout: 30_000 }, async (t) => {
   const f = await pair(t);
   await f.a.store.publish(input, "Case-ID");
