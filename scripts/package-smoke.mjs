@@ -581,7 +581,10 @@ async function checkPatchUpgrade(previous, candidate, name) {
   assert.equal(before.length, 1);
   assert.equal(before[0].title, "Before");
 
-  const snapshot = await cli(previous, "export", "--out", output);
+  // A generated base64url token can start with a dash. Exercise it on every upgrade.
+  const capability = Buffer.alloc(16, 0xfb).toString("base64url");
+  const snapshot = await cli(previous, "export", "--out", output, `--capability=${capability}`);
+  assert.equal(snapshot.capability, capability);
   assert.equal(snapshot.manifest.documentCount, 1);
   assert.equal(snapshot.inboxPath, `/i/${snapshot.capability}`);
   assert.ok(snapshot.ownerId);
@@ -603,7 +606,7 @@ async function checkPatchUpgrade(previous, candidate, name) {
     assert.deepEqual(updated.document, status.document);
   }
 
-  const exported = await cli(candidate, "export", "--out", output, "--capability", snapshot.capability);
+  const exported = await cli(candidate, "export", "--out", output, `--capability=${snapshot.capability}`);
   assert.equal(exported.ownerId, snapshot.ownerId);
   assert.equal(exported.inboxPath, snapshot.inboxPath);
   assert.equal(exported.manifest.documentCount, 2);
