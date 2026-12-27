@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
@@ -45,7 +45,45 @@ export async function submitChanges(key, files, send = fetch) {
   console.log(`IndexNow returned HTTP ${response.status} for ${urlList.length} changed page(s).`);
 }
 
-async function run(action, key, before) {
+function readActions(path) {
+  const result = execFileSync("gh", ["api", `repos/{owner}/{repo}/actions/${path}`], {
+    encoding: "utf8", timeout: 15_000,
+  });
+
+  return JSON.parse(result);
+}
+
+export function pendingFiles(cwd, load = readActions) {
+  const { workflow_runs: runs } = load("workflows/pages.yml/runs?branch=main&event=push&status=success&per_page=10");
+
+  for (const { id, head_sha: sha } of runs) {
+    if (!Number.isSafeInteger(id) || !/^[0-9a-f]{40}$/.test(sha)) {
+      throw new Error("Invalid Pages workflow run.");
+    }
+
+    const { jobs } = load(`runs/${id}/jobs`);
+    const recorded = jobs.some(job => job.steps.some(step =>
+      step.name === "Record IndexNow checkpoint" && step.conclusion === "success"
+    ));
+
+    if (!recorded || spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd }).status !== 0) {
+      continue;
+    }
+
+    // Include both the old and new URLs when a guide moves.
+    const changes = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", sha, "HEAD", "--", "site"], { cwd, encoding: "utf8" });
+
+    return changes.split("\0");
+  }
+
+  // First use or expired history. Include removals even if the first deployment failed.
+  console.log("No recent IndexNow checkpoint. Replaying public page history.");
+  const history = execFileSync("git", ["log", "--first-parent", "--format=", "--name-only", "--no-renames", "-z", "--", "site"], { cwd, encoding: "utf8" });
+
+  return history.split("\0");
+}
+
+async function run(action, key) {
   if (!key) {
     console.log("IndexNow is disabled.");
     return;
@@ -60,15 +98,13 @@ async function run(action, key, before) {
     return;
   }
 
-  if (action !== "submit" || !/^[0-9a-f]{40}$/.test(before)) {
-    throw new Error("Submitting changes requires a valid previous commit.");
+  if (action !== "submit") {
+    throw new Error("Expected prepare or submit.");
   }
 
-  // Include both the old and new URLs when a guide moves.
-  const changes = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", before, "HEAD", "--", "site"], { encoding: "utf8" });
-  await submitChanges(key, changes.split("\0"));
+  await submitChanges(key, pendingFiles(process.cwd()));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await run(process.argv[2], process.env.INDEXNOW_KEY, process.env.BEFORE_SHA);
+  await run(process.argv[2], process.env.INDEXNOW_KEY);
 }

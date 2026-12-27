@@ -48,6 +48,8 @@ Check **Reports → Realtime** for `page_view`. In **Pages and screens**, choose
 
 1. Generate a dedicated key, for example with `openssl rand -hex 24`. Never reuse a password or API credential. Store it as the `INDEXNOW_KEY` secret in the `github-pages` environment. The deployed key file is publicly readable by design.
 2. Deploy Pages from `main` to publish the ownership file under `/html-inbox/`. The workflow supplies that project-scoped file URL with each submission. It has no authority over sibling sites.
-3. After a push to `main` deploys successfully, check the notification step. It sends only added, changed or removed homepage and guide URLs from that push. A manual deployment republishes the key file without sending URLs. Use the sitemap for discovery of existing pages.
+3. After a push to `main` deploys successfully, check the notification step. It compares the deployed commit with the last successfully notified push. This includes homepage and guide additions, edits and removals from any intervening canceled or failed deployments. A manual deployment republishes the key file without sending URLs or advancing the checkpoint.
 
-HTTP 200 or 202 acknowledges receipt or pending validation. A rejected notification leaves the successful deployment in place. Check the workflow log before retrying. To disable, remove the secret and redeploy to remove the ownership file.
+The workflow reads job results for up to ten recent successful Pages pushes to `main`. On first use or when no checkpoint is available in that history, it submits all canonical homepage and guide paths from the branch’s first-parent history once, including removed guides. Rewriting branch history can make past removals unrecoverable.
+
+HTTP 200 or 202 acknowledges receipt or pending validation. A rejected notification leaves the successful deployment in place. The next successful push deployment retries outstanding changes. A canceled run may cause duplicate submissions. To disable, remove the secret and redeploy to remove the ownership file.
