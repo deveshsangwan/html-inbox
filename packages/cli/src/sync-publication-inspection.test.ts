@@ -86,17 +86,22 @@ async function inspectionFixture(t: TestContext, state: InspectionState) {
   const statuses: Awaited<ReturnType<ManagedSyncStore["deliveryStatus"]>>[] = [];
 
   function observe(waitMs?: number) {
-    const publish = ManagedSyncStore.prototype.publishWithIntent;
-    t.mock.method(ManagedSyncStore.prototype, "publishWithIntent", async function(this: ManagedSyncStore, ...args: Parameters<typeof publish>) {
-      const result = await publish.apply(this, args);
-      publication = result;
-      calls.publications += 1;
-      overallDeadline = result.committedAt + (waitMs ?? result.timings.foregroundMs);
-      if (state === "permanent-item") {
-        await store.updateAttempt(auth, canonicalKey(result.origin.originInboxId, result.origin.originDocumentId), { nextAttemptAt: 0, lastError: "invalid-bytes", blocked: true });
-      }
-      saved = await store.snapshot();
-      return result;
+    const prepare = ManagedSyncStore.prototype.prepareFilePublication;
+    t.mock.method(ManagedSyncStore.prototype, "prepareFilePublication", async function(this: ManagedSyncStore, ...args: Parameters<typeof prepare>) {
+      const prepared = await prepare.apply(this, args);
+      const publish = async () => {
+        const result = await prepared.publish();
+        publication = result;
+        calls.publications += 1;
+        overallDeadline = result.committedAt + (waitMs ?? result.timings.foregroundMs);
+        if (state === "permanent-item") {
+          await store.updateAttempt(auth, canonicalKey(result.origin.originInboxId, result.origin.originDocumentId), { nextAttemptAt: 0, lastError: "invalid-bytes", blocked: true });
+        }
+        saved = await store.snapshot();
+        return result;
+      };
+
+      return { warnings: prepared.warnings, publish };
     });
     t.mock.method(viewerServer, "ensureViewer", async (...[_home, _port, _name, options]: Parameters<typeof viewerServer.ensureViewer>) => {
       viewerDeadlines.push(options?.deadlineAt);

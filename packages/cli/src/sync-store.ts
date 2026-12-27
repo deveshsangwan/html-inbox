@@ -5,8 +5,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { TextDecoder } from "node:util";
 import { readBoundedFile } from "./bounded-file";
-import { parseDocumentMetadata, type DocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
+import { parseDocumentMetadata, type DocumentMetadata, type OriginalDocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
 import { withDocumentReadView } from "./document-read-view";
+import { loadPublishInput, type PublishRequest } from "./publish-input";
 import { validateHtml } from "./html-validation";
 import { readInboxIdentity } from "./inbox-home";
 import { writeAtomicPrivateFileIfAbsent } from "./private-storage";
@@ -216,12 +217,38 @@ export class ManagedSyncStore {
     return (await this.publishWithIntent(input, undefined, documentId)).metadata;
   }
 
+  /** Only this closure can commit the exact file snapshot validated by the loader. */
+  async prepareFilePublication({ filePath, title, type, target }: PublishRequest) {
+    const explicitTarget = target === undefined || target === null ? target : parseSyncTarget(target);
+    const { input, warnings } = await loadPublishInput({ filePath, title, type }, process.env, {
+      bytes: SYNC_LIMITS.htmlBytes, message: "HTML body exceeds 10 MiB",
+    });
+
+    let pending: PublishInput | undefined = input;
+    const publish = async () => {
+      if (!pending) {
+        throw new Error("Prepared publication already consumed");
+      }
+
+      const owned = pending;
+      pending = undefined;
+
+      return this.#commitPublication(owned.originalBytes, publicationMetadata(owned, randomUUID()), explicitTarget);
+    };
+
+    return { warnings, publish };
+  }
+
   async publishWithIntent(input: PublishInput, targetOverride?: SyncTarget | null, documentId: string = randomUUID()) {
     const explicitTarget = targetOverride === undefined || targetOverride === null ? targetOverride : parseSyncTarget(targetOverride);
     const bytes = Buffer.from(input.originalBytes);
-    const metadata = parseOriginalMetadata({ schemaVersion: 1, id: documentId, title: input.title, type: input.type,
-      createdAt: new Date().toISOString(), sourceFileName: input.sourceFileName });
+    const metadata = publicationMetadata(input, documentId);
     validateBody(bytes);
+
+    return this.#commitPublication(bytes, metadata, explicitTarget);
+  }
+
+  async #commitPublication(bytes: Buffer, metadata: OriginalDocumentMetadata, explicitTarget: SyncTarget | null | undefined) {
     const bodyHash = this.hashBody(bytes);
 
     return this.mutate(async (ledger) => {
@@ -1991,6 +2018,11 @@ function parseReceiptPage(values: unknown[]): DurableReceipt[] {
 
 function isVisible(record: ManagedRecord): boolean {
   return record.state === "live" && !record.suppressed;
+}
+
+function publicationMetadata(input: PublishInput, documentId: string) {
+  return parseOriginalMetadata({ schemaVersion: 1, id: documentId, title: input.title, type: input.type,
+    createdAt: new Date().toISOString(), sourceFileName: input.sourceFileName });
 }
 
 function validateBody(bytes: Buffer): void {
