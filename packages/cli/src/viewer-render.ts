@@ -9,6 +9,7 @@ export interface ViewerRenderOptions {
   appearance?: Appearance;
   basePath?: string;
   clientSearch?: boolean;
+  listingPage?: { number: number; versions?: string };
   timeZone?: string;
   inboxName?: string;
   homePath?: string;
@@ -59,6 +60,79 @@ export function renderHubIndex(
   return renderLibrary(documents.filter((document) => !inbox || document.inboxName === inbox), query, options, { sources, inbox });
 }
 
+const PAGE_SIZE = 50;
+const READER_NEIGHBORS = 12;
+
+export function libraryPagePath(number: number, query: string, inbox = "", versions?: string) {
+  const parameters = new URLSearchParams({ page: String(number) });
+  if (inbox) parameters.set("inbox", inbox);
+  if (query) parameters.set("q", query);
+  if (versions) parameters.set("versions", versions);
+
+  return `/?${parameters}`;
+}
+
+function selectPage(matches: LibraryDocument[], page: NonNullable<ViewerRenderOptions["listingPage"]>, query: string, inbox?: string) {
+  const earlier = new Map<LibraryDocument, number>();
+  let entries = matches;
+
+  if (page.versions) {
+    const anchor = matches.find(document => document.metadata.id === page.versions && document.inboxName === inbox);
+    entries = anchor ? matches.filter(document => document.inboxName === inbox && document.metadata.title === anchor.metadata.title) : [];
+  } else if (!query) {
+    const latest = new Map<string, LibraryDocument>();
+    for (const document of matches) {
+      const key = JSON.stringify([document.inboxName, document.metadata.title]);
+      const first = latest.get(key);
+      if (first) {
+        earlier.set(first, (earlier.get(first) ?? 0) + 1);
+      } else {
+        latest.set(key, document);
+      }
+    }
+
+    entries = Array.from(latest.values());
+  }
+
+  // Page numbers always refer to the current listing. A last-page deletion
+  // may shrink the result while a reader is open.
+  const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  const number = Math.min(page.number, pages);
+  const start = (number - 1) * PAGE_SIZE;
+  const end = start + PAGE_SIZE;
+  const path = (value: number) => libraryPagePath(value, query, inbox, page.versions);
+  const listPath = path(number);
+  const suffix = listPath.slice(1);
+  const neighbor = (document: LibraryDocument, side: string) => {
+    const title = document.metadata.title + (document.inboxName ? " " + document.inboxName : "");
+    const key = getDocumentKey(document.metadata, document.inboxName);
+
+    return `<span hidden data-neighbor="${side}" data-key="${escapeHtml(key)}" data-path="${escapeHtml(document.documentPath + suffix)}">${escapeHtml(title)}</span>`;
+  };
+  const before = entries.slice(Math.max(0, start - READER_NEIGHBORS), start).map(entry => neighbor(entry, "before"));
+  const after = entries.slice(end, end + READER_NEIGHBORS).map(entry => neighbor(entry, "after"));
+  const alternateVersion = page.versions ? entries.find(entry => entry.metadata.id !== page.versions) : undefined;
+  const alternateAttribute = alternateVersion ? ` data-alternate-version="${escapeHtml(alternateVersion.metadata.id)}"` : "";
+  const navigation = `<nav class="library-pages" aria-label="Library pages" data-list-path="${escapeHtml(listPath)}"${alternateAttribute}>
+        ${number > 1 ? `<a rel="prev" href="${escapeHtml(path(number - 1))}">Previous</a>` : ""}
+        <span>Page ${number} of ${pages}</span>
+        ${number < pages ? `<a rel="next" href="${escapeHtml(path(number + 1))}">Next</a>` : ""}
+        ${page.versions ? `<a href="${escapeHtml(libraryPagePath(1, "", inbox))}">All titles</a>` : ""}
+        ${before.join("")}${after.join("")}
+      </nav>`;
+
+  const versionsLink = (document: LibraryDocument) => {
+    const count = earlier.get(document);
+    if (!count) return "";
+
+    const href = libraryPagePath(1, "", document.inboxName, document.metadata.id);
+
+    return `<a class="doc__earlier" href="${escapeHtml(href)}">${count} earlier</a>`;
+  };
+
+  return { rows: entries.slice(start, end), navigation, suffix, versionsLink, count: entries.length };
+}
+
 function renderLibrary(
   allDocuments: LibraryDocument[],
   query: string,
@@ -68,7 +142,9 @@ function renderLibrary(
   const basePath = options.basePath ?? "";
   const homePath = options.homePath ?? (basePath ? `${basePath}/` : "/");
   const inboxPath = hub?.inbox ? `/?inbox=${encodeURIComponent(hub.inbox)}` : homePath;
-  const clearPath = `${inboxPath}#document-search`;
+  const paging = options.clientSearch || basePath ? undefined : options.listingPage;
+  const resetPath = paging ? libraryPagePath(1, "", hub?.inbox) : inboxPath;
+  const clearPath = escapeHtml(`${resetPath}#document-search`);
 
   query = query.trim().slice(0, 200);
   const normalizedQuery = query.toLowerCase();
@@ -81,6 +157,8 @@ function renderLibrary(
           .includes(normalizedQuery),
       )
     : allDocuments;
+  const selectedPage = paging ? selectPage(documents, paging, query, hub?.inbox) : undefined;
+  const rows = selectedPage?.rows ?? documents;
   const selectedInbox = hub?.sources.find((source) => source.name === hub.inbox);
   const hasUnavailableInboxes = hub?.sources.some((source) =>
     !source.available && (!hub.inbox || source.name === hub.inbox)) ?? false;
@@ -90,6 +168,10 @@ function renderLibrary(
   const renderEmptyDescription = () => {
     if (hasNoReadableDocuments) {
       return "Retry when the selected inboxes are available.";
+    }
+
+    if (paging?.versions) {
+      return "The document used to select this title is no longer listed.";
     }
 
     if (hasUnavailableInboxes) {
@@ -117,21 +199,25 @@ function renderLibrary(
     emptyTitle = "No readable documents";
   }
 
+  if (paging?.versions && !hasNoReadableDocuments) {
+    emptyTitle = "Title group unavailable";
+  }
+
   const formatDate = createDateFormatter(options.timeZone);
   const documentContent =
-    documents.length === 0
+    rows.length === 0
       ? `<section class="empty-state" aria-labelledby="empty-title">
           <h2 id="empty-title">${escapeHtml(emptyTitle)}</h2>
           <p>${renderEmptyDescription()}</p>
           ${
             query
               ? `<a class="empty-state__action" href="${clearPath}">Clear search</a>`
-              : hasUnavailableInboxes
+              : hasUnavailableInboxes || paging?.versions
                 ? ""
                 : `<textarea class="publish-command" aria-label="Publish command" readonly rows="${publishInbox ? 7 : 4}" spellcheck="false">html-inbox publish ./document.html${publishInbox ? ` --inbox ${escapeHtml(publishInbox.name)}` : ""} --title "My document" --type report</textarea>`
           }
         </section>`
-      : `<ol class="document-list" aria-label="Published documents">${documents
+      : `<ol class="document-list" aria-label="Published documents">${rows
           .map(
             (document) =>
               `<li class="doc${options.deletion ? " doc--deletable" : ""}" data-document-key="${escapeHtml(getDocumentKey(document.metadata, document.inboxName))}" data-search-text="${escapeHtml(
@@ -140,10 +226,10 @@ function renderLibrary(
                   .toLowerCase(),
               )}">
                 <div class="doc__preview" aria-hidden="true" data-preview-src="${escapeHtml(document.documentPath.replace(/\/$/, "") + previewResource)}"${basePath ? "" : " data-skimmable"}></div>
-                <a class="doc__title" href="${escapeHtml(document.documentPath)}">${escapeHtml(document.metadata.title)}${document.inboxName ? ` <span class="inbox-badge">${escapeHtml(document.inboxName)}</span>` : ""}</a>
+                <a class="doc__title" href="${escapeHtml(document.documentPath + (selectedPage?.suffix ?? ""))}">${escapeHtml(document.metadata.title)}${document.inboxName ? ` <span class="inbox-badge">${escapeHtml(document.inboxName)}</span>` : ""}</a>
                 <div class="doc__meta">
                   <time class="document-date" datetime="${escapeHtml(document.metadata.createdAt)}" data-local-date>${escapeHtml(formatDate(document.metadata.createdAt))}</time>
-                  ${document.metadata.type === "report" ? "" : `<span class="document-type">${escapeHtml(document.metadata.type)}</span>`}
+                  ${selectedPage?.versionsLink(document) ?? ""}${document.metadata.type === "report" ? "" : `<span class="document-type">${escapeHtml(document.metadata.type)}</span>`}
                   ${document.metadata.origin?.detached ? '<span class="doc__origin" title="This copy no longer receives changes from its original inbox">Detached</span>' : ""}
                   <span class="doc__source" title="${escapeHtml(document.metadata.sourceFileName)}">${escapeHtml(document.metadata.sourceFileName)}</span>
                 </div>
@@ -153,10 +239,12 @@ function renderLibrary(
           .join("")}</ol>`;
 
   const libraryTitle = `<h1 class="library__title">${escapeHtml(options.inboxName ?? "Inbox")}</h1>`;
-  const isCompleteListing = !query && !hub?.inbox && !hasUnavailableInboxes;
-  const countLabel = query
-    ? `${documents.length} of ${allDocuments.length} documents`
-    : `${documents.length} ${documents.length === 1 ? "document" : "documents"}`;
+  const isCompleteListing = !paging && !query && !hub?.inbox && !hasUnavailableInboxes;
+  const countLabel = paging?.versions && selectedPage
+    ? `${rows.length} of ${selectedPage.count} with this title`
+    : query
+      ? `${documents.length} of ${allDocuments.length} documents`
+      : `${documents.length} ${documents.length === 1 ? "document" : "documents"}`;
 
   return page(
     options.inboxName ? `${options.inboxName} | HTML Inbox` : "HTML Inbox",
@@ -165,19 +253,19 @@ function renderLibrary(
         ${renderBrand(homePath)}
         ${hub ? libraryTitle : ""}
         <div class="library__controls">
-        ${documents.length > 0 ? renderPreviewSizeControl() : ""}
+        ${rows.length > 0 ? renderPreviewSizeControl() : ""}
         ${renderThemeSwitch()}
         </div>
       </header>
       <div class="library__bar">
         ${hub
-          ? renderInboxLinks(hub.sources, hub.inbox, query)
+          ? renderInboxLinks(hub.sources, hub.inbox, query, !!paging)
           : `<div class="library__heading">${libraryTitle}<span class="inbox-link__count" aria-hidden="true">${allDocuments.length}</span></div>`}
         <form class="search" role="search" method="get" action="${homePath}" autocomplete="off" ${options.clientSearch ? "data-client-search" : ""}>
           <label class="visually-hidden" for="document-search">Search documents</label>
           <div class="search__control">
-            ${hub?.inbox ? `<input type="hidden" name="inbox" value="${escapeHtml(hub.inbox)}">\n            ` : ""}${SEARCH_ICON}
-            <input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Find" enterkeyhint="search" maxlength="200" aria-describedby="document-count${documents.length === 0 ? " empty-title" : ""}">
+            ${paging ? '<input type="hidden" name="page" value="1">' : ""}${hub?.inbox ? `<input type="hidden" name="inbox" value="${escapeHtml(hub.inbox)}">\n            ` : ""}${SEARCH_ICON}
+            <input id="document-search" name="q" type="search" value="${escapeHtml(query)}" placeholder="Find" enterkeyhint="search" maxlength="200" aria-describedby="document-count${rows.length === 0 ? " empty-title" : ""}">
             <button class="search__button" type="submit" data-search-submit>Search</button>
             ${
               options.clientSearch
@@ -192,8 +280,9 @@ function renderLibrary(
         </form>
       </div>
       ${hub ? renderAvailability(hub.sources) : ""}${options.deletion ? '<p class="deletion-notice" role="status" data-deletion-notice hidden></p>' : ""}<div class="library__status">
-        <p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count${query ? "" : " data-total"}>${countLabel}</p>
-        ${documents.length > 0 ? renderUnreadSummary() : ""}
+        <p id="document-count" class="document-count" role="status" aria-live="polite" data-document-count${query || paging ? "" : " data-total"}>${countLabel}</p>
+        ${rows.length > 0 ? renderUnreadSummary(!!paging) : ""}
+        ${selectedPage?.navigation ?? ""}
       </div>
       ${
         options.clientSearch
@@ -227,7 +316,7 @@ export function renderDocumentShell(
     metadata.title,
     `<main class="document-view" id="main-content" data-open-document="${escapeHtml(getDocumentKey(metadata, options.documentBasePath ? options.inboxName : undefined))}">
       <header class="reader__bar">
-        <a class="back-link toolbar-control" href="${homePath}" aria-label="Back to inbox" title="Back to inbox"><span aria-hidden="true">&#8592;</span><span class="back-link__text">Back to inbox</span></a>
+        <a class="back-link toolbar-control" href="${escapeHtml(homePath)}" aria-label="Back to inbox" title="Back to inbox"><span aria-hidden="true">&#8592;</span><span class="back-link__text">Back to inbox</span></a>
         <div class="reader__heading">
           <h1 class="document-title" title="${escapeHtml(metadata.title)}">${escapeHtml(metadata.title)}</h1>
           <span class="document-type">${escapeHtml(metadata.type)}${metadata.origin?.detached ? ", detached copy" : ""}</span>
@@ -336,9 +425,10 @@ function renderCopyDialog(copyUrl: string): string {
       </dialog>`;
 }
 
-function renderInboxLinks(sources: HubInboxListing[], selected: string, query: string): string {
+function renderInboxLinks(sources: HubInboxListing[], selected: string, query: string, paging: boolean): string {
   const renderLink = (name: string, label: string, count: number | undefined) => {
     const parameters = new URLSearchParams([...(name ? [["inbox", name]] : []), ...(query ? [["q", query]] : [])]);
+    if (paging) parameters.set("page", "1");
     const search = parameters.size > 0 ? `?${parameters}` : "";
 
     return `<a class="inbox-link" href="${escapeHtml(`/${search}`)}"${name === selected ? ' aria-current="page"' : ""}><span class="inbox-link__name">${escapeHtml(label)}</span>${count === undefined ? "" : ` <span class="inbox-link__count">${count}</span>`}${name === selected ? PENCIL_LINE : ""}</a>`;
@@ -407,8 +497,8 @@ function renderBrand(homePath: string): string {
   </a>`;
 }
 
-function renderUnreadSummary(): string {
-  return '<p class="unread-summary" data-unread-summary hidden><span data-unread-count></span> <button class="text-button" type="button">Mark all as seen</button></p>';
+function renderUnreadSummary(paging: boolean): string {
+  return `<p class="unread-summary" data-unread-summary hidden><span data-unread-count></span> <button class="text-button" type="button">Mark ${paging ? "page" : "all"} as seen</button></p>`;
 }
 
 function renderPreviewSizeControl(): string {
