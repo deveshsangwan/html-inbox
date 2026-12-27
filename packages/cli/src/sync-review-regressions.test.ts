@@ -245,7 +245,6 @@ test("fork recovery baselines uncertain catalog intent before a durable new-ledg
   assert.equal((await new ManagedSyncStore(home).snapshot()).inboxId, chosenId);
 });
 
-// This case accumulates twenty independently bounded reconciliation calls.
 test("successful multiroute push and pull release all sessions", { timeout: 30_000 }, async (t) => {
   const f = await fixture(t);
   const a = await f.store("a");

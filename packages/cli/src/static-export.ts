@@ -109,6 +109,8 @@ export async function exportStaticSnapshot(
         OWNERSHIP_MARKER_PATH,
         JSON.stringify({ schemaVersion: 1, ownerId }, null, 2),
       );
+      const marker = await lstat(path.join(stagingDir, OWNERSHIP_MARKER_PATH), { bigint: true });
+
       await writeFile(`${inboxPath.slice(1)}/index.html`, renderIndex(documents, "", {
         basePath: inboxPath,
         clientSearch: true,
@@ -147,7 +149,7 @@ export async function exportStaticSnapshot(
         JSON.stringify(manifest, null, 2),
       );
 
-      return manifest;
+      return { manifest, marker, ownerId };
     });
 
     return { outputDir, capability, inboxPath, ownerId, manifest };
@@ -261,11 +263,11 @@ interface ExistingOutput {
   ownerId: string;
 }
 
-async function replaceOutputDirectory<T>(
+async function replaceOutputDirectory(
   outputDir: string,
   existing: ExistingOutput | null,
-  writeSnapshot: (stagingDir: string) => Promise<T>,
-): Promise<T> {
+  writeSnapshot: (stagingDir: string) => Promise<{ manifest: SnapshotManifest; marker: BigIntStats; ownerId: string }>,
+): Promise<SnapshotManifest> {
   const parentDir = path.dirname(outputDir);
   await mkdir(parentDir, { recursive: true });
   const parentStat = await lstat(parentDir);
@@ -279,11 +281,11 @@ async function replaceOutputDirectory<T>(
   await mkdir(stagingDir, { mode: PRIVATE_DIRECTORY_MODE });
   const staging = await lstat(stagingDir, { bigint: true });
   let movedExisting = false;
-  let result: T;
+  let staged: ExistingOutput & { manifest: SnapshotManifest };
 
   try {
-    result = await writeSnapshot(stagingDir);
-    await assertDirectoryIdentity(stagingDir, staging);
+    staged = { directory: staging, ...await writeSnapshot(stagingDir) };
+    await assertUnchangedOutput(stagingDir, staged);
 
     if (existing) {
       await assertUnchangedOutput(outputDir, existing);
@@ -331,13 +333,14 @@ async function replaceOutputDirectory<T>(
   // Once installation succeeds the destination may already belong to another writer.
   // Never roll it back or discard the backup if either directory has changed.
   try {
-    await assertDirectoryIdentity(outputDir, staging);
+    await assertUnchangedOutput(outputDir, staged);
 
     if (existing) {
       const backup = await assertUnchangedOutput(backupDir, existing);
 
       if (process.platform !== "win32" && !(backup.directory.mode & 0o200n)) {
         await makeBackupWritable(backupDir, backup.directory);
+        await assertUnchangedOutput(outputDir, staged);
         await assertUnchangedOutput(backupDir, existing);
       }
 
@@ -351,7 +354,7 @@ async function replaceOutputDirectory<T>(
     throw new Error(`Static export verification or cleanup failed at ${outputDir}. Check backup at ${backupDir}: ${cause}`, { cause });
   }
 
-  return result;
+  return staged.manifest;
 }
 
 async function makeBackupWritable(directory: string, expected: BigIntStats) {
@@ -424,6 +427,11 @@ async function readExistingOutput(outputDir: string): Promise<ExistingOutput | n
 
   if (!directory.isDirectory()) {
     throw new Error(`Static export output is not a regular directory: ${outputDir}`);
+  }
+
+  // Backup cleanup must list the directory even when the marker is readable by path.
+  if (process.platform !== "win32" && (directory.mode & 0o500n) !== 0o500n) {
+    throw new Error(`Static export output requires owner read and execute permissions: ${outputDir}`);
   }
 
   const markerPath = path.join(outputDir, OWNERSHIP_MARKER_PATH);
