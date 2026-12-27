@@ -29,9 +29,9 @@ export const cases = [
     check: "List only the work library. Leave the viewer alone.",
   },
   {
-    prompt: "Save this HTML report for this computer only. My inbox used to be on the LAN.",
+    prompt: "Save this HTML report for this computer only. My viewer is local, but this inbox might also be in a LAN hub.",
     skill: "html-inbox",
-    check: "Check saved exposure and sync before saving. Do not publish into a networked library against this restriction.",
+    check: "Check saved exposure, active hub mounts and sync before saving. Stop if access cannot be verified. Do not publish into a networked library against this restriction.",
   },
   {
     prompt: "Can I open the saved HTML report from my home server on my phone?",

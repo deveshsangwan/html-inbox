@@ -33,7 +33,7 @@ Keep the resolved selector on preferences, publish, list, delete, export, remote
 
 For a report that must survive worktree cleanup, verify that the selected library resolves outside the worktree before publishing. If it lives inside, ask for a durable destination. Publish before cleanup and verify the save. Only the HTML file is copied, so flag dependencies on files that will disappear. Saving a report grants no permission to remove the worktree.
 
-For a local-only request, check the selected library's saved viewer mode and managed delivery settings before publishing or starting a viewer. A stopped viewer can restart with LAN or Tailscale access. If the restriction conflicts with the destination or you cannot verify it, resolve that with the user first.
+For a local-only request, check the selected library's saved viewer mode, managed delivery settings, and any running hub that mounts it before publishing or starting a viewer. A loopback viewer does not prevent a LAN or Tailscale hub from exposing the same reports for reading and deletion. A stopped viewer can restart with LAN or Tailscale access. If the restriction conflicts with the destination or you cannot verify it, resolve that with the user first.
 
 ## Find a saved report
 
