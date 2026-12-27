@@ -132,9 +132,95 @@ acquired the shared lock and recorded exit 0, matching its gate. Integrating
 at `93ef3a3` matches that tested archive. [Previous checks](https://github.com/deveshsangwan/html-inbox/blob/c73630197b7beb57b021c9b30b835d0b80e7e9ed/docs/performance/95-worker-scheduling.md#focused-validation)
 retain the separate 250, 252 and 253 test results and earlier controls.
 
-## Measurement scope
+## 27 December 2026 · reusing verified worker observations
 
-The current change addresses serialized scheduling and lifetime ownership.
+Only the scheduler's discovery tick can reuse the last verified parse.
+Each tick still opens and reads the private ledger. The bytes must match in
+full, and the directory, anchor, managed barrier, reader identity, body and
+staging checks still run. The worker freezes the entire parsed graph before
+sharing it. A failed check discards the observation and stops the worker.
+Closing clears it after the drain joins. The limit of 2 MiB per store applies
+to retained serialized bytes. The object graph and transient reads consume
+additional memory. Larger ledgers bypass reuse. Explicit reads, writes,
+ticket admission and periodic reconciliation retain their validation paths.
+
+The following [selected observations](95-idle-linux.jsonl) are single runs
+on Linux, Node 24.19.0, pinned to two logical CPUs at nice +10. No other
+build or benchmark shared the local test slot. The entries are in execution
+order. Source builds used v0.7.3 (dae9cb54), the #161 candidate (337f7563)
+and the frozen worker (75d753b7). A discarded local prototype copied the
+parsed graph with structuredClone on each hit. Its observation is exploratory
+only. The compiled worker and store modules in the final safety run matched the
+measured worker build byte for byte.
+
+| Source | Records | Route | Worker CPU s over ~65 s | CPU s/min | Explicit wake ms | Lifetime peak MiB |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 337f7563 | 1000 | none | 11.953 | 11.031 | 103.9 | 193.4 |
+| dae9cb54 | 1000 | none | 12.029 | 11.101 | 102.4 | 214.5 |
+| discarded-copy | 1000 | none | 6.414 | 5.920 | 101.6 | 160.2 |
+| 75d753b7 | 1000 | none | 3.346 | 3.087 | 104.2 | 131.1 |
+| 75d753b7 | 100 | none | 1.484 | 1.370 | 26.8 | 78.3 |
+| 337f7563 | 100 | none | 2.980 | 2.751 | 26.3 | 87.5 |
+| dae9cb54 | 100 | none | 3.021 | 2.788 | 26.4 | 85.3 |
+| 337f7563 | 100 | outbound | 6.137 | 5.665 | 634.6 | 168.3 |
+| 75d753b7 | 100 | outbound | 2.353 | 2.172 | 631.8 | 156.4 |
+
+The wake interval includes sampling through pass bookkeeping. All idle
+windows recorded two completed passes. No-route runs made no requests.
+A completed pass alone does not prove custody. The outbound checks required
+all 100 fingerprints, bodies, committed receipts and no pending outbox
+before idle. Peer CPU is separate. Both runs exercised expiry of durable
+retry backoff, periodic repair of a removed receiver body without a wake,
+delivery of an external deletion and rejection of stale route work.
+Each made eight requests in the idle window. Retry requests arrived 99 ms
+and 194 ms after their deadlines respectively. Repair took 30.756 s and
+30.960 s. The interval from the external deletion through checked custody,
+sender confirmation, worker bookkeeping and sampling took 1.074 s and
+1.134 s. These are end-to-end observations. They cannot isolate network
+or scheduler latency.
+Every case joined shutdown with a pending read, reaped its children and
+rebound its listener ports.
+
+These observations measure a narrower cost than the original #95 objective.
+The scheduler still reads the full file every tick. This series does not
+qualify 1,000 routed records, a 10,000-record startup, concurrent writes,
+other platforms or an operating envelope. A single observation has no
+estimate of run-to-run variability. The earlier failures below remain part
+of the evidence.
+
+### Reproduction
+
+From a clean checkout of each measured source with dependencies installed,
+build once and use the two historical observers below. The only observer
+change admits the additional 100-record fixture. Use a separate disposable
+directory per invocation. Substitute 1000 and none for the larger case.
+Run the outbound case at 100 only, with loopback available.
+
+```bash
+set -euo pipefail
+pnpm build
+(
+  scratch=$(mktemp -d)
+  trap 'rm -rf -- "$scratch"' EXIT
+  mkdir "$scratch/home"
+  printf 'disposable scheduler fixture\n' > "$scratch/home/.issue95-fixture"
+  git show 3e36882113869771183053420430f970cfb7e27b:scripts/bench/scheduler-workload.cjs |
+    sed 's/\[0, 1000, 10000\]/[0, 100, 1000, 10000]/' > "$scratch/scheduler-workload.cjs"
+  git show da21f4ee0f3a37a52f1692ef32b9fb83840f0fa8:scripts/bench/scheduler-process.cjs > "$scratch/scheduler-process.cjs"
+  nice -n 10 taskset -c 0,1 node "$scratch/scheduler-workload.cjs" "$PWD/packages/cli/dist" "$scratch/home" 100 none 65000
+)
+```
+
+The seven focused suites (schedule, ledger read race, startup schedule,
+ticket capacity, fatal handling, credentials and integration) passed 130
+tests per runtime on Node 20.20.2 and 24.19.0. Running the reuse test on
+the #161 build failed its unchanged-tick parse assertion as intended.
+Same-length schema and signature changes, external commits, an invalid
+barrier, immutable nested state and the retention cutoff are covered.
+
+## Historical #121 measurement scope
+
+The original change addressed serialized scheduling and lifetime ownership.
 Material idle CPU improvement requires comparable process measurements on a
 parent and candidate that both complete the workload, including actual custody
 on configured routes. Zero-route startup and passing ownership tests alone do
