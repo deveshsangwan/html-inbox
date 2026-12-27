@@ -23,7 +23,7 @@ async function insertHeadTag(filename, tag) {
   await writeFile(filename, `${html.slice(0, offset)}  ${tag}\n  ${html.slice(offset)}`);
 }
 
-export async function buildSite(output, measurementId, verificationToken) {
+export async function buildSite(output, measurementId, verificationToken, bingVerificationToken) {
   if (measurementId && !/^G-[A-Z0-9]{10}$/.test(measurementId)) {
     throw new Error("GA4_MEASUREMENT_ID must be the web stream's G- measurement ID.");
   }
@@ -32,12 +32,22 @@ export async function buildSite(output, measurementId, verificationToken) {
     throw new Error("GOOGLE_SITE_VERIFICATION must contain only the verification meta tag's content value.");
   }
 
+  if (bingVerificationToken && !/^[a-fA-F0-9]{32}$/.test(bingVerificationToken)) {
+    throw new Error("BING_SITE_VERIFICATION must contain only the 32 hexadecimal characters from the msvalidate.01 tag.");
+  }
+
   // A previous build may contain removed guides or tags that are no longer enabled.
   await rm(output, { recursive: true, force: true });
   await cp("site", output, { recursive: true });
 
   if (verificationToken) {
     const tag = `<meta name="google-site-verification" content="${verificationToken}" />`;
+
+    await insertHeadTag(join(output, "index.html"), tag);
+  }
+
+  if (bingVerificationToken) {
+    const tag = `<meta name="msvalidate.01" content="${bingVerificationToken}" />`;
 
     await insertHeadTag(join(output, "index.html"), tag);
   }
@@ -64,5 +74,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     "dist/site",
     process.env.GA4_MEASUREMENT_ID?.trim(),
     process.env.GOOGLE_SITE_VERIFICATION?.trim(),
+    process.env.BING_SITE_VERIFICATION?.trim(),
   );
 }
