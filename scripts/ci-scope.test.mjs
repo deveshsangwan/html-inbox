@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -42,6 +42,34 @@ test("independent checks combine across files and product edits override focused
   assert.deepEqual(planChecks([{ path: file, status: "D" }]), { ...all, skills: false });
   assert.deepEqual(changed(...Array.from({ length: 7 }, (_, i) => "packages/cli/src/a" + i + ".test.ts")),
     { ...site, source: true });
+});
+
+test("Verify requires the shared macOS skill check when both groups run", { skip: process.platform === "win32" }, () => {
+  const workflow = readFileSync(new URL("../.github/workflows/verify.yml", import.meta.url), "utf8");
+  const [native, verify] = workflow.split("\n  browser-native:\n")[1].split("\n  verify:\n");
+  const standalone = workflowOutputs({ ...site, skills: true }, false);
+  const mac = standalone.skillsMatrix.find(({ os }) => os === "macos-latest");
+  assert.equal(native.match(/- os: macos-latest\s+node: (\S+)/)?.[1], String(mac.node));
+  assert.ok(native.includes("macosSkills: ${{ steps.macos_skills.outputs.result }}"));
+  assert.ok(verify.includes("MACOS_SKILLS: ${{ needs.browser-native.outputs.macosSkills }}"));
+
+  const guard = verify.split("        run: |\n")[1];
+  function check(skills, browser, result) {
+    const selected = value => value ? "true:success" : "false:skipped";
+    execFileSync("bash", ["-ec", guard], {
+      env: {
+        PATH: process.env.PATH, PLAN: "success", PREVIEW: "false", SOURCE: selected(false),
+        SKILLS: selected(skills), LINUX: selected(browser), NATIVE: selected(browser), MACOS_SKILLS: result,
+      },
+    });
+  }
+
+  check(true, false, "");
+  check(false, true, "");
+  check(true, true, "success");
+  for (const result of ["", "skipped", "failure"]) {
+    assert.throws(() => check(true, true, result), { status: 1 });
+  }
 });
 
 test("the merge diff includes earlier commits and the old side of a rename", (t) => {

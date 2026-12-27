@@ -233,6 +233,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.browser == 'true'
     name: Browser (${{ matrix.os }}, ${{ matrix.node }})
+    outputs:
+      macosSkills: ${{ steps.macos_skills.outputs.result }}
     strategy:
       fail-fast: false
       matrix:
@@ -242,7 +244,7 @@ jobs:
           - os: macos-latest
             node: 26
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -279,8 +281,11 @@ jobs:
         run: node scripts/run-browser-tests.mjs
 
       - name: Check macOS shell resolution and pinned npm fallback
+        id: macos_skills
         if: ${{ !cancelled() && runner.os == 'macOS' && needs.plan.outputs.skills == 'true' && steps.runtime.outcome == 'success' }}
-        run: bash scripts/skill-cli-checks.sh
+        run: |
+          bash scripts/skill-cli-checks.sh
+          echo "result=success" >> "$GITHUB_OUTPUT"
 
   verify:
     # A shortened draft run must never satisfy the required Verify check.
@@ -299,6 +304,7 @@ jobs:
           PREVIEW: ${{ needs.plan.outputs.preview }}
           SOURCE: ${{ needs.plan.outputs.source }}:${{ needs.source.result }}
           SKILLS: ${{ needs.plan.outputs.skills }}:${{ needs.skills.result }}
+          MACOS_SKILLS: ${{ needs.browser-native.outputs.macosSkills }}
           LINUX: ${{ needs.plan.outputs.browser }}:${{ needs.browser-linux.result }}
           NATIVE: ${{ needs.plan.outputs.browser }}:${{ needs.browser-native.result }}
         run: |
@@ -320,3 +326,6 @@ jobs:
               *) exit 1 ;;
             esac
           done
+          if [[ "$SKILLS" == true:success && "$NATIVE" == true:success ]]; then
+            test "$MACOS_SKILLS" = success
+          fi
