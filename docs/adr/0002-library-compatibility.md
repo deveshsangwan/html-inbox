@@ -27,3 +27,22 @@ The [driver experiment](../../scripts/bench/driver-qualification/README.md) show
 Set the supported size and latency targets before judging a design. Test ordinary and managed workloads separately. Include idle and caught-up workers, startup, fresh and pending transfers, concurrent listings, body and preview reads, export, search and paging. The 10,000-record format ceiling is not a supported operating size. A single no-route CPU observation cannot establish a safe size. Record sample spread, failed setups and repair behavior. If the supported envelope proves inadequate, reopen the format decision and require #104 and #105 before shipping the change.
 
 The activation PR must implement pre-storage rejection for every executable entry point, exercise both skill resolvers against actual selected libraries, check the exact packed CLI on both supported runtimes and verify branch, environment and npm tag safeguards. The probes here leave the production version, engines, publishers and skill selection unchanged.
+
+## What a rebuildable index can change
+
+Keep the checked JSON ledger authoritative in the first candidate. Test any index as a disposable projection of a verified ledger. Discard that projection on changed bytes or failed ownership and barrier checks. A lookup cannot establish those preconditions. No conversion, new marker, journaling sidecar or dependency on SQLite is needed to run the CLI.
+
+Run `pnpm build` and then `node scripts/bench/next/lookup.cjs` from the repository root on each supported runtime. The probe enrolls a temporary home, publishes 100 reports, takes one checked snapshot and compares 100 reverse-order point lookups against that snapshot. It checks the returned records and a missing ID for every method, with one warm-up and three measured passes. The memory database maps IDs to positions in the same verified array. The Map holds references to those rows. Both indexes are rebuilt from scratch once.
+
+| Linux runtime | Linear ms | Map build ms | Map lookup ms | SQLite build ms | SQLite lookup ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 24.19.0 | 0.112 | 0.097 | 0.014 | 0.385 | 0.160 |
+| 26.15.1 | 0.095 | 0.096 | 0.013 | 0.369 | 0.136 |
+
+These are single build times and median wall times for all 100 lookups with two CPUs available. Both ledgers were 85,198 bytes. The times exclude loading, validation, durability, body I/O and output. They say little about an authoritative on-disk database at larger sizes. A durable transactional comparison under equivalent validation, with crash recovery and all four workloads, remains open in #103. Keep #104 conditional on that evidence.
+
+### Export consistency decision for #96
+
+The same probe prefetches eight reports in a checked view. A same-size edit to an unrelated record's signature stops a fresh read of the first report. Restoring the ledger makes that read succeed. After a second store deletes the eighth report, the buffered copy is still readable while a fresh lookup returns no document. Cancellation rejects the admitted read, the next read and the enclosing view. All checks ran on both runtimes.
+
+Retain fresh per-body checks. See the [export measurements and rollback controls](https://github.com/deveshsangwan/html-inbox/blob/12748830/scripts/bench/next/export.md) for both a managed backend and a read-only mount. Serving a prefetched batch without revalidation would require an explicit point-in-time export contract. It would need to define whether a committed deletion or loss of access invalidates pending output, protect the generation and every referenced body through finalization, and support cancellation and rollback without writing to a mounted source. A timestamp or a cache of ledger positions cannot provide those guarantees. Reconsider only with a generation-aware design and tests for those interleavings.
