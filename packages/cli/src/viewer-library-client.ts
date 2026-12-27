@@ -745,6 +745,11 @@ export function initializeLibraryView(): void {
     }
 
     if (returnedFrom && openedFrom) {
+      // A refreshed list can lose both anchors while the reader is away.
+      if (!findRow(openedFrom.key) && !findRow(returnedFrom)) {
+        return;
+      }
+
       // The browser's own offset is wrong once documents were added above.
       window.history.scrollRestoration = "manual";
       showRow(openedFrom, returnedFrom);

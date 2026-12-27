@@ -359,6 +359,45 @@ test("a return holds its place while the page settles and gives way to the reade
   }
 });
 
+// The browser may apply its saved offset at any point during load. Record even a
+// temporary takeover by the app instead of sampling a browser-dependent offset.
+async function trackScrollRestoration(page) {
+  await page.addInitScript(() => {
+    const { get, set } = Object.getOwnPropertyDescriptor(History.prototype, "scrollRestoration");
+    window.tookScrollControl = false;
+    Object.defineProperty(history, "scrollRestoration", {
+      get,
+      set(mode) {
+        if (mode === "manual") window.tookScrollControl = true;
+
+        set.call(this, mode);
+      },
+    });
+  });
+}
+
+test("going back to a deleted document keeps the browser's own place", { timeout: 30_000 }, async (t) => {
+  let backend;
+  const { page, documents, inboxUrl } = await createBrowserFixture(t, "local", async (localBackend) => {
+    backend = localBackend;
+
+    return publishRepeatedReports(backend);
+  });
+  await trackScrollRestoration(page);
+  // Force a fresh listing on Back. The cached listing exercises a separate reload path below.
+  await page.route(inboxUrl, route => route.continue());
+  await openLibrary(page, inboxUrl);
+  const link = page.getByRole("link", { name: "Release notes", exact: true });
+  await link.click();
+  await page.locator(".filmstrip").waitFor();
+  await backend.deleteDocument(documents[2].id);
+
+  await page.goBack();
+  await page.locator(".document-list").waitFor();
+  assert.equal(await link.count(), 0);
+  assert.equal(await page.evaluate(() => window.tookScrollControl), false);
+});
+
 test("going back shows the library kept in memory until its documents change", { timeout: 60_000 }, async (t) => {
   let backend;
   const publish = (title) => publishBrowserDocument(backend, title, "page.html", "<!doctype html><html><body>Page</body></html>");
@@ -378,6 +417,7 @@ test("going back shows the library kept in memory until its documents change", {
 
     return documents;
   }, { browserType });
+  await trackScrollRestoration(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const title = (name) => page.getByRole("link", { name, exact: true });
   const backLink = page.getByRole("link", { name: "Back to inbox" });
@@ -463,6 +503,7 @@ test("going back shows the library kept in memory until its documents change", {
     await goBack();
     await title(arrival).waitFor();
     await page.waitForFunction(() => document.readyState === "complete" && document.fonts.status === "loaded");
+    assert.equal(await page.evaluate(() => window.tookScrollControl), true);
     const { y } = await olderPlan.boundingBox();
     assert.ok(Math.abs(y - openedAt) < 2, `The older Plan 3 returned to ${openedAt} after the reload, not ${y}`);
   }
@@ -472,9 +513,10 @@ test("going back shows the library kept in memory until its documents change", {
   await openFrom("Plan 6");
   await backend.deleteDocument(documents[6].id);
   await page.goBack({ waitUntil: "commit" });
-  await title("Plan 7").waitFor();
   await title("Plan 6").waitFor({ state: "detached" });
-  assert.equal(await title("Plan 7").isVisible(), true);
+  await title("Plan 7").waitFor();
+  assert.equal(await title("Plan 6").count(), 0);
+  assert.equal(await page.evaluate(() => window.tookScrollControl), false);
 });
 
 test("previews keep the rendering mode of their document", { timeout: 30_000 }, async (t) => {
