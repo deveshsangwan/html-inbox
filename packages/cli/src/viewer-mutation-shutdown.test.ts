@@ -15,7 +15,7 @@ import { ManagedStorageError } from "./private-storage";
 import { withStoreLock } from "./sync-files";
 import { canonicalKey } from "./sync-model";
 import { ManagedSyncStore } from "./sync-store";
-import { temporaryHome } from "./test-fixtures";
+import { assertPortReleased, temporaryHome } from "./test-fixtures";
 import { startViewerHttpServer } from "./viewer-http-server";
 import * as viewerProcess from "./viewer-process";
 import * as viewerRecords from "./viewer-records";
@@ -83,8 +83,8 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       original.closeAllConnections();
       await bounded(nativeClosed, "original native reader close");
       assert.equal((await getViewerStatus(home)).state, "stopped");
-      await rebind(record.config.port);
-      await rebind(Number(new URL(record.controlUrl).port));
+      await assertPortReleased(record.config.port);
+      await assertPortReleased(Number(new URL(record.controlUrl).port));
       assert.equal((await store.snapshot()).records[key].state, "live");
       assert.equal(hasSettled, false);
 
@@ -110,8 +110,8 @@ for (const entry of ["startViewer", "ensureViewer", "startViewerLifecycle"] as c
       assert.equal((await ensureViewer(home, replacement.config.port)).state, "running");
       assert.equal((await stopViewer(home)).state, "stopped");
       assert.equal(await readViewerRecord(home), null);
-      await rebind(replacement.config.port);
-      await rebind(Number(new URL(replacement.controlUrl).port));
+      await assertPortReleased(replacement.config.port);
+      await assertPortReleased(Number(new URL(replacement.controlUrl).port));
     } finally {
       release.release();
       request?.destroy();
@@ -267,8 +267,8 @@ test("reader close joins an admitted disconnected managed deletion before report
     const closing = reader.close().then(() => { closeCompleted = true; });
     const closingAgain = reader.close();
     await bounded(nativeClosed, "native reader and control close");
-    await rebind(Number(new URL(origin).port));
-    await rebind(Number(new URL(reader.controlUrl).port));
+    await assertPortReleased(Number(new URL(origin).port));
+    await assertPortReleased(Number(new URL(reader.controlUrl).port));
 
     assert.equal(closeCompleted, false, "listener closure cannot report a pending tombstone as settled");
     const key = canonicalKey(initial.inboxId, document.id);
@@ -324,7 +324,7 @@ test("hub close joins a disconnected legacy deletion and its real helper child",
     let closeCompleted = false;
     const closing = reader.close().then(() => { closeCompleted = true; });
     await bounded(nativeClosed, "native hub close");
-    await rebind(Number(new URL(origin).port));
+    await assertPortReleased(Number(new URL(origin).port));
 
     assert.equal(closeCompleted, false, "hub close must own the helper beyond client and listener close");
     assert.equal(helper.exitCode, null);
@@ -401,8 +401,8 @@ test("closing reader rejects a newly pipelined deletion before invoking storage"
     socket?.destroy();
     await mutation?.catch(() => {});
     await reader.close();
-    await rebind(Number(url.port));
-    await rebind(Number(new URL(reader.controlUrl).port));
+    await assertPortReleased(Number(url.port));
+    await assertPortReleased(Number(new URL(reader.controlUrl).port));
   }
 });
 
@@ -443,15 +443,6 @@ async function disconnect(request: http.ClientRequest) {
   const closed = new Promise<void>((resolve) => request.once("close", () => resolve()));
   request.destroy();
   await bounded(closed, "client disconnect");
-}
-
-async function rebind(port: number) {
-  const server = http.createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
-  });
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
 async function closeViewerLifecycle(server: http.Server, home: string) {

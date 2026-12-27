@@ -17,6 +17,7 @@ import * as syncFiles from "./sync-files";
 import { outboxKey } from "./sync-ledger";
 import { canonicalKey, inventoryDigest, MANIFEST_DOMAIN, sha256, verifyOriginState, type RouteAuthorization, type SyncRoute } from "./sync-model";
 import { ManagedDeletionIdentityError, ManagedSyncStore, toOriginState, type ManagedDeletionIdentity } from "./sync-store";
+import { assertPortReleased } from "./test-fixtures";
 import { LIVE_SHELL_CSP } from "./viewer-assets";
 import { getInboxInstanceId, hasErrorCode, readViewerRecord } from "./viewer-records";
 import { startViewer } from "./viewer-server";
@@ -48,20 +49,6 @@ async function fixture(t: TestContext) {
   });
 
   return { root, resources };
-}
-
-async function assertPortReleased(port: number) {
-  const server = http.createServer();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "127.0.0.1", resolve);
-    });
-  } finally {
-    if (server.listening) {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    }
-  }
 }
 
 async function startOwnedViewer(t: TestContext, f: Awaited<ReturnType<typeof fixture>>, home: string) {

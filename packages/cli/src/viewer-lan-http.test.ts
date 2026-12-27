@@ -10,7 +10,7 @@ import { LocalDocumentBackend } from "./backend";
 import { DOCUMENT_CSP, SHELL_CSP } from "./viewer-assets";
 import { startViewerHttpServer } from "./viewer-http-server";
 import { getViewerUrls, resolveViewerNetworkConfig } from "./viewer-network";
-import { temporaryHome } from "./test-fixtures";
+import { assertSecurityHeaders, temporaryHome } from "./test-fixtures";
 
 test("LAN wildcard listener serves its advertised interface URLs with an anonymous health check", async (t) => {
   const home = await temporaryHome(t);
@@ -542,12 +542,6 @@ function networkAddress(address: string): os.NetworkInterfaceInfo {
     cidr: null,
     scopeid: 0,
   };
-}
-
-function assertSecurityHeaders(headers: http.IncomingHttpHeaders, cacheControl = "no-store"): void {
-  assert.equal(headers["cache-control"], cacheControl);
-  assert.equal(headers["referrer-policy"], "no-referrer");
-  assert.equal(headers["x-content-type-options"], "nosniff");
 }
 
 function requestUrl(

@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { type DocumentMetadata } from "./documents";
+import { preserveEnvironmentVariable } from "./test-fixtures";
 import { renderDocumentShell, renderHubIndex, renderIndex } from "./viewer-render";
 
 const dates = [
@@ -38,15 +39,7 @@ function renderedDates(html: string): string[] {
 }
 
 test("viewer, hub and static dates match the original formatter across runtime timezones", (t) => {
-  const previousTimeZone = process.env.TZ;
-  t.after(() => {
-    if (previousTimeZone === undefined) {
-      delete process.env.TZ;
-      return;
-    }
-
-    process.env.TZ = previousTimeZone;
-  });
+  preserveEnvironmentVariable(t, "TZ");
 
   for (const runtimeTimeZone of ["UTC", "America/New_York", "Asia/Kolkata", "Pacific/Auckland"]) {
     process.env.TZ = runtimeTimeZone;

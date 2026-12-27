@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
-import http from "node:http";
 import https from "node:https";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -18,6 +17,7 @@ import { createSyncIngestionServer } from "./sync-http-server";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 import { canonicalKey, inventoryDigest, MANIFEST_DOMAIN, sha256, verifyOriginState, type RouteAuthorization, type SyncRoute } from "./sync-model";
 import { ManagedSyncStore, toOriginState } from "./sync-store";
+import { assertPortReleased } from "./test-fixtures";
 import { DOCUMENT_CSP, SHELL_CSP } from "./viewer-assets";
 import { startViewerHttpServer } from "./viewer-http-server";
 
@@ -438,7 +438,7 @@ test("dedicated HTTPS ingestion has no reader, control or process administration
   t.after(async () => {
     await server.close();
     assert.equal(server.status().listening, false);
-    await assertReleasedPort(port);
+    await assertPortReleased(port);
     t.diagnostic(`Owned HTTPS ingress port ${port} released`);
   });
   const before = await captureTree(fixture.home);
@@ -478,24 +478,12 @@ async function startOwnedReader(t: TestContext, source: DocumentSource) {
     reader.server.closeAllConnections();
     reader.controlServer.closeAllConnections();
     await reader.close();
-    await assertReleasedPort(address.port);
-    await assertReleasedPort(controlAddress.port);
+    await assertPortReleased(address.port);
+    await assertPortReleased(controlAddress.port);
     t.diagnostic(`Owned reader/control ports ${address.port}/${controlAddress.port} released`);
   });
 
   return { origin: `http://127.0.0.1:${address.port}`, controlOrigin: `http://127.0.0.1:${controlAddress.port}` };
-}
-
-async function assertReleasedPort(port: number) {
-  const probe = http.createServer();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      probe.once("error", reject);
-      probe.listen(port, "127.0.0.1", resolve);
-    });
-  } finally {
-    await new Promise<void>((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
-  }
 }
 
 async function captureTree(root: string) {

@@ -11,7 +11,7 @@ import * as viewerTailscale from "./viewer-tailscale";
 import { readSavedViewerConfiguration, readViewerRecord, saveViewerConfiguration } from "./viewer-records";
 import { getTailscaleStatus, prepareTailscale, startTailscale } from "./viewer-tailscale";
 import { recordingTailscale, TAILSCALE_TEST_HOSTNAME, TAILSCALE_RECORDING_SKIP_REASON } from "./tailscale-test-fixtures";
-import { availablePort } from "./test-fixtures";
+import { availablePort, runCli } from "./test-fixtures";
 import { getControlHealth } from "./viewer-status";
 
 test("detached Tailscale startup preserves executable and URLs, publish reuses it, and stop waits for cleanup", { skip: TAILSCALE_RECORDING_SKIP_REASON }, async (t) => {
@@ -19,7 +19,7 @@ test("detached Tailscale startup preserves executable and URLs, publish reuses i
   await new Promise<void>((resolve) => fixture.reader.close(() => resolve()));
 
   try {
-    const start = await runCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
+    const start = await runTailscaleCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
     assert.equal(start.code, 0, start.stderr);
     assert.equal(start.stdout.trim(), `https://${TAILSCALE_TEST_HOSTNAME}`);
     const status = await getViewerStatus(fixture.home);
@@ -34,7 +34,7 @@ test("detached Tailscale startup preserves executable and URLs, publish reuses i
     assert.deepEqual(await (await fetch(`http://127.0.0.1:${status.port}/health`)).json(), { ok: true });
     const sourcePath = path.join(fixture.home, "report.html");
     await writeFile(sourcePath, "<!doctype html><html><body>Tailnet report</body></html>");
-    const published = await runCli(fixture.home, fixture.executable, ["publish", sourcePath, "--title", "Tailnet report", "--type", "report"]);
+    const published = await runTailscaleCli(fixture.home, fixture.executable, ["publish", sourcePath, "--title", "Tailnet report", "--type", "report"]);
     assert.equal(published.code, 0, published.stderr);
     assert.equal(new URL(published.stdout.trim()).origin, status.url);
     assert.equal((await getViewerStatus(fixture.home)).pid, status.pid);
@@ -118,7 +118,7 @@ test("an explicit Tailscale executable overrides the previously saved detached e
   });
 
   try {
-    const started = await runCli(fixture.home, fixture.executable, ["viewer"]);
+    const started = await runTailscaleCli(fixture.home, fixture.executable, ["viewer"]);
     assert.equal(started.code, 0, started.stderr);
     assert.equal((await readSavedViewerConfiguration(fixture.home))?.tailscaleExecutable, fixture.executable);
     assert.equal((await fixture.journal()).executable, fixture.executable);
@@ -195,14 +195,14 @@ test("Tailscale route drift is not healthy and failed cleanup retains its proces
   let ownedConfig: unknown;
 
   try {
-    const start = await runCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
+    const start = await runTailscaleCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
     assert.equal(start.code, 0, start.stderr);
     ownedConfig = await fixture.liveConfig();
     await fixture.update({ config: { TCP: { "443": { HTTPS: true } }, Web: { [`${TAILSCALE_TEST_HOSTNAME}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9999" } } } } } });
     const drift = await getViewerStatus(fixture.home);
     assert.equal(drift.state, "conflict");
     assert.match(drift.reason ?? "", /Tailscale exposure drift/);
-    const conflicting = await runCli(fixture.home, fixture.executable, ["viewer", "--loopback", "--port", String(await availablePort())]);
+    const conflicting = await runTailscaleCli(fixture.home, fixture.executable, ["viewer", "--loopback", "--port", String(await availablePort())]);
     assert.equal(conflicting.code, 1);
     assert.match(conflicting.stderr, /Tailscale exposure drift/);
 
@@ -227,7 +227,7 @@ test("an explicit different stop port preserves the live Tailscale viewer and ow
   await new Promise<void>((resolve) => fixture.reader.close(() => resolve()));
 
   try {
-    const started = await runCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
+    const started = await runTailscaleCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
     assert.equal(started.code, 0, started.stderr);
     const record = await readViewerRecord(fixture.home);
     const journal = await fixture.journal();
@@ -250,7 +250,7 @@ test("stop waits for externally requested Tailscale shutdown before attempting j
   await new Promise<void>((resolve) => fixture.reader.close(() => resolve()));
 
   try {
-    const started = await runCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
+    const started = await runTailscaleCli(fixture.home, fixture.executable, ["viewer", "--tailscale", "--port", String(fixture.options.backendPort)]);
     assert.equal(started.code, 0, started.stderr);
     const record = await readViewerRecord(fixture.home);
     assert(record);
@@ -294,7 +294,7 @@ test("an explicit current Tailscale executable recovers ownership after the reco
   const currentExecutable = path.join(fixture.home, "current-tailscale.cjs");
   await rename(fixture.executable, currentExecutable);
 
-  const stopped = await runCli(fixture.home, currentExecutable, ["viewer", "stop"]);
+  const stopped = await runTailscaleCli(fixture.home, currentExecutable, ["viewer", "stop"]);
   assert.equal(stopped.code, 0, stopped.stderr);
   assert.deepEqual(await fixture.liveConfig(), {});
   await assert.rejects(fixture.journal(), /ENOENT/);
@@ -319,7 +319,7 @@ test("status uses the explicit current Tailscale executable after its recorded p
     await rename(fixture.executable, currentExecutable);
     process.env.HTML_INBOX_TAILSCALE_COMMAND = currentExecutable;
 
-    const status = await runCli(fixture.home, currentExecutable, ["viewer", "status"]);
+    const status = await runTailscaleCli(fixture.home, currentExecutable, ["viewer", "status"]);
     assert.equal(status.code, 0, status.stderr);
     assert.match(status.stdout, /running/);
     assert.match(status.stdout, new RegExp(TAILSCALE_TEST_HOSTNAME.replaceAll(".", "\\.")));
@@ -345,7 +345,7 @@ test("a retained Tailscale route refuses a loopback startup when scoped cleanup 
   await fixture.update({ failOn: "off" });
 
   try {
-    const start = await runCli(fixture.home, fixture.executable, ["viewer", "--loopback", "--port", String(fixture.options.backendPort)]);
+    const start = await runTailscaleCli(fixture.home, fixture.executable, ["viewer", "--loopback", "--port", String(fixture.options.backendPort)]);
     assert.equal(start.code, 1);
     assert.match(start.stderr, /permission denied/);
     assert.equal(await readViewerRecord(fixture.home), null);
@@ -386,20 +386,9 @@ test("failed detached child cleanup includes in-flight command descendants", { s
   }
 });
 
-async function runCli(home: string, executable: string, args: string[]) {
-  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(__dirname, "index.js"), ...args], {
-      env: { ...process.env, HTML_INBOX_HOME: home, HTML_INBOX_TAILSCALE_COMMAND: executable },
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 55_000,
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, stdout, stderr }));
+function runTailscaleCli(home: string, executable: string, args: string[]) {
+  return runCli(home, args, {
+    env: { HTML_INBOX_TAILSCALE_COMMAND: executable },
+    timeout: 55_000,
   });
 }
