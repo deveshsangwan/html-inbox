@@ -426,7 +426,6 @@ test("a fresh list leaves scroll restoration to the browser when the opened row 
   await page.locator(".filmstrip").waitFor();
   await backend.deleteDocument(documents[2].id);
 
-
   await page.goBack();
   await page.locator(".document-list").waitFor();
   assert.equal(await link.count(), 0);
