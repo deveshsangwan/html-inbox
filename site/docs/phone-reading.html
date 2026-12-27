@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#e6ebee" />
+    <meta
+      name="description"
+      content="Open a Claude Code review on your phone using a dedicated HTML Inbox viewer over Tailscale or trusted Wi-Fi, then return to loopback."
+    />
+    <title>Read a Claude Code report on your phone | HTML Inbox docs</title>
+    <link
+      rel="canonical"
+      href="https://deveshsangwan.github.io/html-inbox/docs/phone-reading.html"
+    />
+    <link rel="icon" type="image/png" sizes="192x192" href="../assets/favicon.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="../assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="../assets/favicon.png" />
+    <script src="../assets/theme.js"></script>
+    <link rel="stylesheet" href="../assets/site.css" />
+    <link rel="stylesheet" href="../assets/docs.css" />
+    <script src="../assets/site.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell nav">
+        <a class="brand" href="../" aria-label="HTML Inbox home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+              <path
+                d="M3.5 4h13v12h-13zM3.5 11h3.25l1.5 2h3.5l1.5-2h3.25"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
+          <span>HTML Inbox</span>
+        </a>
+        <nav class="nav-links" aria-label="Main navigation">
+          <a href="index.html" aria-current="true">Documentation</a>
+          <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
+          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
+          <button
+            class="theme-toggle"
+            type="button"
+            data-theme-toggle
+            aria-label="Switch to dark mode"
+            hidden
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="10"
+                cy="10"
+                r="7"
+                stroke="currentColor"
+                stroke-width="1.5"
+              />
+              <path d="M10 3a7 7 0 0 1 0 14V3Z" fill="currentColor" />
+            </svg>
+            <span data-theme-label>Dark mode</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+    <div class="shell docs-layout">
+      <aside class="docs-sidebar">
+        <nav class="docs-nav" aria-label="Documentation">
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Use HTML Inbox</p>
+            <ul>
+              <li>
+                <a href="index.html">Getting started</a>
+              </li>
+              <li><a href="agent-setup.html">Agent setup</a></li>
+              <li><a href="named-inboxes.html">Named inboxes and hubs</a></li>
+              <li><a href="publishing.html">Publish documents</a></li>
+              <li><a href="html-compatibility.html">HTML compatibility</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Tutorials</p>
+            <ul>
+              <li><a href="saved-reviews.html">Save and find reviews</a></li>
+              <li><a href="phone-reading.html" aria-current="page">Read on your phone</a></li>
+              <li><a href="personal-sync.html">Sync personal reports</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Run and share</p>
+            <ul>
+              <li><a href="viewer.html">Viewer</a></li>
+              <li><a href="lan.html">LAN access</a></li>
+              <li><a href="tailscale.html">Tailscale access</a></li>
+              <li><a href="boot-services.html">Boot services</a></li>
+              <li><a href="remote.html">Static and remote publishing</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Reference</p>
+            <ul>
+              <li><a href="security-storage.html">Security and storage</a></li>
+              <li><a href="cli-reference.html">CLI reference</a></li>
+              <li><a href="troubleshooting.html">Troubleshooting</a></li>
+              <li><a href="development.html">Development</a></li>
+            </ul>
+          </div>
+        </nav>
+      </aside>
+      <main class="docs-article" id="main">
+        <details class="docs-mobile-nav">
+          <summary>Documentation navigation</summary>
+          <nav class="docs-nav" aria-label="Mobile documentation">
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Use HTML Inbox</p>
+              <ul>
+                <li>
+                  <a href="index.html">Getting started</a>
+                </li>
+                <li><a href="agent-setup.html">Agent setup</a></li>
+                <li><a href="named-inboxes.html">Named inboxes and hubs</a></li>
+                <li><a href="publishing.html">Publish documents</a></li>
+                <li>
+                  <a href="html-compatibility.html">HTML compatibility</a>
+                </li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Tutorials</p>
+              <ul>
+                <li><a href="saved-reviews.html">Save and find reviews</a></li>
+                <li><a href="phone-reading.html" aria-current="page">Read on your phone</a></li>
+                <li><a href="personal-sync.html">Sync personal reports</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Run and share</p>
+              <ul>
+                <li><a href="viewer.html">Viewer</a></li>
+                <li><a href="lan.html">LAN access</a></li>
+                <li><a href="tailscale.html">Tailscale access</a></li>
+                <li><a href="boot-services.html">Boot services</a></li>
+                <li><a href="remote.html">Static and remote publishing</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Reference</p>
+              <ul>
+                <li>
+                  <a href="security-storage.html">Security and storage</a>
+                </li>
+                <li><a href="cli-reference.html">CLI reference</a></li>
+                <li><a href="troubleshooting.html">Troubleshooting</a></li>
+                <li><a href="development.html">Development</a></li>
+              </ul>
+            </div>
+          </nav>
+        </details>
+        <h1>Read a Claude Code report on your phone</h1>
+        <p class="docs-lead">
+          Leave Claude Code running on your laptop or server and read its
+          review away from your desk. The phone needs a browser and a route to
+          the viewer. The report stays on the host.
+        </p>
+
+        <h2 id="host">Start on the machine running Claude Code</h2>
+        <p>
+          If you work over SSH, run these steps in the remote shell.
+          <a href="agent-setup.html#scope">Install the skill for Claude Code</a>
+          there and use the <a href="index.html#install">0.7 CLI</a> under the
+          same account. A link to <code>localhost</code> or
+          <code>127.0.0.1</code> on your phone points back to the phone.
+        </p>
+        <p>
+          Use a dedicated inbox so opening one review doesn’t expose your
+          project archive. Check <code>html-inbox inbox list --json</code>
+          first. For a new name and unused private directory on macOS or Linux,
+          run both lines. For an existing inbox, run only the status check
+          with its name and review what’s already in the library.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Check the phone library on the host"><code>html-inbox inbox create phone --home "$HOME/html-phone"
+html-inbox viewer status --inbox phone</code></pre>
+        </div>
+        <aside class="docs-note">
+          <p>
+            Anyone who can reach the live viewer can read and delete reports
+            throughout this inbox. There’s no separate reader login. Check
+            who can connect before you change access. A document link also
+            leads back to the whole library.
+          </p>
+        </aside>
+
+        <h2 id="access">Choose how the phone connects</h2>
+        <p>
+          If status already shows the access you want and a running viewer,
+          keep its URL and skip to the prompt. Otherwise, stop the selected
+          running viewer with <code>html-inbox viewer stop --inbox phone</code>
+          before switching modes. A new inbox starts out stopped. Choose one
+          of the following options only if you want to change its saved access.
+        </p>
+        <h3>Across networks with Tailscale</h3>
+        <p>
+          Connect the host and phone to the same tailnet. Verify
+          <a href="tailscale.html#prerequisites">MagicDNS, HTTPS, Serve permission
+          and tailnet policy</a>. The HTTPS root on port 443 of this host
+          must be available. Leave any existing service in place if it’s taken.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Start the selected viewer with Tailscale Serve"><code>html-inbox viewer --tailscale --inbox phone</code></pre>
+        </div>
+        <p>
+          Open the verified HTTPS URL on the phone. The viewer itself stays
+          on loopback behind Serve. Keep the host awake and connected.
+        </p>
+
+        <h3>On trusted Wi-Fi</h3>
+        <p>
+          <a href="lan.html#selected-address">LAN mode</a> uses plain HTTP.
+          Use it only on a network where you trust everyone who can reach
+          the port. Replace the example with the host’s assigned Wi-Fi
+          address to limit the listener to that interface.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Bind to a specific trusted LAN address"><code>html-inbox viewer --lan --host 192.168.1.20 --inbox phone</code></pre>
+        </div>
+        <p>
+          Join that Wi-Fi on your phone and open the printed LAN URL.
+          An empty library is a successful first check. If it times out,
+          check the address, firewall and
+          <a href="lan.html#network-reachability">device isolation on the network</a>.
+          For either mode, if another inbox uses the default local port,
+          add a free port such as <code>--port 4321</code> to the start command.
+        </p>
+
+        <h2 id="review">Ask for a review you can read on a narrow screen</h2>
+        <blockquote>
+          /html-inbox Review the checkout retry diff. Put the biggest risk
+          first, then what changed and one test to run. Write a standalone
+          HTML page with a mobile viewport, a single column and wrapping code.
+          Publish to the phone inbox as “Checkout retries”, type review.
+          Return the verified document link. Leave network settings alone.
+        </blockquote>
+        <p>
+          Open the link or refresh the library and tap the title.
+          Use <strong>Hide frame</strong> for more space and <strong>Show
+          frame</strong> to get the toolbar back. The back arrow takes you
+          to the inbox. Bookmark that page for the next review.
+        </p>
+        <figure class="tutorial-phone">
+          <img src="../assets/phone-review.png" width="585" height="1065" loading="lazy"
+            alt="The viewer toolbar above a single-column Checkout retries report with a summary and a test to run." />
+          <figcaption>Sample report in the live viewer at a phone viewport of 390 pixels.</figcaption>
+        </figure>
+
+        <h2 id="local">Return to local access</h2>
+        <p>
+          Closing the tab leaves the viewer running. Stopping it alone
+          preserves the mode for next time. To switch a running viewer
+          back to this machine only, run these on the host.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Restore and verify loopback access"><code>html-inbox viewer stop --inbox phone
+html-inbox viewer --loopback --inbox phone
+html-inbox viewer status --inbox phone</code></pre>
+        </div>
+        <p>
+          Check for a loopback reader URL. If Tailscale cleanup fails, follow
+          the <a href="tailscale.html#status-stop">ownership checks</a> before
+          restarting. If you need the report available while the laptop sleeps,
+          <a href="personal-sync.html">save a copy on an always-on server</a>.
+        </p>
+
+        <nav class="docs-page-links" aria-label="Adjacent documentation pages">
+          <a href="saved-reviews.html">Save and find reviews</a>
+          <a href="personal-sync.html">Next: Sync personal reports</a>
+        </nav>
+        <p class="docs-source">
+          See a mistake?
+          <a href="https://github.com/deveshsangwan/html-inbox/issues">Report a documentation issue</a>.
+        </p>
+      </main>
+      <aside class="docs-toc">
+        <nav aria-label="On this page">
+          <p class="docs-toc-label">On this page</p>
+          <ul>
+            <li><a href="#host">Check the host</a></li>
+            <li><a href="#access">Connect the phone</a></li>
+            <li><a href="#review">Read the review</a></li>
+            <li><a href="#local">Return to local access</a></li>
+          </ul>
+        </nav>
+      </aside>
+    </div>
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <p>HTML Inbox is free, open source and MIT licensed.</p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/deveshsangwan/html-inbox">Source on GitHub</a>
+          <a href="https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE">License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
