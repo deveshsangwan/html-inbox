@@ -1,12 +1,12 @@
 // Opt-in loader check with already-installed clients. No user messages or model turns.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { spawnDiscoveryClient } from "./skill-cli-fixtures.mjs";
 
 for (const client of ["codex", "claude"]) {
   test(`${client} discovers both HTML Inbox skills`, async (t) => {
@@ -58,16 +58,12 @@ for (const client of ["codex", "claude"]) {
 }
 
 async function discover(client, options) {
-  const args = client === "codex" ? ["app-server"] : [
-    "--print", "--input-format", "stream-json", "--output-format", "stream-json",
-    "--verbose", "--tools", "", "--no-session-persistence",
-  ];
-  const child = spawn(client, args, { ...options, timeout: 20000, stdio: ["pipe", "pipe", "inherit"] });
-  const closed = once(child, "close");
+  const child = spawnDiscoveryClient(client, options);
+  const closed = new Promise(resolve => child.once("close", (code, signal) => resolve({ code, signal })));
+
+  await once(child, "spawn");
 
   try {
-    await once(child, "spawn");
-
     if (client === "codex") {
       child.stdin.write('{"id":1,"method":"initialize","params":{"clientInfo":{"name":"skill_check","version":"1"}}}\n');
     } else {
@@ -105,7 +101,7 @@ async function discover(client, options) {
     assert.fail(`No discovery response from ${client}`);
   } finally {
     child.stdin.end();
-    const [code, signal] = await closed;
+    const { code, signal } = await closed;
     assert.equal(code, 0, `${client} exited with ${signal ?? code}`);
   }
 }
