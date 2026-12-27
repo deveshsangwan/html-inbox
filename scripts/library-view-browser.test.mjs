@@ -483,7 +483,11 @@ test("going back refreshes same-title filmstrip neighbors across a page boundary
   await openLibrary(page, inboxUrl + search);
   await row.click();
   await previous.waitFor();
-  assert.equal(await previous.getAttribute("href"), `/documents/${documents[1].id}${search}`);
+  const previousPath = `/documents/${documents[1].id}`;
+  assert.equal(await previous.getAttribute("href"), previousPath + search);
+
+  // Reading this preview hardens file permissions and can change ctime during deletion.
+  await page.locator(`.filmstrip [data-preview-src="${previousPath}/preview"][data-loaded]`).waitFor({ state: "attached" });
 
   // Page two still has the same single row. Only its off-page neighbors change.
   await backend.deleteDocument(documents[1].id);
