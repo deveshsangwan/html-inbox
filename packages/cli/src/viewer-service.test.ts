@@ -367,6 +367,20 @@ test("uninstall failure restores the previous service and documents", { skip: se
   assert.equal(fixture.manager.active, true);
 });
 
+test("boot services keep the validated ordinary document limit across restarts", { skip: serviceRecordingSkip }, async t => {
+  const fixture = await serviceFixture(t);
+  fixture.runtime.environment.HTML_INBOX_MAX_BYTES = "0";
+
+  await assert.rejects(installViewerService(fixture.options, fixture.runtime), /HTML_INBOX_MAX_BYTES must be a positive integer/);
+
+  fixture.runtime.environment.HTML_INBOX_MAX_BYTES = "15728640";
+  await installViewerService(fixture.options, fixture.runtime);
+
+  const contents = await readFile(fixture.definitionPath, "utf8");
+  const definition = parseViewerServiceDefinition(contents);
+  assert.equal(definition.environment.HTML_INBOX_MAX_BYTES, "15728640");
+});
+
 test("Tailscale boot service keeps a stable executable path and safely encodes special characters", { skip: serviceRecordingSkip }, async (t) => {
   const fixture = await serviceFixture(t);
   const tailscalePath = path.join(fixture.directory, "tailscale $safe%&");
