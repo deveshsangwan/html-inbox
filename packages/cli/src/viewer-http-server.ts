@@ -115,6 +115,9 @@ export function startHubHttpServer(
   return startReaderServer({ mounts, renderOptions }, configuration);
 }
 
+// Limit retained list results per listener independently of metadata read slots.
+const MAX_ACTIVE_LISTINGS = 4;
+
 async function startReaderServer(
   reader: ReaderConfiguration,
   configuration: ViewerNetworkConfig,
@@ -126,6 +129,7 @@ async function startReaderServer(
     ...reader.renderOptions,
     deletion: deletion ? { token: deletion.token } : undefined,
   } };
+  const listings = new Set<ServerResponse>();
   const pendingMutations = new Set<Promise<void>>();
   let isClosing = false;
   let closing: Promise<void> | undefined;
@@ -149,7 +153,7 @@ async function startReaderServer(
       }
     }
 
-    const handling = routeReaderRequest(reader, config, urls, request, response, deletion).catch((error: unknown) => {
+    const handling = routeReaderRequest(reader, config, urls, request, response, deletion, listings).catch((error: unknown) => {
       console.error(error);
 
       if (response.headersSent) {
@@ -199,6 +203,7 @@ async function routeReaderRequest(
   request: IncomingMessage,
   response: ServerResponse,
   deletion: ReturnType<typeof createViewerDocumentDeletion>,
+  listings: Set<ServerResponse>,
 ): Promise<void> {
   if (!hasSingleHeader(request, "host") || !isAllowedViewerHost(request.headers.host, config, urls)) {
     sendText(response, 421, "Misdirected Request");
@@ -247,25 +252,19 @@ async function routeReaderRequest(
   }
 
   if (url.pathname === "/") {
-    const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
-    if ("mounts" in reader) {
-      const sources = await Promise.all(reader.mounts.map(async ({ name, source }) => {
-        try {
-          return { name, available: true, documents: await source.listDocuments() };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          console.error(`html-inbox: Hub source ${name} unavailable: ${message}`);
-
-          return { name, available: false, documents: [] };
-        }
-      }));
-      sendLibrary(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    if (listings.size >= MAX_ACTIVE_LISTINGS) {
+      response.setHeader("Retry-After", "1");
+      sendText(response, 503, "Library busy. Try again shortly.");
       return;
     }
 
-    const preferences = await readViewerPreferences(reader.preferencesHome);
-    const renderOptions = { ...reader.renderOptions, ...preferences };
-    sendLibrary(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    listings.add(response);
+    try {
+      await serveLibrary(reader, url, response, deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    } finally {
+      listings.delete(response);
+    }
+
     return;
   }
 
@@ -344,6 +343,41 @@ async function routeReaderRequest(
 
     sendText(response, 503, "Inbox unavailable. Results may be incomplete.");
   }
+}
+
+async function serveLibrary(reader: ReaderConfiguration, url: URL, response: ServerResponse, csp: string) {
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+  let body: string;
+  if ("mounts" in reader) {
+    const sources = await Promise.all(reader.mounts.map(async ({ name, source }) => {
+      try {
+        return { name, available: true, documents: await source.listDocuments() };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`html-inbox: Hub source ${name} unavailable: ${message}`);
+
+        return { name, available: false, documents: [] };
+      }
+    }));
+
+    if (response.destroyed) return;
+
+    body = renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions);
+  } else {
+    const preferences = await readViewerPreferences(reader.preferencesHome);
+    if (response.destroyed) return;
+
+    const documents = await reader.source.listDocuments();
+    if (response.destroyed) return;
+
+    body = renderIndex(documents, query, { ...reader.renderOptions, ...preferences });
+  }
+
+  // end() may buffer the whole page behind a slow client. Keep the slot until
+  // Node finishes the response or the connection closes prematurely.
+  const closed = new Promise<void>(resolve => response.once("close", resolve));
+  sendLibrary(response, body, csp);
+  await closed;
 }
 
 async function readViewerDocument(source: DocumentSource, id: string, response: ServerResponse) {
