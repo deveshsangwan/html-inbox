@@ -34,10 +34,17 @@ Keep the checked JSON ledger authoritative in the first candidate. Test any inde
 
 Run `pnpm build` and then `node scripts/bench/next/lookup.cjs` from the repository root on each supported runtime. The probe enrolls a temporary home, publishes 100 reports, takes one checked snapshot and compares 100 reverse-order point lookups against that snapshot. It checks the returned records and a missing ID for every method, with one warm-up and three measured passes. The memory database maps IDs to positions in the same verified array. The Map holds references to those rows. Both indexes are rebuilt from scratch once.
 
+The Map models the **existing** batch read view. `withReadView` already builds it on a fresh ledger and rebuilds it when ledger bytes change. Linear scans represent one-off reads, which need only one lookup. Building an index for each one would add work. SQLite lookups were slower than the current batch Map on these samples.
+
 | Linux runtime | Linear ms | Map build ms | Map lookup ms | SQLite build ms | SQLite lookup ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 24.19.0 | 0.112 | 0.097 | 0.014 | 0.385 | 0.160 |
 | 26.15.1 | 0.095 | 0.096 | 0.013 | 0.369 | 0.136 |
+
+The three recorded passes had these wall-time ranges. Historical timings include CPU-counter sampling. The current probe keeps both CPU samples outside the wall-time window.
+
+- [v24.19.0](../../scripts/bench/next/results/lookup-v24.19.0.json) recorded linear 0.104–0.136 ms, map 0.014–0.017 ms, sqlite 0.152–0.169 ms.
+- [v26.15.1](../../scripts/bench/next/results/lookup-v26.15.1.json) recorded linear 0.093–0.105 ms, map 0.012–0.015 ms, sqlite 0.134–0.146 ms.
 
 These are single build times and median wall times for all 100 lookups with two CPUs available. Both ledgers were 85,198 bytes. The times exclude loading, validation, durability, body I/O and output. They say little about an authoritative on-disk database at larger sizes. A durable transactional comparison under equivalent validation, with crash recovery and all four workloads, remains open in #103. Keep #104 conditional on that evidence.
 
