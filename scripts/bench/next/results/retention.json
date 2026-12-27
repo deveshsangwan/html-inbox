@@ -1,0 +1,21 @@
+{
+  "retained": {
+    "live": {
+      "files": 2,
+      "bytes": 8192
+    },
+    "deleted": {
+      "files": 1,
+      "bytes": 2048
+    },
+    "legacyHtmlBytes": 4096,
+    "legacyMetadataBytes": 159,
+    "duplicateBytes": 4096,
+    "scanBytes": 10240,
+    "digestIndexBytes": 227
+  },
+  "pendingStates": 3,
+  "reclaimedBytes": 0,
+  "openReaderBytes": 2048,
+  "outgoingBytes": 2048
+}
