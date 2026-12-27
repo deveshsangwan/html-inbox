@@ -26,7 +26,7 @@ PATH="$NODE20_BIN:$PATH" node scripts/package-smoke.mjs "$candidate" --upgrade-f
 sha512sum -c "$archives/candidate.sha512"
 ```
 
-The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Network replication and service upgrades need separate checks. Retain the candidate digest with the release evidence and compare it with the artifact from the approved build.
+The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Follow the [mixed-version HTTPS check](../scripts/patch-upgrade-network.md) with these same archives before discarding them. Installed service upgrades require separate checks. Retain the candidate digest with the release evidence and compare it with the artifact from the approved build.
 
 ## Prepare 0.7.2
 
