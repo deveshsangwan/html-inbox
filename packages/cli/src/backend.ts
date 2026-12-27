@@ -65,6 +65,15 @@ export class LocalDocumentBackend implements DocumentBackend {
   // Capture the reader's configuration at startup. Validate only for ordinary body reads.
   private readonly bodyLimit = process.env.HTML_INBOX_MAX_BYTES;
 
+  get ordinaryReadLimit() {
+    try {
+      return getMaxDocumentBytes({ HTML_INBOX_MAX_BYTES: this.bodyLimit });
+    } catch {
+      // No ordinary body can be served with an invalid limit. Managed reads remain available.
+      return 0;
+    }
+  }
+
   constructor(
     private readonly home: string = getInboxHome(),
     private readonly onWarning: (message: string) => void = (message) =>

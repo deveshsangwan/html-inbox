@@ -117,6 +117,7 @@ export function startHubHttpServer(
 
 // Limit retained list results per listener independently of metadata read slots.
 const MAX_ACTIVE_LISTINGS = 4;
+const LISTING_DRAIN_MS = 30_000;
 
 async function startReaderServer(
   reader: ReaderConfiguration,
@@ -260,7 +261,7 @@ async function routeReaderRequest(
 
     listings.add(response);
     try {
-      await serveLibrary(reader, url, response, deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+      await serveLibrary(reader, url, request, response, deletion ? LIVE_SHELL_CSP : SHELL_CSP);
     } finally {
       listings.delete(response);
     }
@@ -363,7 +364,7 @@ function requestedPage(url: URL) {
   return { number, versions };
 }
 
-async function serveLibrary(reader: ReaderConfiguration, url: URL, response: ServerResponse, csp: string) {
+async function serveLibrary(reader: ReaderConfiguration, url: URL, request: IncomingMessage, response: ServerResponse, csp: string) {
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
   const options = { ...reader.renderOptions, listingPage: requestedPage(url) };
   let body: string;
@@ -393,11 +394,25 @@ async function serveLibrary(reader: ReaderConfiguration, url: URL, response: Ser
     body = renderIndex(documents, query, { ...options, ...preferences });
   }
 
-  // end() may buffer the whole page behind a slow client. Keep the slot until
-  // Node finishes the response or the connection closes prematurely.
-  const closed = new Promise<void>(resolve => response.once("close", resolve));
-  sendLibrary(response, body, csp);
-  await closed;
+  const socket = request.socket;
+  if (socket.destroyed) return;
+
+  // Node 20 may never close a response queued behind another pipelined request.
+  // Watch the connection too, and bound how long buffered pages can hold slots.
+  let release: () => void = () => {};
+  const closed = new Promise<void>(resolve => { release = resolve; });
+  response.once("close", release);
+  socket.once("close", release);
+  const deadline = setTimeout(() => socket.destroy(), LISTING_DRAIN_MS);
+
+  try {
+    sendLibrary(response, body, csp);
+    await closed;
+  } finally {
+    clearTimeout(deadline);
+    response.off("close", release);
+    socket.off("close", release);
+  }
 }
 
 async function readViewerDocument(source: DocumentSource, id: string, response: ServerResponse) {
