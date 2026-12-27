@@ -2,6 +2,11 @@
 
 This integration branch is for review. Keep 0.7.4 on its own line until its release and maintenance handoff have been decided. The 1.0 version in the manifest enables real installer and resolver tests. Publication remains disabled by the [release policy](../release-policy.md).
 
+## Before merging or publishing
+
+- Finish the 0.7.4 release from its compatibility checkout on `main` first, or qualify `release/0.7` as the sole 0.7.x publisher. For ongoing maintenance confirm protection, approval for the npm environment and matching release policies on both branches before moving `main` to 1.0. Otherwise neither branch can publish the next patch.
+- Keep 1.x publishing disabled until the final archive passes the release gates. The CI runtime matrix covers Linux on 24.19.0 and 26, macOS on 26 and Windows on 24.19.0. Require package smoke and viewer lifecycle checks on macOS 24.19.0 and Windows 26, plus managed sync lifecycle on macOS 24.19.0. Record any failures before promising this minimum. Building with Node 24 does not exercise that runtime matrix.
+
 ## Upgrade and rollback
 
 1. Use the original executable to stop each viewer, hub and sync worker. Verify that they stopped. Record the exact executable, inbox bindings, saved exposure, service settings and mounted sources. Take a consistent private backup of each stopped library and catalog.
@@ -40,6 +45,6 @@ Use the existing 0.7.3 package as a published control and retain raw timings, fa
 | --- | --- | --- |
 | Startup and idle (#95) | Start within the existing 10 s bound and use at most 5% of one core over 65 s at 100 and 1,000 records | Repeat with a caught-up peer, a missing body and no peer. The separate 1,000-record no-route experiment was above 5%. |
 | Export and delivery (#96, #98) | Complete at 100 and 1,000 reports with all selected bytes or confirmed receipts and no partial replacement | Repeat on a read-only mount and with interrupted transfers. Ledger reads still scale with document count. |
-| Viewer (#91, #102, #106, #107) | At 1,000 rows, keep the opt-in first response under 64 KiB for the [synthetic corpus](../../scripts/bench/next/library.md) and preserve full search order | Measure browser readiness, actual filesystem reads, memory under contention and slow readers. A response-size result cannot predict interaction time. |
+| Viewer (#91, #102, #106, #107) | At 1,000 rows, keep the opt-in first response under 64 KiB for the [synthetic corpus](../../scripts/bench/next/library.md) and preserve full search order | Target missed with deletion controls enabled (90,976 viewer bytes and 97,048 hub bytes). Keep paging opt-in. Measure browser readiness, actual filesystem reads, memory under contention and slow readers. A response-size result cannot predict interaction time. |
 
 Only advertise sizes demonstrated with the final package. The 10,000-record format ceiling needs separate qualification. Review [storage and refusal evidence](../adr/0002-library-compatibility.md), supported platforms, branch protections, the npm approval environment and tag ordering before activating publication. A 1.0 runtime change does not authorize #104 or #105 migration.

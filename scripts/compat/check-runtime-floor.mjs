@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const diagnostic = "html-inbox: Node.js 24.19.0 or newer is required. For Node 20 use html-inbox@0.7.\n";
@@ -74,7 +75,7 @@ Module._load = function (request, ...args) {
   console.log("Runtime refusal passed", node20 ? "on Node 20" : "with simulated Node 24.18.99", invocations.length, "entry checks");
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   assert.equal(process.argv.length, 4, "Expected the installed bundle/index.js and Node 20 paths");
   await checkRuntimeFloor(path.resolve(process.argv[2]), path.resolve(process.argv[3]));
 }

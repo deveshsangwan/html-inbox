@@ -3,6 +3,7 @@ const { renderIndex, renderHubIndex } = require('../../../packages/cli/dist/view
 
 const pageSize = 50;
 const options = { timeZone: 'UTC' };
+const liveOptions = { ...options, deletion: { token: Buffer.alloc(32).toString('base64url') } };
 
 function fixture(count, view) {
   const names = view === 'hub' ? ['zulu', 'alpha'] : [''];
@@ -29,8 +30,8 @@ function fixture(count, view) {
   return sources;
 }
 
-function render(sources, query = '', inbox = '', page) {
-  const settings = page ? { ...options, listingPage: { number: page } } : options;
+function render(sources, query = '', inbox = '', page, settingsBase = options) {
+  const settings = page ? { ...settingsBase, listingPage: { number: page } } : settingsBase;
 
   if (sources[0].name) {
     return renderHubIndex(sources, query, inbox, settings);
@@ -190,15 +191,15 @@ function check() {
 function measure(count, view, mode, copies) {
   assert.ok([100, 1000, 10000].includes(count));
   assert.ok(['viewer', 'hub'].includes(view));
-  assert.ok(['full', 'page', 'live'].includes(mode));
+  assert.ok(['full', 'page', 'live', 'live-full'].includes(mode));
   assert.ok(copies === 1 || (copies === 4 && count === 1000));
 
   const inputs = Array.from({ length: copies }, () => fixture(count, view));
   const before = process.memoryUsage().rss;
   const start = performance.now();
   const bodies = inputs.map(sources => {
-    if (mode === 'live') {
-      return render(sources, '', '', 1);
+    if (mode === 'live' || mode === 'live-full') {
+      return render(sources, '', '', mode === 'live' ? 1 : undefined, liveOptions);
     }
 
     return render(mode === 'full' ? sources : project(sources).page);
@@ -207,10 +208,13 @@ function measure(count, view, mode, copies) {
   const elapsed = performance.now() - start;
   const rss = process.memoryUsage().rss;
   const peak = process.resourceUsage().maxRSS;
-  const rows = mode === 'full' ? count : pageSize;
+  const rows = mode === 'full' || mode === 'live-full' ? count : pageSize;
 
   for (const body of bodies) {
     assert.equal(keys(body).length, rows);
+    if (mode === 'live' || mode === 'live-full') {
+      assert.equal(body.match(/data-delete-document /g)?.length, rows);
+    }
   }
 
   const sources = inputs[0];

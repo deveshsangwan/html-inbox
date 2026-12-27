@@ -118,6 +118,35 @@ function registerShellTests(shell) {
   });
 
   if (/(?:pwsh|powershell)(?:\.exe)?$/.test(shell)) {
+    test(`${path.basename(shell)} cannot reuse a rejected CLI in the same session`, async (t) => {
+      for (const [name, options] of [
+        ["html-inbox", { version: "1.1.0" }],
+        ["html-inbox-remote", { version: null, fallbackVersion: "0.7.0" }],
+      ]) {
+        const fixture = await createExecutables(t, options);
+        const skill = await readResolution(name);
+        const script = `$ErrorActionPreference = 'Stop'
+try {
+${skill.powershell}
+  exit 2
+} catch {
+  if ($_.Exception.Message -notmatch 'Unsupported installed|Unexpected HTML Inbox fallback') { throw }
+}
+
+try {
+  inbox publish report.html
+  exit 3
+} catch {
+  if ($_.Exception.Message -notmatch 'Resolve a supported HTML Inbox CLI first') { throw }
+}
+exit 0`;
+        const result = await runCommand(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], fixture);
+
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal((await fixture.commands()).length, 1);
+      }
+    });
+
     test(`${path.basename(shell)} converts literal and variable numeric arguments to native strings`, async (t) => {
       for (const version of ["0.2.0", null]) {
         const fixture = await createExecutables(t, { version });
@@ -382,19 +411,21 @@ function assertSelectedCommandExamples(skill) {
 }
 
 test("both installed skills check every library read-only and refuse unknown or incompatible mounts", async (t) => {
-  const helper = fileURLToPath(new URL("../skills/html-inbox/scripts/check-library.cjs", import.meta.url));
-  const remote = new URL("../skills/html-inbox-remote/scripts/check-library.cjs", import.meta.url);
-  assert.equal(await readFile(helper, "utf8"), await readFile(remote, "utf8"));
+  const helpers = ["html-inbox", "html-inbox-remote"].map(name =>
+    fileURLToPath(new URL(`../skills/${name}/scripts/check-library.cjs`, import.meta.url)));
+  assert.equal(await readFile(helpers[0], "utf8"), await readFile(helpers[1], "utf8"));
 
   const root = await mkdtemp(path.join(tmpdir(), "skill preflight "));
   t.after(() => rm(root, { recursive: true, force: true }));
   const ordinary = path.join(root, "ordinary");
   const managed = path.join(root, "managed");
   const check = async (success, ...args) => {
-    const result = await runCommand(process.execPath, [helper, ...args]);
-    assert.equal(result.code, success ? 0 : 1, JSON.stringify(args));
-    assert.equal(result.stdout, "");
-    assert.doesNotMatch(result.stderr, /private-canary/);
+    for (const helper of helpers) {
+      const result = await runCommand(process.execPath, [helper, ...args]);
+      assert.equal(result.code, success ? 0 : 1, JSON.stringify([helper, ...args]));
+      assert.equal(result.stdout, "");
+      assert.doesNotMatch(result.stderr, /private-canary/);
+    }
   };
 
   await check(false, "0.7.1", ordinary);
@@ -411,8 +442,52 @@ test("both installed skills check every library read-only and refuse unknown or 
   await check(false, "1.1.0", ordinary);
   await check(false, "0.7.1", ordinary, managed);
 
-  await mkdir(path.join(managed, "sync"), { recursive: true });
+  const startup = path.join(root, "startup");
   const identity = "deadcafe-0123-4123-a123-123456789012";
+  const identityPath = path.join(startup, "instance-id");
+  const preferences = path.join(startup, "preferences.json");
+  await mkdir(startup);
+  await check(false, "0.7.1", startup);
+  await writeFile(preferences, JSON.stringify({ schemaVersion: 2, appearance: "dark" }));
+  await check(false, "0.7.1", startup);
+  await writeFile(preferences, JSON.stringify({ schemaVersion: 1, appearance: "dark" }));
+  await check(true, "0.7.1", startup);
+  await writeFile(identityPath, "private-canary");
+  await check(false, "0.7.1", startup);
+  await rm(preferences);
+  await writeFile(identityPath, identity);
+  await check(true, "0.5.0", startup);
+  await check(false, "0.7.1", "--new", startup);
+
+  const config = { port: 3217, exposure: "loopback", host: "127.0.0.1" };
+  const urls = ["http://127.0.0.1:3217"];
+  await writeFile(path.join(startup, "viewer.log"), "private-canary");
+  await writeFile(path.join(startup, "viewer-config.json"), JSON.stringify({ version: 1, config, urls }));
+  await writeFile(path.join(startup, "viewer.json"), JSON.stringify({ instanceId: identity, config, urls }));
+  await check(true, "0.7.1", ordinary, startup);
+  await check(supportsModern, "1.0.0", startup);
+  await assert.rejects(access(path.join(startup, "documents")), { code: "ENOENT" });
+
+  const unknown = path.join(startup, "unknown");
+  await writeFile(unknown, "private-canary");
+  await check(false, "0.7.1", startup);
+  await rm(unknown);
+  await link(identityPath, preferences);
+  await check(false, "0.7.1", startup);
+  await rm(preferences);
+  if (process.platform !== "win32") {
+    await symlink(identityPath, path.join(startup, "viewer-start.lock"));
+    await check(false, "0.7.1", startup);
+    await rm(path.join(startup, "viewer-start.lock"));
+  }
+
+  await writeFile(path.join(startup, "documents"), "HTML Inbox managed store v2\nUse an upgraded HTML Inbox client.\n");
+  await check(false, "0.7.1", startup);
+  await rm(path.join(startup, "documents"));
+  await mkdir(path.join(startup, "sync"));
+  await check(false, "0.7.1", startup);
+
+  await mkdir(path.join(managed, "sync"), { recursive: true });
   const ledger = { schemaVersion: 1, inboxId: identity, migration: { phase: "complete" } };
   const ledgerPath = path.join(managed, "sync", "ledger.json");
   const documents = path.join(managed, "documents");
@@ -437,4 +512,62 @@ test("both installed skills check every library read-only and refuse unknown or 
   assert.equal(await readFile(ledgerPath, "utf8"), "private-canary");
   await rm(ledgerPath);
   await check(false, "0.7.4", ordinary, managed);
+});
+
+test("skill preflight retries only bounded ledger replacement races", { skip: process.platform === "win32" }, async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "ledger replacement "));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const identity = "deadcafe-0123-4123-a123-123456789012";
+  const ledger = path.join(home, "sync", "ledger.json");
+  const contents = JSON.stringify({ schemaVersion: 1, inboxId: identity, migration: { phase: "complete" } });
+  await mkdir(path.dirname(ledger));
+  await writeFile(path.join(home, "instance-id"), identity);
+  await writeFile(path.join(home, "documents"), "HTML Inbox managed store v2\nUse an upgraded HTML Inbox client.\n");
+
+  const preload = path.join(home, "replace-ledger.cjs");
+  await writeFile(preload, `
+const fs = require("node:fs");
+const open = fs.openSync;
+let attempts = 0;
+fs.openSync = (file, ...args) => {
+  if (file !== process.env.TEST_LEDGER) {
+    return open(file, ...args);
+  }
+
+  attempts++;
+  const mode = process.env.TEST_REPLACE;
+  const replace = () => {
+    fs.copyFileSync(file, file + ".next");
+    fs.renameSync(file + ".next", file);
+  };
+
+  if (mode === "always" || (mode === "before" && attempts === 1)) {
+    replace();
+  }
+
+  const fd = open(file, ...args);
+  if (mode === "after" && attempts === 1) {
+    replace();
+  }
+
+  return fd;
+};
+
+process.on("exit", () => console.log(attempts));
+`);
+
+  for (const name of ["html-inbox", "html-inbox-remote"]) {
+    const helper = fileURLToPath(new URL(`../skills/${name}/scripts/check-library.cjs`, import.meta.url));
+    for (const [mode, code, attempts] of [["before", 0, 2], ["after", 0, 2], ["always", 1, 3], ["malformed", 1, 1]]) {
+      await writeFile(ledger, mode === "malformed" ? "private-canary" : contents);
+      const result = await runCommand(process.execPath, ["--require", preload, helper, "0.7.1", home], {
+        env: { TEST_LEDGER: ledger, TEST_REPLACE: mode },
+      });
+
+      assert.equal(result.code, code, mode);
+      assert.equal(result.stdout.trim(), String(attempts), mode);
+      assert.doesNotMatch(result.stderr, /private-canary/);
+    }
+  }
 });

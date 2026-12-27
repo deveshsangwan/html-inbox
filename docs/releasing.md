@@ -4,7 +4,7 @@ This checkout builds the **unpublished 1.0 candidate** with Node.js 24.19.0 or n
 
 ## Prepare 0.7.4
 
-Use `main`, version `0.7.4` and tag `latest` after approval. Keep both skill fallbacks at 0.7.1. Include the [upgrade notes](../CHANGELOG.md#upgrade-to-074) and replace the unreleased heading with the release date when cutting the patch.
+Before merging the 1.0 candidate, publish the approved 0.7.4 patch on `main` with tag `latest` or complete the [maintenance handoff](performance/131-candidate.md#before-merging-or-publishing) first. Use only the branch designated by release policy. Keep both skill fallbacks at 0.7.1. Include the [upgrade notes](../CHANGELOG.md#upgrade-to-074) and replace the unreleased heading with the release date when cutting the patch.
 
 Coordinate the merge with the release owner. Merging these site changes into `main` triggers [GitHub Pages](../.github/workflows/pages.yml), so the CLI reference can show 0.7.4 while npm still serves 0.7.3. Wait for Verify on the merge commit and confirm that the `npm` environment requires approval before dispatching [Publish npm release](#publish-with-github-actions).
 
@@ -103,7 +103,7 @@ On hosts where zsh startup adds Node to the resolver tests' restricted PATH, run
 
 ## Publish locally
 
-The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths use `main` for 0.7.x before 1.0. Under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
+The normal release path is the [GitHub publishing workflow](#publish-with-github-actions). Both paths use `main` for 0.7.x until the approved handoff to `release/0.7`. Under the [release policy](release-policy.md), 0.6.x and 0.7.x compatibility releases use npm tag `latest` before 1.0, and after 1.0 0.7.x maintenance publishes only from `release/0.7` with tag `node20`, once that branch's release-control gate is complete. Local publication is an alternative for an authenticated package owner.
 
 The explicit empty `--scope=` clears any default npm scope whose registry mapping could override the public registry for this unscoped package. Keep it on the authentication, publishing and verification commands. Authenticate the package owner on the machine that will publish. Run `npm login --registry=https://registry.npmjs.org/ --scope=` yourself, complete its browser sign-in, and check `npm whoami --registry=https://registry.npmjs.org/ --scope=`. A 401 means the publishing session needs to be restored. Keep tokens, passwords, and recovery codes out of repository files and chat.
 
@@ -209,7 +209,7 @@ The package owner must configure a trusted publisher once in [html-inbox package
 | Organization or user | `deveshsangwan` |
 | Repository | `html-inbox` |
 | Workflow filename | `publish.yml` |
-| Environment name | `npm` (protected, restricted to `main` for 0.7.x before 1.0) |
+| Environment name | `npm` (protected, restricted to the approved 0.7.x branch) |
 | Allowed actions | Enable direct `npm publish` |
 
 The workflow file must already exist on GitHub. New trusted-publisher configurations can allow staged publishing alone; this workflow uses direct publishing, so select its permission explicitly. See the [current npm trusted-publisher documentation](https://docs.npmjs.com/trusted-publishers/).
@@ -226,7 +226,7 @@ Complete the browser 2FA challenge. Inspect existing relationships first; preser
 
 Complete the first successful publish within two days of creating the connection. Otherwise npm marks it expired and disables editing; delete that expired connection, recreate it with the values above, and publish before the new deadline.
 
-For each release, merge the reviewed version change into the designated branch (currently `main`) and confirm that every Verify job passed on that exact merge commit. Until branch protection enforces this, the release owner checks the results manually. Confirm the exact-archive checks passed for both skills and runtimes. Switching 0.7.x publication to `release/0.7` requires the branch and environment controls in the [release policy](release-policy.md) and disables 0.7.x publication from `main`.
+For each release, merge the reviewed version change into the branch selected by the release policy and confirm that every Verify job passed on that exact merge commit. Until branch protection enforces this, the release owner checks the results manually. Confirm the exact-archive checks passed for both skills and runtimes. Switching 0.7.x publication to `release/0.7` requires the branch and environment controls in the [release policy](release-policy.md) and disables 0.7.x publication from `main`.
 
 Open Actions, choose **Publish npm release**, select **Run workflow** on the designated branch, enter the exact package version and choose the npm tag. The default, `choose`, fails the policy so that the tag is always an explicit selection.
 

@@ -23,7 +23,7 @@ Run the resolver block below by itself. Resolve the intended destination from th
 
 Append additional quoted home paths for other mounts. Require exit 0 before dispatch. For deliberate first use of a single new library only, insert `--new` between the version and the home. This permits an absent or empty directory and never creates it. Never use `--new` to recover a missing registered library or mount.
 
-The check accepts ordinary directories. Managed sources require a POSIX 0.6.x, 0.7.x or 1.0.x CLI, the exact v2 barrier, ledger schema 1, completed migration and matching inbox identity. Any failed, partial or unknown format check blocks the whole operation. Leave data intact and report the incompatibility. This preflight checks layout only. The selected CLI still validates content, identities, permissions and capabilities. Preserve the same binding for dispatch and repeat the check if it changes.
+The check accepts ordinary document directories. Before the first document, it also recognizes valid saved preferences alone or a valid inbox identity with only optional preferences and viewer files. Managed sources require a POSIX 0.6.x, 0.7.x or 1.0.x CLI, the exact v2 barrier, ledger schema 1, completed migration and matching inbox identity. Any failed, partial or unknown format check blocks the whole operation. Leave data intact and report the incompatibility. This preflight checks layout only. The selected CLI still validates content, identities, permissions and capabilities. Preserve the same binding for dispatch and repeat the check if it changes.
 
 ## Bash or zsh
 
@@ -62,6 +62,8 @@ inbox() {
 Replace `<installed-skill-directory>` with this skill's absolute installation path. Resolve native applications rather than aliases, functions, or npm's `.ps1` shims. The bundled [Windows dispatcher](../scripts/windows-cli.cjs) reads arguments as JSON and runs npm shims through their Node entry points. This avoids CMD reparsing filenames and titles containing shell-significant characters and works without changing PowerShell's script execution policy. Unsupported installed wrappers stop resolution.
 
 ```powershell
+$inboxExecutable = $null
+$inboxVersion = $null
 $inboxNode = Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $inboxNodeVersion = ((& $inboxNode.Source --version) -join "`n").Trim()
 if ($LASTEXITCODE -ne 0 -or $inboxNodeVersion -notmatch '^v([0-9]+)\.' -or [int]$Matches[1] -lt 20) {
@@ -69,12 +71,13 @@ if ($LASTEXITCODE -ne 0 -or $inboxNodeVersion -notmatch '^v([0-9]+)\.' -or [int]
 }
 
 $inboxInstalled = Get-Command html-inbox -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-$inboxExecutable = $null
 $inboxPrefix = @()
 $inboxRunner = Join-Path '<installed-skill-directory>' 'scripts/windows-cli.cjs'
 if (-not (Test-Path -LiteralPath $inboxRunner -PathType Leaf)) { throw "Missing installed skill resource: $inboxRunner" }
 
 function inbox {
+  if (-not $inboxExecutable) { throw "Resolve a supported HTML Inbox CLI first" }
+
   $inboxPreviousInvocation = $env:HTML_INBOX_SKILL_INVOCATION
   $inboxInvocationArguments = [string[]]@($inboxPrefix + $args)
   $env:HTML_INBOX_SKILL_INVOCATION = ConvertTo-Json -Compress -InputObject @{ command = $inboxExecutable; args = @($inboxInvocationArguments) }
@@ -86,25 +89,31 @@ function inbox {
   }
 }
 
-if ($inboxInstalled) {
-  $inboxExecutable = $inboxInstalled.Source
-  $inboxVersion = ((inbox --version) -join "`n").Trim()
-  if ($LASTEXITCODE -ne 0) { throw "Installed HTML Inbox version check failed" }
+try {
+  if ($inboxInstalled) {
+    $inboxExecutable = $inboxInstalled.Source
+    $inboxVersion = ((inbox --version) -join "`n").Trim()
+    if ($LASTEXITCODE -ne 0) { throw "Installed HTML Inbox version check failed" }
 
-  if ($inboxVersion -match '^1\.0\.(0|[1-9][0-9]*)$') {
-    if ($inboxNodeVersion -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or [version]$inboxNodeVersion.Substring(1) -lt [version]'24.19.0') {
-      throw "HTML Inbox 1.0 requires Node.js 24.19.0 or newer"
+    if ($inboxVersion -match '^1\.0\.(0|[1-9][0-9]*)$') {
+      if ($inboxNodeVersion -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or [version]$inboxNodeVersion.Substring(1) -lt [version]'24.19.0') {
+        throw "HTML Inbox 1.0 requires Node.js 24.19.0 or newer"
+      }
+    } elseif ($inboxVersion -notmatch '^0\.(2|3|4|5|6|7)\.(0|[1-9][0-9]*)$') {
+      throw "Unsupported installed HTML Inbox version"
     }
-  } elseif ($inboxVersion -notmatch '^0\.(2|3|4|5|6|7)\.(0|[1-9][0-9]*)$') {
-    throw "Unsupported installed HTML Inbox version"
-  }
-} else {
-  $inboxExecutable = (Get-Command npx.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-  $inboxPrefix = @('--yes', 'html-inbox@0.7.1')
-  $inboxVersion = ((inbox --version) -join "`n").Trim()
+  } else {
+    $inboxExecutable = (Get-Command npx.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $inboxPrefix = @('--yes', 'html-inbox@0.7.1')
+    $inboxVersion = ((inbox --version) -join "`n").Trim()
 
-  if ($LASTEXITCODE -ne 0) { throw "HTML Inbox npm fallback failed; see the original npm error above" }
-  if ($inboxVersion -cne '0.7.1') { throw "Unexpected HTML Inbox fallback version: $inboxVersion" }
+    if ($LASTEXITCODE -ne 0) { throw "HTML Inbox npm fallback failed; see the original npm error above" }
+    if ($inboxVersion -cne '0.7.1') { throw "Unexpected HTML Inbox fallback version: $inboxVersion" }
+  }
+} catch {
+  $inboxExecutable = $null
+  $inboxVersion = $null
+  throw
 }
 ```
 

@@ -57,6 +57,13 @@ All 80 hub and 20 static cases passed. The differential corpus compares all orde
 
 ## Integrated 1.0 candidate
 
-The additional `live` mode uses the actual paged renderer on all input rows. The original `page` mode is a separate early projection experiment. Run `node scripts/bench/next/library.cjs check` to compare the concatenated live result keys against full results for 80 hub filter and query combinations and confirm the 20 static cases. Then run `node scripts/bench/next/library.cjs 1000 viewer live 1`, substituting `hub` for `viewer` and `full` for `live` to compare.
+Run `node scripts/bench/next/library.cjs check` to compare ordered keys across pages with full results for 80 hub filter and query cases and confirm the 20 static cases. All passed on Linux with Node 24.19.0 and 26.15.1. The earlier comparison omitted deletion controls and reported 39,934 bytes for the viewer and 44,702 for the hub. Those sizes understate the live response.
 
-On Linux Node 24.19.0 and 26.15.1 the checks passed. Both runtimes produced the same byte counts at 1,000 synthetic documents. The viewer went from 684,850 to 39,934 bytes, the hub from 761,950 to 44,702. Each paged response contained 50 visible rows and bounded reader neighbors. The source metadata was already in memory. One cold render per variant cannot establish a latency gain. Paging still requires a full metadata scan and a hub sort. Keep the default complete view until the live browser and source costs are qualified.
+Run `node scripts/bench/next/library.cjs 1000 viewer live 1`, substituting `hub` for `viewer` and `live-full` for `live` to compare. Both modes use the same deletion token length and assert one delete button per visible row. The original `page` projection and `full` baseline still omit controls.
+
+| 1,000 documents with deletion enabled | Complete response | First 50 rows |
+| --- | ---: | ---: |
+| Viewer | 1,676,359 B | 90,976 B |
+| Hub | 1,779,459 B | 97,048 B |
+
+[Both runtimes produced identical byte counts](results/library-with-controls.jsonl). Both pages exceed the proposed 64 KiB target. Metadata was already in memory. One cold render per variant cannot establish a latency gain. Paging still requires a full metadata scan and a hub sort. Keep the default complete view until response size, live browser and source costs are qualified.
