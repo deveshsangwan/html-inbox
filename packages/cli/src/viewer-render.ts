@@ -101,7 +101,8 @@ function selectPage(matches: LibraryDocument[], page: NonNullable<ViewerRenderOp
   const start = (number - 1) * PAGE_SIZE;
   const end = start + PAGE_SIZE;
   const path = (value: number) => libraryPagePath(value, query, inbox, page.versions);
-  const suffix = path(number).slice(1);
+  const listPath = path(number);
+  const suffix = listPath.slice(1);
   const neighbor = (document: LibraryDocument, side: string) => {
     const title = document.metadata.title + (document.inboxName ? " " + document.inboxName : "");
     const key = getDocumentKey(document.metadata, document.inboxName);
@@ -110,7 +111,9 @@ function selectPage(matches: LibraryDocument[], page: NonNullable<ViewerRenderOp
   };
   const before = entries.slice(Math.max(0, start - READER_NEIGHBORS), start).map(entry => neighbor(entry, "before"));
   const after = entries.slice(end, end + READER_NEIGHBORS).map(entry => neighbor(entry, "after"));
-  const navigation = `<nav class="library-pages" aria-label="Library pages">
+  const alternateVersion = page.versions ? entries.find(entry => entry.metadata.id !== page.versions) : undefined;
+  const alternateAttribute = alternateVersion ? ` data-alternate-version="${escapeHtml(alternateVersion.metadata.id)}"` : "";
+  const navigation = `<nav class="library-pages" aria-label="Library pages" data-list-path="${escapeHtml(listPath)}"${alternateAttribute}>
         ${number > 1 ? `<a rel="prev" href="${escapeHtml(path(number - 1))}">Previous</a>` : ""}
         <span>Page ${number} of ${pages}</span>
         ${number < pages ? `<a rel="next" href="${escapeHtml(path(number + 1))}">Next</a>` : ""}

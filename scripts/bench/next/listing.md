@@ -2,7 +2,7 @@
 
 Allow up to four simultaneous library requests per HTTP listener. Excess requests receive HTTP 503 with `Retry-After: 1` before starting storage work. There is no application queue. This is a proposed 1.0 overload behavior. Four allows a small burst of interactive requests while bounding the number of whole-library results held for slow clients. The optimum depends on the workload.
 
-The backend's existing eight metadata read slots limit outstanding filesystem operations. These new slots count requests, including HEAD, from admission through the last source read and the HTTP response closing. A disconnected client cannot cause replacement work to start while the original reads are still running. Other URLs remain available. A slow source can occupy a slot indefinitely. The limit does not cap a single response's byte size, the number of mounted inboxes, socket buffers or memory used by other listeners.
+The backend's existing eight metadata read slots limit outstanding filesystem operations. These new slots count requests, including HEAD, from admission through the last source read and the HTTP response closing. A disconnected client cannot cause replacement work to start while the original reads are still running. Other URLs remain available. A slow source can occupy a slot indefinitely. After rendering, the viewer closes connections that fail to drain the listing within 30 seconds, including any queued requests on that connection. The limit does not cap a single response's byte size, the number of mounted inboxes, socket buffers or memory used by other listeners.
 
 ## Reproduce
 

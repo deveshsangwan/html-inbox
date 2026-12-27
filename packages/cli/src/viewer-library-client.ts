@@ -102,9 +102,11 @@ export function initializeLibraryView(): void {
     const saved = readDocumentKeys();
     const hasFamiliarDocument = saved?.size === 0 || listedKeys.some((key) => saved?.has(key));
 
-    // On a first look, or in an unfamiliar library at the same address, every
-    // document would be marked. Treat what is already there as seen.
-    if (!saved || !hasFamiliarDocument) {
+    // A different library can reuse this address. On a paged listing, though,
+    // every familiar document may simply be on another page.
+    const isUnfamiliarLibrary = !hasFamiliarDocument && !document.querySelector(".library-pages");
+
+    if (!saved || isUnfamiliarLibrary) {
       if (isComplete) {
         writeStorage(readKey, JSON.stringify(listedKeys));
       }
@@ -600,10 +602,11 @@ export function initializeLibraryView(): void {
       const latestKeys = Array.from(latest.querySelectorAll<HTMLElement>(".doc"), (row) => row.dataset.documentKey);
       const shownKeys = new Set(rows.map((row) => row.dataset.documentKey));
 
-      const pageSummary = (page: Document) => Array.from(
-        page.querySelectorAll(".library-pages, .doc__earlier[href], [data-document-count]"),
-        element => element.textContent,
-      ).join("\n");
+      // A replacement just across the page boundary may have the same title.
+      const pageSummary = (page: Document) => JSON.stringify(Array.from(
+        page.querySelectorAll<HTMLElement>(".library-pages, .doc__earlier[href], [data-document-count], [data-neighbor]"),
+        ({ textContent, dataset }) => [textContent, dataset.neighbor, dataset.key, dataset.path, dataset.alternateVersion],
+      ));
       const pageChanged = document.querySelector(".library-pages") && pageSummary(latest) !== pageSummary(document);
 
       if (pageChanged || latestKeys.length !== shownKeys.size || latestKeys.some((key) => !shownKeys.has(key))) {

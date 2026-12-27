@@ -16,7 +16,7 @@ import {
   stopViewer,
   VIEWER_PROTOCOL_VERSION,
 } from "./viewer-server";
-import { temporaryHome, availablePort } from "./test-fixtures";
+import { preserveEnvironmentVariable, temporaryHome, availablePort } from "./test-fixtures";
 
 test("occupied viewer port", async (t) => {
   const blockedHome = await temporaryHome(t);
@@ -215,4 +215,30 @@ test("viewer rejects malformed current health and recognizes an older protocol",
   body = validHealth;
   await ensureViewer(home, address.port);
   assert.equal((await getViewerStatus(home, address.port)).state, "running");
+});
+
+test("an ordinary publish refuses an oversized report before saving to a running viewer", async t => {
+  const home = await temporaryHome(t);
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
+  preserveEnvironmentVariable(t, "HTML_INBOX_PORT");
+  delete process.env.HTML_INBOX_PORT;
+  process.env.HTML_INBOX_MAX_BYTES = "1024";
+
+  const backend = new LocalDocumentBackend(home);
+  const viewer = await startViewer(backend, home, 0);
+  t.after(() => new Promise<void>(resolve => viewer.close(() => resolve())));
+
+  process.env.HTML_INBOX_MAX_BYTES = "4096";
+  const { publishCommand } = await import("./cli-commands.js");
+  const filePath = path.join(home, "report.html");
+  const publish = () => publishCommand({ filePath, title: "Report", type: "report" }, { source: "legacy", home });
+  await writeFile(filePath, `<!doctype html><body>${"x".repeat(2048)}</body>`);
+
+  await assert.rejects(publish(), /running viewer reads up to 1024 bytes/);
+  assert.equal((await backend.listDocuments()).length, 0);
+
+  await writeFile(filePath, "<!doctype html><body>small</body>");
+  const content = await fetch(`${await publish()}/content`);
+  assert.equal(content.status, 200);
+  assert.match(await content.text(), /small/);
 });

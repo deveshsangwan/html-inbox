@@ -56,6 +56,10 @@ export function initializeDocumentDeletion(): void {
       }
     };
 
+    // A reader opened from a page across all inboxes has no inbox in its home URL.
+    const ownInbox = /^\/sources\/([^/]+)\/documents\//.exec(window.location.pathname)?.[1] ?? home.searchParams.get("inbox");
+    const isVersionId = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_-]{1,255}$/.test(value);
+
     const listDestination = (value: unknown) => {
       if (typeof value !== "string") {
         return;
@@ -63,11 +67,10 @@ export function initializeDocumentDeletion(): void {
 
       try {
         const url = new URL(value, window.location.origin);
-        const ownInbox = home.searchParams.get("inbox");
         const hasValidSearch = Array.from(url.searchParams).every(([key, value]) =>
           (key === "q" && value.length <= 200) ||
           (key === "page" && /^[1-9][0-9]{0,14}$/.test(value)) ||
-          (key === "versions" && /^[a-zA-Z0-9_-]{1,255}$/.test(value)) ||
+          (key === "versions" && isVersionId(value)) ||
           (key === "inbox" && (!ownInbox || !value || value === ownInbox)),
         );
 
@@ -87,11 +90,14 @@ export function initializeDocumentDeletion(): void {
     };
 
     const currentList = `${window.location.pathname}${window.location.search}`;
+    // The server has already normalized page numbers and filters for this listing.
+    const pages = document.querySelector<HTMLElement>(".library-pages");
+    const listPath = pages?.dataset.listPath ?? currentList;
     const returnContext = isReader ? readNavigation(returnKey) : undefined;
     const returnPath = returnContext?.documentPath === window.location.pathname
       ? listDestination(returnContext.listPath)
       : undefined;
-    const destination = isReader ? returnPath ?? `${home.pathname}${home.search}` : currentList;
+    const destination = isReader ? returnPath ?? `${home.pathname}${home.search}` : listPath;
     const scrollPosition = (value: unknown) => typeof value === "number" && Number.isFinite(value)
       ? Math.max(0, value)
       : 0;
@@ -118,7 +124,8 @@ export function initializeDocumentDeletion(): void {
 
           saveNavigation(returnKey, {
             documentPath: link.pathname,
-            listPath: currentList,
+            listPath,
+            alternateVersion: pages?.dataset.alternateVersion,
             scrollY: window.scrollY,
           });
         });
@@ -210,13 +217,37 @@ export function initializeDocumentDeletion(): void {
       });
     });
 
+    const destinationAfterDeletion = (button: HTMLButtonElement) => {
+      const url = new URL(destination, window.location.origin);
+      const anchor = url.searchParams.get("versions");
+
+      if (!anchor || !url.searchParams.has("page") || !button.dataset.documentPath?.endsWith(`/${anchor}`)) {
+        return destination;
+      }
+
+      // A direct reader link may have no listing to supply a surviving copy.
+      const alternate = returnPath ? returnContext?.alternateVersion : pages?.dataset.alternateVersion;
+
+      if (isVersionId(alternate) && alternate !== anchor) {
+        url.searchParams.set("versions", alternate);
+      } else {
+        url.searchParams.delete("versions");
+        url.searchParams.set("page", "1");
+      }
+
+      return `${url.pathname}${url.search}`;
+    };
+
     const finishDeletion = (button: HTMLButtonElement, message: string) => {
       const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".doc__title"));
       const index = links.findIndex((link) => link.pathname === button.dataset.documentPath);
       const next = links[index + 1] ?? links[index - 1];
 
+      const nextList = destinationAfterDeletion(button);
+      review.href = nextList;
+
       const hasSavedNotice = saveNavigation(receiptKey, {
-        destination,
+        destination: nextList,
         message,
         focusPath: next?.pathname,
         scrollY: isReader ? scrollPosition(returnContext?.scrollY) : window.scrollY,
@@ -241,8 +272,8 @@ export function initializeDocumentDeletion(): void {
       }
 
       // Replace the reader URL so Back cannot reopen a document just removed here.
-      if (isReader) {
-        window.location.replace(destination);
+      if (isReader || nextList !== currentList) {
+        window.location.replace(nextList);
       } else {
         window.location.reload();
       }
