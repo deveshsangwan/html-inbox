@@ -287,7 +287,7 @@ html-inbox export --out ./html-inbox-export
 
 The command prints the private inbox path, document count, and content hash. The deployed site root deliberately does not link to the inbox. Treat the generated `/i/<capability>/` path as a bearer secret: anyone who receives it can read that snapshot.
 
-Exports preserve the original document bytes, include a browser-side library search, and replace a recognized prior export from a sibling staging directory. The same filesystem privacy prerequisites apply to the export output and its parent directory. Unrelated directories are refused. `security-headers.json` records the semantic security policies that a hosting adapter must install on every corresponding route alias. Use `--json` for automation or `--capability <value>` to reproduce a known 128-bit path; normally the command should generate the capability for you.
+Exports preserve the original document bytes, include a browser-side library search, and replace a recognized prior export from a sibling staging directory. The same filesystem privacy prerequisites apply to the export output and its parent directory. Unrelated directories are refused. `security-headers.json` records the semantic security policies that a hosting adapter must install on every corresponding route alias. Use `--json` for automation or `--capability=<value>` to reproduce a known 128-bit path. The equals sign also works for values beginning with a dash. Normally the command should generate the capability for you.
 
 ## Publish a remote inbox
 
