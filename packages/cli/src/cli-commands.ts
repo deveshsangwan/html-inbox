@@ -207,7 +207,7 @@ export async function publishCommand(
     console.warn(`html-inbox: ${warning}`);
   }
 
-  const viewer = await ensureViewer(home, port, destination.name);
+  const viewer = await ensureViewer(home, port, destination.name, { ordinaryBytes: input.originalBytes.length });
   const metadata = await backend.publish(input);
   return `${viewer.url}/documents/${metadata.id}`;
 }
