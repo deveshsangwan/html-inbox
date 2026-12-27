@@ -200,6 +200,43 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("paged list and reader deletion keep the remaining copies of a title in view", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl, documents } = await createBrowserFixture(t, "local", async (backend) => [
+    await publishBrowserDocument(backend, "Report", "first.html", statefulHtml),
+    await publishBrowserDocument(backend, "Report", "second.html", statefulHtml),
+    await publishBrowserDocument(backend, "Report", "third.html", statefulHtml),
+    await publishBrowserDocument(backend, "Other", "other.html", statefulHtml),
+  ]);
+  const firstPage = `${inboxUrl}?page=1`;
+  const reports = page.locator(".doc");
+
+  await page.goto(firstPage);
+  await page.getByRole("link", { name: "2 earlier" }).click();
+  await openRowDeletion(reports.first());
+  await confirmDeletion(page, `${firstPage}&versions=${documents[1].id}`);
+  assert.deepEqual(await reports.locator(".doc__source").allTextContents(), ["second.html", "first.html"]);
+  await assertFocused(reports.first().locator(".doc__title"));
+
+  await reports.first().locator(".doc__title").click();
+  await openReaderDeletion(page);
+  await confirmDeletion(page, `${firstPage}&versions=${documents[0].id}`);
+  assert.deepEqual(await reports.locator(".doc__source").allTextContents(), ["first.html"]);
+
+  await openRowDeletion(reports);
+  await confirmDeletion(page, firstPage);
+  assert.deepEqual(await reports.locator(".doc__source").allTextContents(), ["other.html"]);
+});
+
+test("list deletion on a malformed page keeps the notice and the normalized search", { timeout: 30_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", publishDocuments);
+
+  await page.goto(`${inboxUrl}?page=0&q=quarterly`);
+  await openRowDeletion(rowFor(page, fullTitle));
+  await confirmDeletion(page, `${inboxUrl}?page=1&q=quarterly`);
+  assert.match(await page.locator("[data-deletion-notice]").textContent(), /was deleted/);
+  assert.equal(await page.locator(".doc").count(), 0);
+});
+
 test("list removal waits for the response, blocks dismissal and submits only once", { timeout: 30_000 }, async (t) => {
   const { page, inboxUrl, documents } = await createBrowserFixture(t, "local", publishDocuments);
   await page.goto(inboxUrl);
@@ -435,6 +472,19 @@ for (const listPath of ["https://example.com/?q=report", "/documents/elsewhere",
     await confirmDeletion(page, `${origin}/?inbox=home`);
   });
 }
+
+test("a paged hub reader rejects a return into a different inbox", { timeout: 30_000 }, async (t) => {
+  const { page, origin } = await createHubFixture(t);
+  await page.goto(origin);
+  await page.evaluate(() => sessionStorage.setItem("html-inbox-list-return", JSON.stringify({
+    documentPath: "/sources/home/documents/same-id", listPath: "/?page=1&inbox=office",
+  })));
+
+  await page.goto(`${origin}/sources/home/documents/same-id?page=1`);
+  await openReaderDeletion(page);
+  await confirmDeletion(page, `${origin}/?page=1`);
+  assert.equal(await page.getByRole("link", { name: /^office report/ }).count(), 1);
+});
 
 test("hub list deletion uses the source-qualified URL at desktop size", { timeout: 30_000 }, async (t) => {
   const { page, origin, backends } = await createHubFixture(t);
