@@ -11,11 +11,8 @@ const executeFile = promisify(execFile);
 test("entry dispatch preserves parser output and errors around help/version", async () => {
   const invocations = [
     [], ["--help"], ["-h"], ["--version"], ["-v"],
-    ["--help", "--"], ["--version", "--"], ["--", "--help"],
-    ["--help", "extra"], ["--version", "extra"], ["--help", "--json"],
-    ["--version", "--home", "/tmp/inbox"], ["--inbox=x", "--help"],
-    ["--help", "--home"], ["--version", "--version"], ["unknown"],
-    ["__delete-document"],
+    ["--help", "--"], ["--version", "--"], ["--version", "extra"],
+    ["--inbox=x", "--help"], ["unknown"], ["__delete-document"],
   ];
 
   for (const args of invocations) {

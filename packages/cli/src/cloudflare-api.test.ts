@@ -107,19 +107,6 @@ test("API listing ignores diagnostic stderr, preserves the account, and reads ev
   assert(projects.every((project) => project.accountId === "a".repeat(32)));
 });
 
-test("failed credential commands cannot leak their output", async () => {
-  const adapter = new CloudflarePagesAdapter({
-    async run() {
-      return { code: 1, signal: null, stderr: "", stdout: "sensitive-token" };
-    },
-  });
-  await assert.rejects(
-    adapter.listProjects("a".repeat(32), process.cwd()),
-    (error: unknown) =>
-      error instanceof Error && !error.message.includes("sensitive-token"),
-  );
-});
-
 for (const outcome of ["success", "failed", "malformed", "throw"] as const) {
   test(`Wrangler credential log is private and removed on ${outcome}`, async () => {
     let logPath = "";

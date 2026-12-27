@@ -54,7 +54,8 @@ test("wildcard LAN status returns current interface URLs without changing its pr
 
 test("explicit LAN binds keep their selected URL when interface discovery changes", async (t) => {
   const home = await temporaryHome(t);
-  t.mock.method(os, "networkInterfaces", () => ({}));
+  let interfaces = lanInterface("192.0.2.10");
+  t.mock.method(os, "networkInterfaces", () => interfaces);
   const server = await startViewer(new LocalDocumentBackend(home), home, {
     port: 0,
     exposure: "lan",
@@ -64,7 +65,8 @@ test("explicit LAN binds keep their selected URL when interface discovery change
   try {
     const record = await readViewerRecord(home);
     assert(record);
-    assert.equal((await getViewerStatus(home)).url, record.urls[0]);
+    interfaces = lanInterface("192.0.2.20");
+    assert.equal((await getViewerStatus(home)).url, `http://127.0.0.1:${record.config.port}`);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),

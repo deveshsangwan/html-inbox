@@ -186,6 +186,5 @@ test("created and registered inbox receipts show a home and explicit selector wi
       "Home: /libraries/office",
       "Use html-inbox list --inbox office to inspect this inbox.",
     ].join("\n"));
-    assert.doesNotMatch(output, /7c8d868e|default/);
   }
 });

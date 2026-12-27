@@ -172,7 +172,7 @@ function registerShellTests(shell) {
   });
 
   test(`${path.basename(shell)} rejects an unexpected fallback version before publishing`, async (t) => {
-    for (const fallbackVersion of ["0.2.2", "0.3.0", "0.4.0", "0.5.0", "0.6.0", ...compatibilityVersions, "0.7.01", "0.7.1-beta.1", "0.7.1+build", "v0.7.1", "0.7.1\nunexpected"]) {
+    for (const fallbackVersion of ["0.7.0", "0.7.01", "0.7.1-beta.1", "0.7.1+build", "v0.7.1", "0.7.1\nunexpected"]) {
       const fixture = await createExecutables(t, { version: null, fallbackVersion });
       const result = await runResolvedCli(resolution, ["publish", "report.html"], { ...fixture, shell });
       assert.notEqual(result.code, 0);

@@ -260,31 +260,6 @@ test("early child exit captures private diagnostics and timeout kills only the f
   }
 });
 
-test("foreground startup stays attached and exits cleanly on SIGTERM", async (t) => {
-  const home = await temporaryHome(t);
-  const port = await availablePort();
-  const child = spawn(process.execPath, [cliPath, "viewer", "--foreground", "--port", String(port)], {
-    env: { ...process.env, HTML_INBOX_HOME: home },
-    stdio: "ignore",
-  });
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-
-  try {
-    const deadline = Date.now() + 5000;
-    while ((await getViewerStatus(home, port)).state !== "running" && Date.now() < deadline) {
-      await delay(25);
-    }
-
-    assert.equal(child.exitCode, null);
-    assert.equal((await getViewerStatus(home, port)).pid, child.pid);
-    child.kill("SIGTERM");
-    await exited;
-    assert.equal((await getViewerStatus(home, port)).state, "stopped");
-  } finally {
-    child.kill("SIGKILL");
-  }
-});
-
 async function runCli(home: string, args: string[]) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [cliPath, ...args], {

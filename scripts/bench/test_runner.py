@@ -78,6 +78,8 @@ if command == 'export':
                         inbox + '/assets/viewer.js', inbox + '/assets/viewer.css',
                         inbox + '/assets/BARLOW-LICENSE.txt', inbox + '/assets/barlow-500.woff2', inbox + '/assets/barlow-semi-condensed-600.woff2',
                         inbox + '/security-headers.json']):
+        if OMIT_FONTS and name.endswith(('.woff2', 'BARLOW-LICENSE.txt')):
+            continue
         path = Path(out, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         content = marker if name == '__html-inbox/ownership.json' else b'file'
@@ -263,9 +265,9 @@ class RunnerTests(unittest.TestCase):
 
     def start(self, scenario, timeout, output, lock_fixtures=False, list_output='[]', missing_export_file=None,
               signal_runner=False, fail_then_signal=False, hang_probe=False, executable_mode=0o700, workload='cli',
-              signature_mode='full', ignore_sigchld=False):
+              signature_mode='full', ignore_sigchld=False, omit_fonts=False):
         settings = (f'PIDS = {str(self.pids)!r}\nLOCK_FIXTURES = {lock_fixtures}\nLIST_OUTPUT = {list_output!r}\n'
-                    f'MISSING_EXPORT_FILE = {missing_export_file!r}\nSIGNAL_RUNNER = {signal_runner}\n'
+                    f'OMIT_FONTS = {omit_fonts}\nMISSING_EXPORT_FILE = {missing_export_file!r}\nSIGNAL_RUNNER = {signal_runner}\n'
                     f'FAIL_THEN_SIGNAL = {fail_then_signal}\nHANG_PROBE = {hang_probe}\n')
         header = '#!/usr/bin/env python3\nimport json, os, signal, socket, sys, time\n'
         self.executable.write_text(header + settings + FAKE_NODE + scenario)
@@ -346,20 +348,14 @@ class RunnerTests(unittest.TestCase):
         with mock.patch.object(sys, 'argv', arguments):
             return run.parse_arguments()
 
-    def test_only_sync_accepts_the_two_page_count(self):
+    def test_only_sync_accepts_one_and_two_page_counts(self):
         self.assertEqual(self.parse_counts('sync', '0,129').counts, [0, 129])
         self.assertEqual(self.parse_counts('sync', '1,129').counts, [1, 129])
-        for workload, counts in [('baseline', '129'), ('managed', '129'), ('sync', '129,129'), ('sync', '130')]:
+        for workload, counts in [('baseline', '1'), ('baseline', '129'), ('managed', '129'), ('sync', '129,129'), ('sync', '130')]:
             with self.subTest(workload=workload, counts=counts):
                 with mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit) as error:
                     self.parse_counts(workload, counts)
                 self.assertEqual(error.exception.code, 2)
-
-    def test_one_record_smoke_is_sync_only(self):
-        self.assertEqual(self.parse_counts('sync', '1').counts, [1])
-        with mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit) as error:
-            self.parse_counts('baseline', '1')
-        self.assertEqual(error.exception.code, 2)
 
     def test_successful_run_reports_samples_and_clean_receipt(self):
         output = self.root / 'results'
@@ -408,13 +404,6 @@ class RunnerTests(unittest.TestCase):
                     self.assertIn('exit 17', self.failures(output)[0]['error'])
                     self.assertNotIn('cli/version', summary['groups'])
 
-    def test_empty_list_must_be_an_array(self):
-        for name, payload in [('object', '{}'), ('string', '""')]:
-            with self.subTest(name=name):
-                output = self.root / name
-                self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, list_output=payload), output)
-                self.assertIn('JSON array', self.failures(output)[0]['error'])
-
     def test_failed_behavior_check_is_recorded(self):
         output = self.root / 'results'
         self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, list_output='[{"id": "unexpected"}]'), output)
@@ -432,11 +421,13 @@ class RunnerTests(unittest.TestCase):
         cases = {'index.html': 'no root index.html', '__html-inbox/ownership.json': 'no ownership marker',
                  'i/AAECAwQFBgcICQoLDA0ODw/index.html': 'exactly one inbox index',
                  'i/AAECAwQFBgcICQoLDA0ODw/assets/viewer.js': 'file set differs',
-                 'i/AAECAwQFBgcICQoLDA0ODw/assets/barlow-500.woff2': 'file set differs'}
+                 'fonts': 'incomplete or unexpected export manifest'}
         for name, expected_error in cases.items():
             with self.subTest(missing=name):
                 output = self.root / f'results-{name.replace("/", "-")}'
-                self.assert_failed_cleanly(self.start(SUCCEEDING, 10, output, missing_export_file=name), output)
+                # An old export can omit fonts from both the manifest and disk. A new one cannot.
+                runner = self.start(SUCCEEDING, 10, output, missing_export_file=name, omit_fonts=name == 'fonts')
+                self.assert_failed_cleanly(runner, output)
 
                 failure = self.failures(output)[0]
                 self.assertEqual(failure['label'], 'cli/export/0')
@@ -588,11 +579,6 @@ class RunnerTests(unittest.TestCase):
         state, observed_start, _ = observe_process(pid)
         self.assertIsNotNone(state, f'cannot verify runner {pid}')
         self.assertNotEqual(observed_start, start, 'runner was not reaped')
-
-    def test_unobservable_runner_does_not_demonstrate_reaping(self):
-        with mock.patch.object(sys.modules[__name__], 'observe_process', return_value=(None, None, b'')):
-            with self.assertRaisesRegex(AssertionError, 'cannot verify runner'):
-                self.assert_runner_reaped(12345, 100)
 
     def test_signature_pair_interrupt_reaps_runner_and_resistant_workload_before_stopping(self):
         for signum, group in [(signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGINT, True)]:

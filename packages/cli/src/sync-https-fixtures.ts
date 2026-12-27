@@ -43,7 +43,6 @@ export interface SyncHttpsProxyOptions {
   routes: SyncFixtureRoute[];
   faults?: SyncFixtureFault[];
   host?: "127.0.0.1" | "::1";
-  profile?: "lan" | "tailscale";
   requestTimeoutMs?: number;
   maxLifetimeMs?: number;
   maxBodyBytes?: number;
@@ -181,8 +180,8 @@ function parseEvent(value: unknown, config: SyncFixtureProxyConfig): SyncFixture
   const sequence = natural(value.sequence);
   if (value.type === "fatal") return { sequence, type: "fatal" };
 
-  if (value.type === "ready" && value.profile === config.profile) {
-    return { sequence, type: "ready", profile: config.profile, pid: natural(value.pid), url: loopbackHttpsOrigin(value.url) };
+  if (value.type === "ready") {
+    return { sequence, type: "ready", pid: natural(value.pid), url: loopbackHttpsOrigin(value.url) };
   }
 
   if (value.type === "stats" && isRecord(value.stats) && isRecord(value.stats.routes) && isRecord(value.stats.faultHits)) {
@@ -225,7 +224,7 @@ function parseEvent(value: unknown, config: SyncFixtureProxyConfig): SyncFixture
 export async function startSyncHttpsProxy(t: Pick<TestContext, "after">, options: SyncHttpsProxyOptions) {
   const config = parseSyncFixtureProxyConfig({
     ...options, keyPath: options.server.keyPath, certPath: options.server.certPath,
-    host: options.host ?? "127.0.0.1", profile: options.profile ?? "lan", faults: options.faults ?? [],
+    host: options.host ?? "127.0.0.1", faults: options.faults ?? [],
     requestTimeoutMs: options.requestTimeoutMs ?? 5000, maxLifetimeMs: options.maxLifetimeMs ?? 120_000,
     maxBodyBytes: options.maxBodyBytes ?? 16 * 1024 * 1024,
   });
@@ -348,7 +347,7 @@ export async function startSyncHttpsProxy(t: Pick<TestContext, "after">, options
     if (ready.type !== "ready" || ready.pid !== child.pid) throw new Error("Fixture readiness identity mismatch");
 
     return {
-      url: ready.url, pid: ready.pid, profile: ready.profile, events, waitForEvent, stop,
+      url: ready.url, pid: ready.pid, events, waitForEvent, stop,
       get isRunning() { return !hasClosed; },
       release(requestId: number) {
         if (!Number.isSafeInteger(requestId) || requestId < 1) throw new Error("Invalid fixture request ID");

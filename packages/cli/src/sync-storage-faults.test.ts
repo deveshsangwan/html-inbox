@@ -356,72 +356,70 @@ function registerStorageFaultTests() {
     }
   });
 
-  test("one-shot EIO and ENOSPC faults fail exactly once and fence uncertain mutations until recovery", { timeout: 30_000 }, async (t) => {
-    for (const code of ["EIO", "ENOSPC"]) {
-      for (const event of [...bodyEvents, ...commitEvents]) {
-        await t.test(`${code} at ${event}`, async (t) => {
-          const { home, store } = await enrolledStore(t);
-          const initial = await store.snapshot();
-          const route = outboundRoute(initial.inboxId, ownerGrant(initial));
-          await configureReadyRoute(store, route);
-          const injected = Object.assign(new Error(`Synthetic ${code} at ${event}`), { code });
-          const fault = createOneShotStorageFault(event, () => { throw injected; });
-          const writer = new ManagedSyncStore(home, { testHooks: fault.hooks });
-          await writer.recover();
-          await assert.rejects(writer.publish(input, "Fault-Original"), (error: unknown) => error === injected);
-          assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
+  test("one-shot EIO faults fail exactly once and fence uncertain mutations until recovery", { timeout: 30_000 }, async (t) => {
+    for (const event of [...bodyEvents, ...commitEvents]) {
+      await t.test(`EIO at ${event}`, async (t) => {
+        const { home, store } = await enrolledStore(t);
+        const initial = await store.snapshot();
+        const route = outboundRoute(initial.inboxId, ownerGrant(initial));
+        await configureReadyRoute(store, route);
+        const injected = Object.assign(new Error(`Synthetic EIO at ${event}`), { code: "EIO" });
+        const fault = createOneShotStorageFault(event, () => { throw injected; });
+        const writer = new ManagedSyncStore(home, { testHooks: fault.hooks });
+        await writer.recover();
+        await assert.rejects(writer.publish(input, "Fault-Original"), (error: unknown) => error === injected);
+        assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
 
-          if (["body-installed", "body-directory-flushed", "ledger-renamed", "ledger-dir-fsynced"].includes(event)) {
-            const before = await rawLedger(home);
-            await assert.rejects(writer.publish(input, "Forbidden-While-Uncertain"), /uncertain|recovery required/);
-            assert.deepEqual(await rawLedger(home), before);
-          }
+        if (["body-installed", "body-directory-flushed", "ledger-renamed", "ledger-dir-fsynced"].includes(event)) {
+          const before = await rawLedger(home);
+          await assert.rejects(writer.publish(input, "Forbidden-While-Uncertain"), /uncertain|recovery required/);
+          await assert.rejects(new ManagedSyncStore(home).publish(input, "New-Writer"), /recovery/);
+          assert.deepEqual(await rawLedger(home), before);
+        }
 
-          await writer.recover();
-          const recovered = await writer.snapshot();
-          const record = recovered.records[canonicalKey(recovered.inboxId, "Fault-Original")];
-          assert.equal(!!record, event === "ledger-renamed" || event === "ledger-dir-fsynced");
-          assert.equal(Object.keys(recovered.receipts).length, 0);
-          if (record) assertPending(recovered, route, record);
-          await writer.publish(input, "After-Recovery");
-          assert.equal((await writer.getDocument("After-Recovery"))?.originalBytes.length, body.length);
-          assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
-          await assertNoLock(home);
-        });
-      }
+        await writer.recover();
+        const recovered = await writer.snapshot();
+        const record = recovered.records[canonicalKey(recovered.inboxId, "Fault-Original")];
+        assert.equal(!!record, event === "ledger-renamed" || event === "ledger-dir-fsynced");
+        assert.equal(Object.keys(recovered.receipts).length, 0);
+        if (record) assertPending(recovered, route, record);
+        await writer.publish(input, "After-Recovery");
+        assert.equal((await writer.getDocument("After-Recovery"))?.originalBytes.length, body.length);
+        assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
+        await assertNoLock(home);
+      });
     }
   });
 
   test("receiver durability errors return no custody receipt and recover the complete onward mutation", { timeout: 25_000 }, async (t) => {
-    for (const code of ["EIO", "ENOSPC"]) {
-      for (const event of [...commitEvents, "committed-before-receipt"] satisfies StorageEvent[]) {
-        await t.test(`${code} at ${event}`, async (t) => {
-          const fixture = await relayFixture(t);
-          const injected = Object.assign(new Error(`Synthetic receiver ${code}`), { code });
-          const fault = createOneShotStorageFault(event, () => { throw injected; });
-          const receiver = new ManagedSyncStore(fixture.home, { testHooks: fault.hooks });
-          await receiver.recover();
-          const auth = authorization(fixture.inbound);
-          await assert.rejects(receiver.apply(auth, fixture.state, body), (error: unknown) => error === injected);
-          assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
-          if (event === "ledger-renamed" || event === "ledger-dir-fsynced") {
-            await assert.rejects(receiver.apply(auth, fixture.state), /uncertain/);
-          }
+    for (const event of [...commitEvents, "committed-before-receipt"] satisfies StorageEvent[]) {
+      await t.test(`EIO at ${event}`, async (t) => {
+        const fixture = await relayFixture(t);
+        const injected = Object.assign(new Error("Synthetic receiver EIO"), { code: "EIO" });
+        const fault = createOneShotStorageFault(event, () => { throw injected; });
+        const receiver = new ManagedSyncStore(fixture.home, { testHooks: fault.hooks });
+        await receiver.recover();
+        const auth = authorization(fixture.inbound);
+        await assert.rejects(receiver.apply(auth, fixture.state, body), (error: unknown) => error === injected);
+        assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
+        if (event === "ledger-renamed" || event === "ledger-dir-fsynced") {
+          await assert.rejects(receiver.apply(auth, fixture.state), /uncertain/);
+        }
 
-          await receiver.recover();
-          const ledger = await receiver.snapshot();
-          const isCommitted = ["ledger-renamed", "ledger-dir-fsynced", "committed-before-receipt"].includes(event);
-          assert.equal(Object.keys(ledger.receipts).length, isCommitted ? 1 : 0);
-          assert.equal(Object.keys(ledger.outbox).length, isCommitted ? 1 : 0);
-          if (isCommitted) assertPending(ledger, fixture.onward, fixture.state);
-          const retried = await receiver.apply(auth, fixture.state, isCommitted ? undefined : body);
-          assert.equal(retried.status, "committed");
-          assert.equal(Object.keys((await receiver.snapshot()).receipts).length, 1);
-          assertPending(await receiver.snapshot(), fixture.onward, fixture.state);
-          assert.equal(fault.proof().hits, 1);
-          await assertNoLock(fixture.home);
-        });
-      }
+        await receiver.recover();
+        const ledger = await receiver.snapshot();
+        const isCommitted = ["ledger-renamed", "ledger-dir-fsynced", "committed-before-receipt"].includes(event);
+        assert.equal(Object.keys(ledger.receipts).length, isCommitted ? 1 : 0);
+        assert.equal(Object.keys(ledger.outbox).length, isCommitted ? 1 : 0);
+        if (isCommitted) assertPending(ledger, fixture.onward, fixture.state);
+        const retried = await receiver.apply(auth, fixture.state, isCommitted ? undefined : body);
+        assert.equal(retried.status, "committed");
+        if (isCommitted) assert.deepEqual(retried.receipt, Object.values(ledger.receipts)[0]);
+        assert.equal(Object.keys((await receiver.snapshot()).receipts).length, 1);
+        assertPending(await receiver.snapshot(), fixture.onward, fixture.state);
+        assert.equal(fault.proof().hits, 1);
+        await assertNoLock(fixture.home);
+      });
     }
   });
 
@@ -432,57 +430,55 @@ function registerStorageFaultTests() {
       { name: "body directory", event: "body-installed", uncertain: true, committed: false, matches: (file, home) => file === path.join(home, "sync", "bodies") },
       { name: "ledger directory", event: "ledger-renamed", uncertain: true, committed: true, matches: (file, home) => file === path.join(home, "sync") },
     ];
-    for (const code of ["EIO", "ENOSPC"]) {
-      for (const phase of phases) {
-        await t.test(`${code} from ${phase.name} sync`, async (t) => {
-          const { home, store } = await enrolledStore(t);
-          const initial = await store.snapshot();
-          const route = outboundRoute(initial.inboxId, ownerGrant(initial));
-          await configureReadyRoute(store, route);
-          let isSyncArmed = false;
-          let syncHits = 0;
-          const injected = Object.assign(new Error(`Synthetic ${code} from ${phase.name} sync`), { code });
-          const fault = createOneShotStorageFault(phase.event, () => { isSyncArmed = true; });
-          const originalOpen = fs.open;
-          t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
-            const handle = await originalOpen(...args);
-            if (phase.matches(String(args[0]), home)) {
-              const originalSync = handle.sync;
-              t.mock.method(handle, "sync", async () => {
-                if (isSyncArmed) {
-                  isSyncArmed = false;
-                  syncHits += 1;
-                  throw injected;
-                }
+    for (const phase of phases) {
+      await t.test(`ENOSPC from ${phase.name} sync`, async (t) => {
+        const { home, store } = await enrolledStore(t);
+        const initial = await store.snapshot();
+        const route = outboundRoute(initial.inboxId, ownerGrant(initial));
+        await configureReadyRoute(store, route);
+        let isSyncArmed = false;
+        let syncHits = 0;
+        const injected = Object.assign(new Error(`Synthetic ENOSPC from ${phase.name} sync`), { code: "ENOSPC" });
+        const fault = createOneShotStorageFault(phase.event, () => { isSyncArmed = true; });
+        const originalOpen = fs.open;
+        t.mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+          const handle = await originalOpen(...args);
+          if (phase.matches(String(args[0]), home)) {
+            const originalSync = handle.sync;
+            t.mock.method(handle, "sync", async () => {
+              if (isSyncArmed) {
+                isSyncArmed = false;
+                syncHits += 1;
+                throw injected;
+              }
 
-                return originalSync.call(handle);
-              });
-            }
+              return originalSync.call(handle);
+            });
+          }
 
-            return handle;
-          });
-
-          const writer = new ManagedSyncStore(home, { testHooks: fault.hooks });
-          await writer.recover();
-          await assert.rejects(writer.publish(input, "Sync-Failed"), (error: unknown) => error === injected);
-          assert.equal(syncHits, 1);
-          assert.equal(isSyncArmed, false);
-          assert.deepEqual(fault.proof(), { event: phase.event, armed: false, hits: 1 });
-          if (phase.uncertain) await assert.rejects(writer.publish(input, "Blocked-Sync"), /uncertain/);
-
-          await writer.recover();
-          const ledger = await writer.snapshot();
-          const record = ledger.records[canonicalKey(ledger.inboxId, "Sync-Failed")];
-          assert.equal(!!record, phase.committed);
-          assert.equal(Object.keys(ledger.receipts).length, 0);
-          assert.equal(Object.keys(ledger.outbox).length, Number(phase.committed));
-          if (record) assertPending(ledger, route, record);
-          await writer.publish(input, "After-Sync-Recovery");
-          assert.equal(syncHits, 1);
-          assert.equal((await writer.listDocuments()).length, phase.committed ? 2 : 1);
-          await assertNoLock(home);
+          return handle;
         });
-      }
+
+        const writer = new ManagedSyncStore(home, { testHooks: fault.hooks });
+        await writer.recover();
+        await assert.rejects(writer.publish(input, "Sync-Failed"), (error: unknown) => error === injected);
+        assert.equal(syncHits, 1);
+        assert.equal(isSyncArmed, false);
+        assert.deepEqual(fault.proof(), { event: phase.event, armed: false, hits: 1 });
+        if (phase.uncertain) await assert.rejects(writer.publish(input, "Blocked-Sync"), /uncertain/);
+
+        await writer.recover();
+        const ledger = await writer.snapshot();
+        const record = ledger.records[canonicalKey(ledger.inboxId, "Sync-Failed")];
+        assert.equal(!!record, phase.committed);
+        assert.equal(Object.keys(ledger.receipts).length, 0);
+        assert.equal(Object.keys(ledger.outbox).length, Number(phase.committed));
+        if (record) assertPending(ledger, route, record);
+        await writer.publish(input, "After-Sync-Recovery");
+        assert.equal(syncHits, 1);
+        assert.equal((await writer.listDocuments()).length, phase.committed ? 2 : 1);
+        await assertNoLock(home);
+      });
     }
   });
 

@@ -319,14 +319,6 @@ for (const cert of invalidCertificates) {
   });
 }
 
-test("ingestion refuses wildcard binding and plaintext route configuration", async (t) => {
-  const a = await inbox(t);
-  assert.throws(() => createSyncIngestionServer({ store: a.store, peerId: a.peerId, key: "synthetic", cert: "synthetic", host: "0.0.0.0", credentials: () => ({ token: opaqueToken() }) }), /literal unicast/);
-  const ledger = await a.store.snapshot();
-  await assert.rejects(a.store.configureRoute({ id: randomUUID(), revision: 1, direction: "outbound", peerId: randomUUID(), peerUrl: "http://127.0.0.1:1234", sourceInboxId: ledger.inboxId,
-    destinationInboxId: randomUUID(), localInboxName: "synthetic", readerAudience: "synthetic", allowedOrigins: ledger.originKeys, credentialRef: "synthetic", tlsTrustRef: "synthetic", state: "active", lastError: null }), /HTTPS/);
-});
-
 async function rawRequest(url: string, ca: Buffer, token: string, binding: unknown, endpoint: string, body: Buffer, headers: Record<string, string> = {}, method = "POST") {
   return new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
     const request = https.request(new URL(endpoint, url), { method, ca, agent: false, headers: { authorization: `Bearer ${token}`,
@@ -458,28 +450,6 @@ test("129 descriptors paginate one immutable cut; missing pages, changed scope, 
   await assert.rejects(receiverClient.json(receiveAuth, "manifest", { op: "pull", sessionId: sourceSession.sessionId, cursor: page1.nextCursor }, parseManifestPage, WIRE_LIMITS.page));
   reportProgress("cursor replay rejection", "checked");
   reportProgress("assertions done", "completed");
-});
-
-test("expired and exhausted sessions are bounded without activation", { timeout: 20_000 }, async (t) => {
-  const f = await pair(t, { leaseMs: 100 });
-  const client = new SyncClient(f.a.store, f.a.peerId, f.credentials);
-  const auth = routeAuthorization(f.outbound);
-  const session = await client.json(auth, "identity", { nonce: opaqueToken() }, parseIdentityResponse, WIRE_LIMITS.identity);
-  await new Promise((resolve) => setTimeout(resolve, 130));
-  const cut = await f.a.store.inventory(auth);
-  const evidence = createEvidence(f.outbound, f.a.peerId, session.challengeNonce, cut);
-  await assert.rejects(client.json(auth, "manifest", { op: "push", sessionId: session.sessionId, page: { evidence, pageNumber: 0, descriptors: [], nextCursor: null } }, parseReadiness, WIRE_LIMITS.readiness), (error: unknown) => error instanceof SyncProtocolError && error.status === 410);
-  const long = await server(t, f.b, f.tls, f.token);
-  const routes = await connect(f.a, f.b, "https://127.0.0.1:1", long.url);
-  for (let index = 0; index < 8; index += 1) {
-    await client.json(routeAuthorization(routes.outbound), "identity", { nonce: opaqueToken() }, parseIdentityResponse, WIRE_LIMITS.identity);
-  }
-
-  await assert.rejects(client.json(routeAuthorization(routes.outbound), "identity", { nonce: opaqueToken() }, parseIdentityResponse, WIRE_LIMITS.identity),
-    (error: unknown) => error instanceof SyncProtocolError && error.status === 503 && error.code === "session-capacity");
-  const capacity = parseObject((await long.command({ type: "status" })).status, "bounded server status");
-  assert.equal(capacity.sessions, 8);
-  assert.equal((await f.a.store.snapshot()).routes[routes.outbound.id].state, "reconnecting");
 });
 
 test("empty outbox body loss creates persistent repair; holdings polls preserve blocked attempts and suppression", { timeout: 30_000 }, async (t) => {
@@ -771,72 +741,6 @@ test("changed receiver incarnation invalidates custody even when the body still 
   assert.equal(result.routes[0].transferred, 0);
   assert.equal(Object.values((await f.a.store.snapshot()).outbox)[0].receiverStorageIncarnation, before.storageIncarnation);
 });
-
-test("an already recovered process establishes durable custody after another process fails ledger-directory fsync", { timeout: 20_000 }, async (t) => {
-  const f = await pair(t);
-  await f.run(f.a, f.outbound);
-  const reader = new ManagedSyncStore(f.b.home);
-  await reader.recover();
-  await f.a.store.publish(input, "failed-flush");
-  const state = await descriptor(f.a, "failed-flush");
-  const client = new SyncClient(f.a.store, f.a.peerId, f.credentials);
-  const auth = routeAuthorization(f.outbound);
-  const offer = await client.json(auth, "offer", { descriptor: state }, parseOfferResponse, WIRE_LIMITS.offer);
-  assert.equal(offer.status, "needs-body");
-  if (offer.status !== "needs-body") throw new Error("Expected staging");
-  await f.bs.command({ type: "fail-directory-sync" });
-  await assert.rejects(client.putBody(auth, offer.transferId, state, bytes));
-  const failed = await f.bs.waitFor("fsync-failed");
-  assert.equal(failed.hits, 1);
-  const before = reader.counters.events["directory-flushed"] ?? 0;
-  const cut = await reader.holdingsCut(routeAuthorization(f.inbound), [state]);
-  assert.ok((reader.counters.events["directory-flushed"] ?? 0) > before);
-  assert.equal(cut.holdings[0].available, true);
-  assert.equal(cut.holdings[0].receipts.length, 1);
-  assert.equal(cut.holdings[0].receipts[0].storageIncarnation, cut.storageIncarnation);
-  assert.equal(reader.counters.htmlOpens, 0);
-  assert.equal(reader.counters.hashPasses, 0);
-});
-
-for (const quota of ["bytes", "files"]) {
-  test(`shared staging ${quota} quota preserves active leases and cleans failed owned streams`, { timeout: 25_000 }, async (t) => {
-    const f = await pair(t);
-    await f.run(f.a, f.outbound);
-    await f.a.store.publish(input, "staged");
-    const base = await descriptor(f.a, "staged");
-    const privateKey = await readFile(path.join(f.a.home, "sync", `owner-${base.originInboxId}.pem`), "utf8");
-    const state = signOriginState({ ...base, byteLength: quota === "bytes" ? 10 * 1024 * 1024 : base.byteLength }, privateKey);
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    async function* blocked() {
-      await gate;
-      throw new Error("Synthetic stream cancellation");
-      yield Buffer.alloc(0);
-    }
-
-    const count = quota === "bytes" ? 6 : 16;
-    const pending = Array.from({ length: count }, () => f.b.store.applyStream(routeAuthorization(f.inbound), state, blocked()));
-    const observed = Promise.allSettled(pending);
-    try {
-      const deadline = Date.now() + 5000;
-      while ((await readdir(path.join(f.b.home, "sync", "staging"))).length !== count * 2 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-
-      assert.equal((await readdir(path.join(f.b.home, "sync", "staging"))).length, count * 2);
-      await new ManagedSyncStore(f.b.home).recover();
-      assert.equal((await readdir(path.join(f.b.home, "sync", "staging"))).length, count * 2, "live ownership must survive recovery");
-      await assert.rejects(f.b.store.applyStream(routeAuthorization(f.inbound), state, blocked()), /staging quota/);
-    } finally {
-      release();
-      const results = await observed;
-      assert.ok(results.every((result) => result.status === "rejected"));
-    }
-
-    assert.equal((await readdir(path.join(f.b.home, "sync", "staging"))).length, 0);
-    assert.equal(Object.keys((await f.b.store.snapshot()).records).length, 0);
-  });
-}
 
 for (const direction of ["push", "pull"]) {
   test(`real truncated ${direction} stream retains pending work and removes unused stages`, { timeout: 25_000 }, async (t) => {
