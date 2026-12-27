@@ -1,6 +1,6 @@
 # Release lines and activation gates
 
-Version 0.7.x keeps Node >=20 and the existing library format. The planned 1.x line covers modern runtime and storage work. The `node20` npm tag is reserved for the 1.0 transition.
+Version 0.7.x keeps Node >=20 and the existing library format. The unpublished 1.0 candidate requires Node >=24.19.0 and retains both existing library formats. See the [compatibility proposal](adr/0002-library-compatibility.md) and [qualification plan](performance/131-candidate.md). The `node20` npm tag is reserved for the 1.0 transition.
 
 ## Branches and publication
 
@@ -13,7 +13,7 @@ Before 1.0, stable releases retain npm `latest`. Once 0.7.0 holds `latest`, no f
 
 ## Runtime and library selection
 
-Both skills accept installed stable 0.2.x through 0.7.x CLIs on Node >=20. Both skills retain the independently tested published 0.7.1 npm fallback. The fallback has the managed-sync commands on Linux and macOS. A missing feature requires an authorized compatible upgrade, preserving the selected library and saved exposure.
+Both skills accept installed stable 0.2.x through 0.7.x CLIs on Node >=20. They also support stable 1.0.x on Node >=24.19.0. Both skills use the published 0.7.1 npm fallback only when no CLI is installed. An invalid or incompatible installation stops the operation. Before dispatch, check the selected home and each mounted home with the skill’s read-only format check. The fallback has the managed-sync commands on Linux and macOS. A missing feature requires an authorized compatible upgrade, preserving the selected library and saved exposure.
 
 Node 20 users can install `html-inbox@0.7`, or `html-inbox@node20` after that tag is explicitly published. The automatic fallback is pinned to 0.7.1. Maintaining a Node 20 compatible package does not promise upstream Node 20 maintenance.
 

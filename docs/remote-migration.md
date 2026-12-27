@@ -9,7 +9,7 @@ Use the same intended selection for every command, including status and recovery
 ## Before publishing
 
 1. Stop any running viewer with the executable that started it before updating, so the next start loads the new code. A 0.1.0 viewer must be stopped with its original executable.
-2. Upgrade the installed CLI with `npm install --global html-inbox@latest` and confirm it with `html-inbox --version`.
+2. For 0.7 maintenance, use `npm install --global html-inbox@0.7` and confirm with `html-inbox --version`. The separate 1.0 candidate requires Node.js 24.19.0 or newer.
 3. Confirm the local library with `html-inbox list` and open the viewer.
 4. Inspect a provider-independent export with `html-inbox export --out ./html-inbox-export`.
 5. Treat every eligible local original as part of one shared remote capability. Inspect that eligible set before publishing; readable synced/detached imports and fork-inherited records are excluded. Remote publishing has no per-document sharing filter.

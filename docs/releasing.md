@@ -1,6 +1,6 @@
 # Releasing HTML Inbox
 
-The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
+This checkout builds the **unpublished 1.0 candidate** with Node.js 24.19.0 or newer, Corepack and the pinned pnpm lockfile. The [candidate checks](performance/131-candidate.md) run without publishing. Release policy still rejects 1.x. Use the matching 0.7 checkout for all 0.7 release procedures below. The published 0.7 `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
 
 ## Prepare 0.7.4
 
