@@ -260,7 +260,7 @@ export function initializeLibraryView(): void {
     };
 
     // A server-rendered search lists every match, so nothing needs folding.
-    if (!search?.defaultValue) {
+    if (!search?.defaultValue && !document.querySelector(".library-pages")) {
       foldRepeatedTitles();
     }
 
@@ -485,6 +485,20 @@ export function initializeLibraryView(): void {
           isEarlier: !isSearch && row.dataset.earlier !== undefined,
         }));
 
+      const neighbors = (side: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(`[data-neighbor="${side}"]`), (item) => {
+          const path = item.dataset.path ?? "";
+
+          return {
+            key: item.dataset.key,
+            title: item.textContent,
+            path,
+            preview: path.split("?")[0] + "/preview",
+            canSkim: true,
+            isEarlier: false,
+          };
+        });
+
       const row = link.closest<HTMLElement>(".doc");
       const openedFrom = {
         path: `${window.location.pathname}${window.location.search}`,
@@ -494,7 +508,7 @@ export function initializeLibraryView(): void {
       };
 
       try {
-        window.sessionStorage.setItem(openedListKey, JSON.stringify(entries));
+        window.sessionStorage.setItem(openedListKey, JSON.stringify([...neighbors("before"), ...entries, ...neighbors("after")]));
         window.sessionStorage.setItem(openedFromKey, JSON.stringify(openedFrom));
       } catch {}
 
@@ -586,7 +600,13 @@ export function initializeLibraryView(): void {
       const latestKeys = Array.from(latest.querySelectorAll<HTMLElement>(".doc"), (row) => row.dataset.documentKey);
       const shownKeys = new Set(rows.map((row) => row.dataset.documentKey));
 
-      if (latestKeys.length !== shownKeys.size || latestKeys.some((key) => !shownKeys.has(key))) {
+      const pageSummary = (page: Document) => Array.from(
+        page.querySelectorAll(".library-pages, .doc__earlier[href], [data-document-count]"),
+        element => element.textContent,
+      ).join("\n");
+      const pageChanged = document.querySelector(".library-pages") && pageSummary(latest) !== pageSummary(document);
+
+      if (pageChanged || latestKeys.length !== shownKeys.size || latestKeys.some((key) => !shownKeys.has(key))) {
         rememberPlace(lastKey);
         // The reload can inherit manual restoration before fonts settle, with no row left to align.
         window.history.scrollRestoration = "auto";

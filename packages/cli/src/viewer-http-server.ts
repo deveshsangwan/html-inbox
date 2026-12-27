@@ -13,7 +13,7 @@ import {
   VIEWER_SCRIPT,
   VIEWER_STYLES,
 } from "./viewer-assets";
-import { renderDocumentShell, renderIndex, renderHubIndex, type ViewerRenderOptions } from "./viewer-render";
+import { libraryPagePath, renderDocumentShell, renderIndex, renderHubIndex, type ViewerRenderOptions } from "./viewer-render";
 import { readPreferences, type Appearance } from "./preferences";
 import {
   getViewerUrls,
@@ -310,6 +310,9 @@ async function routeReaderRequest(
     }
 
     const preferences = "source" in reader ? await readViewerPreferences(reader.preferencesHome) : undefined;
+    const page = requestedPage(url);
+    const inbox = sourceName && url.searchParams.get("inbox") === sourceName ? sourceName : "";
+    const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
     sendHtml(response, renderDocumentShell(metadata, {
       ...reader.renderOptions,
       ...preferences,
@@ -318,6 +321,7 @@ async function routeReaderRequest(
         homePath: `/?inbox=${encodeURIComponent(sourceName)}`,
         documentBasePath: `/sources/${sourceName}`,
       } : {}),
+      ...(page ? { homePath: libraryPagePath(page.number, query, inbox, page.versions) } : {}),
     }), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
   } catch (error) {
     if (response.destroyed) {
@@ -345,9 +349,25 @@ async function routeReaderRequest(
   }
 }
 
+function requestedPage(url: URL) {
+  const raw = url.searchParams.get("page");
+
+  if (raw === null) {
+    return;
+  }
+
+  const number = /^[1-9][0-9]{0,14}$/.test(raw) ? Number(raw) : 1;
+  const anchor = url.searchParams.get("versions");
+  const versions = anchor && isSafeDocumentId(anchor) && !url.searchParams.get("q")?.trim() ? anchor : undefined;
+
+  return { number, versions };
+}
+
 async function serveLibrary(reader: ReaderConfiguration, url: URL, response: ServerResponse, csp: string) {
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+  const options = { ...reader.renderOptions, listingPage: requestedPage(url) };
   let body: string;
+
   if ("mounts" in reader) {
     const sources = await Promise.all(reader.mounts.map(async ({ name, source }) => {
       try {
@@ -362,7 +382,7 @@ async function serveLibrary(reader: ReaderConfiguration, url: URL, response: Ser
 
     if (response.destroyed) return;
 
-    body = renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions);
+    body = renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", options);
   } else {
     const preferences = await readViewerPreferences(reader.preferencesHome);
     if (response.destroyed) return;
@@ -370,7 +390,7 @@ async function serveLibrary(reader: ReaderConfiguration, url: URL, response: Ser
     const documents = await reader.source.listDocuments();
     if (response.destroyed) return;
 
-    body = renderIndex(documents, query, { ...reader.renderOptions, ...preferences });
+    body = renderIndex(documents, query, { ...options, ...preferences });
   }
 
   // end() may buffer the whole page behind a slow client. Keep the slot until

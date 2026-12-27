@@ -740,3 +740,42 @@ async function assertLocalizedDates(page, count) {
     assert.equal(date.actual, date.expected);
   }
 }
+
+test("paged live reader reaches older results and returns to the selected page", { timeout: 60_000 }, async (t) => {
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {
+    const documents = [];
+    for (let index = 0; index < 51; index++) {
+      documents.push(await publishBrowserDocument(backend, `Page ${index}`, `item-${index}.html`, isolationHtml));
+    }
+
+    return documents;
+  });
+
+  await page.goto(`${inboxUrl}?page=1`);
+  const rows = page.locator("[data-search-text]");
+  assert.equal(await rows.count(), 50);
+
+  await Promise.all([
+    page.waitForURL(`${inboxUrl}?page=2`),
+    page.locator(".library-pages a[rel=next]").click(),
+  ]);
+  assert.equal(await rows.count(), 1);
+  const filename = await rows.locator(".doc__source").innerText();
+  await rows.locator(".doc__title").click();
+  await page.getByRole("navigation", { name: "Nearby documents" }).waitFor();
+  await Promise.all([
+    page.waitForURL(`${inboxUrl}?page=2`),
+    page.getByRole("link", { name: "Back to inbox" }).click(),
+  ]);
+
+  await page.locator(".library-pages a[rel=prev]").click();
+  await page.waitForURL(`${inboxUrl}?page=1`);
+  assert.equal((await rows.locator(".doc__source").allInnerTexts()).includes(filename), false);
+  await page.getByRole("searchbox").fill(filename);
+  await Promise.all([
+    page.waitForURL(url => url.searchParams.get("q") === filename && url.searchParams.get("page") === "1"),
+    page.getByRole("button", { name: "Search", exact: true }).click(),
+  ]);
+  assert.equal(await rows.count(), 1);
+  assert.equal(await rows.locator(".doc__source").innerText(), filename);
+});

@@ -257,6 +257,8 @@ h1 { margin: 0; color: var(--text-strong); }
 .inbox-link__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-link__count { flex: none; margin: 0.3em 0 0 0.25em; font: 600 max(0.36em, 0.8125rem)/1 "Barlow", ui-sans-serif, sans-serif; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .pencil--line { right: 0; bottom: -0.1em; left: 0; width: 100%; height: 0.14em; stroke-width: 3.5; }
+.library-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; margin-left: auto; min-height: 2.75rem; }
+.library-pages a { color: var(--text-strong); text-underline-offset: 0.2em; }
 .document-count { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
 .search { flex: 0 1 auto; min-width: 0; }
 .search__control { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; }

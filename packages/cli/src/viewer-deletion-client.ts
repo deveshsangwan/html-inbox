@@ -66,6 +66,8 @@ export function initializeDocumentDeletion(): void {
         const ownInbox = home.searchParams.get("inbox");
         const hasValidSearch = Array.from(url.searchParams).every(([key, value]) =>
           (key === "q" && value.length <= 200) ||
+          (key === "page" && /^[1-9][0-9]{0,14}$/.test(value)) ||
+          (key === "versions" && /^[a-zA-Z0-9_-]{1,255}$/.test(value)) ||
           (key === "inbox" && (!ownInbox || !value || value === ownInbox)),
         );
 
@@ -73,6 +75,8 @@ export function initializeDocumentDeletion(): void {
           url.origin === window.location.origin &&
           url.pathname === home.pathname &&
           !url.username && !url.password && !url.hash &&
+          url.searchParams.getAll("page").length <= 1 &&
+          url.searchParams.getAll("versions").length <= 1 &&
           url.searchParams.getAll("q").length <= 1 &&
           url.searchParams.getAll("inbox").length <= 1 &&
           hasValidSearch
