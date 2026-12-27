@@ -1,6 +1,6 @@
 {
   "name": "html-inbox",
-  "version": "0.7.4",
+  "version": "1.0.0",
   "description": "Save and search HTML reports from Codex and Claude Code in separate local inboxes. Read on your phone and sync selected inboxes over LAN or Tailscale.",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,7 @@
     "static-site"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=24.19.0"
   },
   "bin": {
     "html-inbox": "bundle/index.js"

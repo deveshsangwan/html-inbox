@@ -38,7 +38,7 @@ jobs:
 
       - uses: ./.github/actions/setup-test-node
         with:
-          node-version: 24
+          node-version: 24.19.0
 
       - name: Validate selection rules
         run: node --test scripts/ci-scope.test.mjs
@@ -75,7 +75,7 @@ jobs:
       - name: Set up Node.js
         uses: ./.github/actions/setup-test-node
         with:
-          node-version: 24
+          node-version: 24.19.0
 
       - name: Use a canonical macOS temporary directory
         if: runner.os == 'macOS'
@@ -119,7 +119,7 @@ jobs:
       # Package smoke builds the bundle that the runner fingerprints before its cleanup tests.
       - name: Resource runner checks and real helper smoke
         id: resource_smoke
-        if: runner.os == 'Linux' && matrix.node == 24 && matrix.shard == '1/2'
+        if: runner.os == 'Linux' && matrix.node == '24.19.0' && matrix.shard == '1/2'
         run: |
           pnpm test:bench
           python3 scripts/bench/run.py baseline --counts 0 --sizes 10240 --samples 1 --timeout 120 --out "$RUNNER_TEMP/bench-smoke"
@@ -141,6 +141,19 @@ jobs:
       - name: Website integrity
         if: startsWith(matrix.shard, '1/')
         run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs scripts/site-discovery.test.mjs
+
+      # Smoke packed this bundle on the supported runtime. Check refusal on
+      # a real legacy runtime last, without rebuilding or starting a new job.
+      - name: Select Node 20 for the refusal check
+        id: legacy
+        if: runner.os == 'Linux' && matrix.node == '24.19.0' && matrix.shard == '1/2'
+        uses: ./.github/actions/setup-test-node
+        with:
+          node-version: 20
+
+      - name: Check the CLI rejects Node 20 before opening storage
+        if: steps.legacy.outcome == 'success'
+        run: node scripts/compat/check-runtime-floor.mjs packages/cli/bundle/index.js "$(command -v node)"
 
   skills:
     needs: plan
@@ -172,7 +185,7 @@ jobs:
   browser-linux:
     needs: plan
     if: needs.plan.outputs.browser == 'true'
-    name: Browser (ubuntu-latest, Node 24 and 20)
+    name: Browser (ubuntu-latest, Node 24.19.0 and 26)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
@@ -186,7 +199,7 @@ jobs:
       - name: Set up Node.js
         uses: ./.github/actions/setup-test-node
         with:
-          node-version: 24
+          node-version: 24.19.0
 
       - name: Enable Corepack
         run: corepack enable
@@ -201,19 +214,19 @@ jobs:
         id: build
         run: pnpm build
 
-      - name: Browser tests on Node 24
+      - name: Browser tests on Node 24.19.0
         run: node scripts/run-browser-tests.mjs
 
       # Keep both results when the first suite fails, without pulling a second image.
-      - name: Select Node 20
-        id: node20
+      - name: Select Node 26
+        id: node26
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: ./.github/actions/setup-test-node
         with:
-          node-version: 20
+          node-version: 26
 
-      - name: Browser tests on Node 20
-        if: ${{ !cancelled() && steps.node20.outcome == 'success' }}
+      - name: Browser tests on Node 26
+        if: ${{ !cancelled() && steps.node26.outcome == 'success' }}
         run: node scripts/run-browser-tests.mjs
 
   browser-native:
@@ -225,9 +238,9 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            node: 24
+            node: 24.19.0
           - os: macos-latest
-            node: 20
+            node: 26
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -237,7 +250,7 @@ jobs:
       - name: Set up Node.js
         uses: ./.github/actions/setup-test-node
         with:
-          node-version: 24
+          node-version: 24.19.0
 
       - name: Use a canonical macOS temporary directory
         if: runner.os == 'macOS'

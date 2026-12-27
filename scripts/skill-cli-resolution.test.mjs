@@ -3,11 +3,14 @@ import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { isCompatibilityMinorQualified } from "./release-policy.mjs";
 import { readRegistryResolution, readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
-const compatibilityVersions = ["0.7.0", "0.7.12"];
+const [major, minor] = process.versions.node.split(".").map(Number);
+const supportsModern = major > 24 || (major === 24 && minor >= 19);
+const compatibilityVersions = ["0.7.0", "0.7.4", "0.7.12"];
 const acceptedCompatibilityVersions = isCompatibilityMinorQualified ? compatibilityVersions : [];
 const tooNewVersion = isCompatibilityMinorQualified ? "0.8.0" : "0.7.0";
 
@@ -71,6 +74,7 @@ function registerShellTests(shell) {
 
   for (const version of [
     "0.2.0", " 0.2.12\r\n", "0.3.0", "0.4.0", "0.5.0", "0.6.0", ...acceptedCompatibilityVersions,
+    ...(supportsModern ? ["1.0.0", "1.0.1"] : []),
   ]) {
     test(`${path.basename(shell)} accepts installed ${JSON.stringify(version)} and preserves arguments/environment`, async (t) => {
       const fixture = await createExecutables(t, { version });
@@ -133,33 +137,45 @@ function registerShellTests(shell) {
     });
   }
 
-  for (const version of [
-    null, "0.1.9", tooNewVersion, "1.0.0", "0.2.0-beta.1", "0.3.0+build", "0.4.01",
-    "0.05.0", "0.6", "v0.2.0", "0.6.0\nunexpected", "garbage",
-  ]) {
-    test(`${path.basename(shell)} falls back for ${version === null ? "an absent executable" : version}`, async (t) => {
-      const fixture = await createExecutables(t, { version });
-      const args = ["publish", "report&notes with spaces.html", "--title", 'R&D "results" %PATH% | $growth Résumé δ', "--type", "report", ""];
-      const result = await runResolvedCli(resolution, args, { ...fixture, shell });
-      assert.equal(result.code, 0, result.stderr);
+  test(`${path.basename(shell)} falls back only when absent and preserves arguments and environment`, async (t) => {
+    const fixture = await createExecutables(t, { version: null });
+    const args = ["publish", "report&notes with spaces.html", "--title", 'R&D "results" %PATH% | $growth Résumé δ', "--type", "report", ""];
+    const result = await runResolvedCli(resolution, args, { ...fixture, shell });
 
-      const commands = await fixture.commands();
-      const npmCommands = commands.filter(({ executable }) => executable === "npx");
-      assert.deepEqual(npmCommands.map(({ args }) => args), [
-        ["--yes", "html-inbox@0.7.1", "--version"],
-        ["--yes", "html-inbox@0.7.1", ...args],
+    assert.equal(result.code, 0, result.stderr);
+    const commands = await fixture.commands();
+    assert.deepEqual(commands.map(({ executable, args }) => [executable, ...args]), [
+      ["npx", "--yes", "html-inbox@0.7.1", "--version"],
+      ["npx", "--yes", "html-inbox@0.7.1", ...args],
+    ]);
+    assertPreservedEnvironment(commands, fixture.env);
+  });
+
+  for (const version of [
+    "0.1.9", tooNewVersion, "1.1.0", "1.0.0-rc.1", ...(!supportsModern ? ["1.0.0"] : []),
+    "0.2.0-beta.1", "0.3.0+build", "0.4.01", "0.05.0", "0.6", "v0.2.0", "0.6.0\nunexpected", "garbage",
+  ]) {
+    test(`${path.basename(shell)} refuses installed ${JSON.stringify(version)} without falling back`, async (t) => {
+      const fixture = await createExecutables(t, { version });
+      const result = await runResolvedCli(resolution, ["publish", "report.html"], { ...fixture, shell });
+
+      assert.notEqual(result.code, 0);
+      assert.match(result.stderr, /Unsupported installed HTML Inbox version|requires Node.js 24.19.0/);
+      assert.deepEqual((await fixture.commands()).map(({ executable, args }) => [executable, ...args]), [
+        ["html-inbox", "--version"],
       ]);
-      assert.equal(commands.filter(({ executable, args }) => executable === "html-inbox" && args[0] !== "--version").length, 0);
-      assertPreservedEnvironment(commands, fixture.env);
     });
   }
 
-  test(`${path.basename(shell)} falls back when the installed version check fails`, async (t) => {
-    const fixture = await createExecutables(t, { version: "0.2.0", installedFailure: true });
+  test(`${path.basename(shell)} stops when the installed version check fails`, async (t) => {
+    const fixture = await createExecutables(t, { version: "1.0.0", installedFailure: true });
     const result = await runResolvedCli(resolution, ["publish", "report.html"], { ...fixture, shell });
-    assert.equal(result.code, 0, result.stderr);
+
+    assert.notEqual(result.code, 0);
     assert.match(result.stderr, /installed executable failed/);
-    assert.deepEqual((await fixture.commands()).at(-1).args, ["--yes", "html-inbox@0.7.1", "publish", "report.html"]);
+    assert.deepEqual((await fixture.commands()).map(({ executable, args }) => [executable, ...args]), [
+      ["html-inbox", "--version"],
+    ]);
   });
 
   test(`${path.basename(shell)} preserves npm failure and never attempts publishing`, async (t) => {
@@ -186,24 +202,16 @@ function registerShellTests(shell) {
     test(`${path.basename(shell)} ${skillName} resolves installed 0.7.0 according to its release gate`, async (t) => {
       const skill = await readResolution(skillName);
       const args = ["viewer", "status", "--inbox", "development"];
-      const probes = [["html-inbox", "--version"], ["npx", "--yes", "html-inbox@0.7.1", "--version"]];
+      const fixture = await createExecutables(t, { version: "0.7.0" });
+      const result = await runResolvedCli(skill, args, { ...fixture, shell });
+      const commands = (await fixture.commands()).map(({ executable, args }) => [executable, ...args]);
 
-      for (const fallbackVersion of ["0.7.1", "0.7.0"]) {
-        const fixture = await createExecutables(t, { version: "0.7.0", fallbackVersion });
-        const result = await runResolvedCli(skill, args, { ...fixture, shell });
-        const commands = (await fixture.commands()).map(({ executable, args }) => [executable, ...args]);
-
-        if (isCompatibilityMinorQualified) {
-          assert.equal(result.code, 0, result.stderr);
-          assert.deepEqual(commands, [["html-inbox", "--version"], ["html-inbox", ...args]]);
-        } else if (fallbackVersion === "0.7.1") {
-          assert.equal(result.code, 0, result.stderr);
-          assert.deepEqual(commands, [...probes, ["npx", "--yes", "html-inbox@0.7.1", ...args]]);
-        } else {
-          assert.notEqual(result.code, 0);
-          assert.match(result.stderr, /Unexpected HTML Inbox fallback version: 0\.7\.0/);
-          assert.deepEqual(commands, probes);
-        }
+      if (isCompatibilityMinorQualified) {
+        assert.equal(result.code, 0, result.stderr);
+        assert.deepEqual(commands, [["html-inbox", "--version"], ["html-inbox", ...args]]);
+      } else {
+        assert.notEqual(result.code, 0);
+        assert.deepEqual(commands, [["html-inbox", "--version"]]);
       }
     });
   }
@@ -279,14 +287,14 @@ test("Windows PowerShell resolves native npm shims and ignores function/script s
   assert.equal((await fixture.commands()).at(-1).executable, "html-inbox");
 });
 
-test("Windows PowerShell falls back for an unsupported installed shim without running it", { skip: process.platform !== "win32" }, async (t) => {
+test("Windows PowerShell refuses an unsupported installed shim without running it", { skip: process.platform !== "win32" }, async (t) => {
   const fixture = await createExecutables(t, { version: "0.2.0" });
   const marker = path.join(fixture.cwd, "unsafe shim must never run");
   await writeFile(path.join(fixture.cwd, "bin", "html-inbox.cmd"), `@echo 0.2.0\r\necho unsafe > "${marker}"\r\n`);
   const result = await runResolvedCli(resolution, ["publish", "report&notes.html"], fixture);
-  assert.equal(result.code, 0, result.stderr);
+  assert.notEqual(result.code, 0);
   assert.match(result.stderr, /Unsupported npm command shim/);
-  assert((await fixture.commands()).every(({ executable }) => executable === "npx"));
+  await assert.rejects(readFile(path.join(fixture.cwd, "commands.jsonl")), { code: "ENOENT" });
   await assert.rejects(readFile(marker), { code: "ENOENT" });
 });
 
@@ -372,3 +380,61 @@ function assertSelectedCommandExamples(skill) {
 
   assert.doesNotMatch(ordinaryCommands, /\bhtml-inbox (?:publish|viewer|remote)\b/);
 }
+
+test("both installed skills check every library read-only and refuse unknown or incompatible mounts", async (t) => {
+  const helper = fileURLToPath(new URL("../skills/html-inbox/scripts/check-library.cjs", import.meta.url));
+  const remote = new URL("../skills/html-inbox-remote/scripts/check-library.cjs", import.meta.url);
+  assert.equal(await readFile(helper, "utf8"), await readFile(remote, "utf8"));
+
+  const root = await mkdtemp(path.join(tmpdir(), "skill preflight "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ordinary = path.join(root, "ordinary");
+  const managed = path.join(root, "managed");
+  const check = async (success, ...args) => {
+    const result = await runCommand(process.execPath, [helper, ...args]);
+    assert.equal(result.code, success ? 0 : 1, JSON.stringify(args));
+    assert.equal(result.stdout, "");
+    assert.doesNotMatch(result.stderr, /private-canary/);
+  };
+
+  await check(false, "0.7.1", ordinary);
+  await check(true, "0.7.1", "--new", ordinary);
+  await assert.rejects(access(ordinary), { code: "ENOENT" });
+  await mkdir(ordinary);
+  await check(true, "0.7.1", "--new", ordinary);
+  await check(false, "0.7.1", "--new", ordinary, managed);
+  await mkdir(path.join(ordinary, "documents"));
+  await check(false, "0.7.1", "--new", ordinary);
+  await check(true, "0.5.0", ordinary);
+  await check(true, "0.7.4", ordinary);
+  await check(supportsModern, "1.0.0", ordinary);
+  await check(false, "1.1.0", ordinary);
+  await check(false, "0.7.1", ordinary, managed);
+
+  await mkdir(path.join(managed, "sync"), { recursive: true });
+  const identity = "deadcafe-0123-4123-a123-123456789012";
+  const ledger = { schemaVersion: 1, inboxId: identity, migration: { phase: "complete" } };
+  const ledgerPath = path.join(managed, "sync", "ledger.json");
+  const documents = path.join(managed, "documents");
+  await writeFile(path.join(managed, "instance-id"), identity + "\n");
+  await writeFile(ledgerPath, JSON.stringify(ledger));
+  await writeFile(documents, "future format");
+  await check(false, "0.7.1", ordinary, managed);
+
+  await writeFile(documents, "HTML Inbox managed store v2\nUse an upgraded HTML Inbox client.\n");
+  await check(false, "0.5.0", ordinary, managed);
+  await check(process.platform !== "win32", "0.7.1", ordinary, managed);
+  await check(supportsModern && process.platform !== "win32", "1.0.0", ordinary, managed);
+  for (const invalid of [
+    { schemaVersion: 2 }, { migration: { phase: "intent" } }, { inboxId: "wrong" },
+  ]) {
+    await writeFile(ledgerPath, JSON.stringify({ ...ledger, ...invalid }));
+    await check(false, "0.7.4", ordinary, managed);
+  }
+
+  await writeFile(ledgerPath, "private-canary");
+  await check(false, "0.7.4", ordinary, managed);
+  assert.equal(await readFile(ledgerPath, "utf8"), "private-canary");
+  await rm(ledgerPath);
+  await check(false, "0.7.4", ordinary, managed);
+});

@@ -10,14 +10,17 @@ import {
   assertReceiverCommitted, createWorkerFixture, isPidGone, parsePublication, waitUntil, writePrivateJson,
 } from "../packages/cli/dist/sync-worker-fault-fixtures.js";
 
-assert.equal(process.argv.length, 4, "Expected unpacked 0.7.3 and 0.7.4 bundle/index.js paths");
+const isModern = process.argv[4] === "--modern";
+assert.equal(process.argv.length, isModern ? 5 : 4, "Expected previous and candidate bundle/index.js paths, optionally followed by --modern");
+const previousVersion = isModern ? "0.7.4" : "0.7.3";
+const candidateVersion = isModern ? "1.0.0" : "0.7.4";
 assert(["linux", "darwin"].includes(process.platform), "Managed upgrade checks require Linux or macOS");
 const previous = path.resolve(process.argv[2]);
 const candidate = path.resolve(process.argv[3]);
 
 // Run one pair at a time. Each direction gets fresh identities, credentials, ports and storage.
 for (const [sender, receiver] of [[previous, candidate], [candidate, previous]]) {
-  const direction = sender === previous ? "0.7.3 to 0.7.4" : "0.7.4 to 0.7.3";
+  const direction = sender === previous ? `${previousVersion} to ${candidateVersion}` : `${candidateVersion} to ${previousVersion}`;
   await test(`HTTPS delivery ${direction}, then stopped upgrade and replay`, async (t) => {
     const fixture = await createWorkerFixture(t);
     const tls = await createSyncHttpsCredentials(t);
@@ -32,8 +35,8 @@ for (const [sender, receiver] of [[previous, candidate], [candidate, previous]])
       return result.stdout;
     }
 
-    assert.equal((await run(previous, ["--version"])).trim(), "0.7.3");
-    assert.equal((await run(candidate, ["--version"])).trim(), "0.7.4");
+    assert.equal((await run(previous, ["--version"])).trim(), previousVersion);
+    assert.equal((await run(candidate, ["--version"])).trim(), candidateVersion);
 
     async function enroll(name, entry) {
       const inbox = await fixture.inbox(name, false);

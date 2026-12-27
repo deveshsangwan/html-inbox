@@ -7,7 +7,28 @@ import { VIEWER_OWNER_PREFLIGHT } from "./cli-entrypoints";
 
 export { USAGE } from "./cli-usage";
 
+export function assertSupportedRuntime(version: string): void {
+  const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  const major = Number(parts?.[1]);
+  const minor = Number(parts?.[2]);
+
+  if (major > 24 || (major === 24 && minor >= 19)) {
+    return;
+  }
+
+  throw new Error("Node.js 24.19.0 or newer is required. For Node 20 use html-inbox@0.7.");
+}
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  // npm may only warn on an engines mismatch. All helpers share this entry.
+  assertSupportedRuntime(process.versions.node);
+
+  if (require.main === module && argv.length === 1 && argv[0] === "__delete-document" &&
+      typeof process.send === "function" && process.connected) {
+    const { runDocumentDeletionWorker } = await import("./document-deletion-worker.js");
+    return runDocumentDeletionWorker();
+  }
+
   if (argv[0] === VIEWER_OWNER_PREFLIGHT) {
     if (argv.length !== 2) {
       throw new Error("Viewer owner preflight requires one bounded input");
@@ -56,15 +77,8 @@ export function getCliVersion(): string {
   return packageJson.version;
 }
 
-
 if (require.main === module) {
-  const isDeletionWorker = process.argv.length === 3 && process.argv[2] === "__delete-document" &&
-    typeof process.send === "function" && process.connected;
-  const execution = isDeletionWorker
-    ? import("./document-deletion-worker.js").then(({ runDocumentDeletionWorker }) => runDocumentDeletionWorker())
-    : main();
-
-  void execution.catch((error) => {
+  void main().catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`html-inbox: ${message}`);
     process.exitCode = 1;

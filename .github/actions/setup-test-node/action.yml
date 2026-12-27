@@ -2,7 +2,7 @@ name: Set up Node for Verify
 description: Allow one more attempt to provision the same runtime before starting tests.
 inputs:
   node-version:
-    description: Node.js major version
+    description: Node.js version or major release line
     required: true
 runs:
   using: composite

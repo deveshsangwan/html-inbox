@@ -31,9 +31,9 @@ test("independent checks combine across files and product edits override focused
 
   const standalone = workflowOutputs(changed("skills/html-inbox/SKILL.md"), false);
   const shared = workflowOutputs(all, false);
-  assert.deepEqual(standalone.skillsMatrix, [...shared.skillsMatrix, { os: "macos-latest", node: 20 }]);
+  assert.deepEqual(standalone.skillsMatrix, [...shared.skillsMatrix, { os: "macos-latest", node: 26 }]);
   assert.deepEqual(shared.skillsMatrix.map(({ os, node }) => `${os} ${node}`),
-    ["ubuntu-latest 20", "ubuntu-latest 24", "windows-latest 24"]);
+    ["ubuntu-latest 20", "ubuntu-latest 24.19.0", "ubuntu-latest 26", "windows-latest 24.19.0"]);
 
   const file = "packages/cli/src/a.test.ts";
   assert.deepEqual(changed(file, "README.md"), { ...site, source: true, tests: ["a.test.js"] });
@@ -89,8 +89,8 @@ test("the source matrix runs each group once and keeps timing-sensitive suites o
     assert.equal(outputs.preview, preview);
 
     const actual = outputs.matrix.map(({ os, node, shard }) => `${os} ${node} ${shard}`);
-    const expected = ["windows-latest 24 1/1"];
-    for (const platform of preview ? ["ubuntu-latest 24"] : ["ubuntu-latest 20", "ubuntu-latest 24", "macos-latest 20"]) {
+    const expected = ["windows-latest 24.19.0 1/1"];
+    for (const platform of preview ? ["ubuntu-latest 24.19.0"] : ["ubuntu-latest 26", "ubuntu-latest 24.19.0", "macos-latest 26"]) {
       const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "general"];
       expected.push(...groups.map((name) => `${platform} ${name}`));
     }

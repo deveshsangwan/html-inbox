@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { parseCommand } from "./cli-args";
-import { getCliVersion, USAGE } from "./index";
+import { assertSupportedRuntime, getCliVersion, USAGE } from "./index";
 
 const executeFile = promisify(execFile);
 
@@ -45,5 +45,15 @@ test("entry dispatch preserves parser output and errors around help/version", as
     assert.equal(result.code, expectedCode, JSON.stringify(args));
     assert.equal(result.stdout, expectedOutput, JSON.stringify(args));
     assert.equal(result.stderr, expectedError, JSON.stringify(args));
+  }
+});
+
+test("all CLI dispatch paths require a stable Node runtime at or above the package floor", () => {
+  for (const version of ["20.20.2", "23.99.99", "24.18.99", "24.19", "24.19.0-rc.1", "26.0.0-nightly"]) {
+    assert.throws(() => assertSupportedRuntime(version), /Node.js 24\.19\.0 or newer .*html-inbox@0\.7/, version);
+  }
+
+  for (const version of ["24.19.0", "24.19.1", "24.20.0", "25.0.0", "26.0.0"]) {
+    assert.doesNotThrow(() => assertSupportedRuntime(version), version);
   }
 });

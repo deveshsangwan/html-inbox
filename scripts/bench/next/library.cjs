@@ -29,12 +29,14 @@ function fixture(count, view) {
   return sources;
 }
 
-function render(sources, query = '', inbox = '') {
+function render(sources, query = '', inbox = '', page) {
+  const settings = page ? { ...options, listingPage: { number: page } } : options;
+
   if (sources[0].name) {
-    return renderHubIndex(sources, query, inbox, options);
+    return renderHubIndex(sources, query, inbox, settings);
   }
 
-  return renderIndex(sources[0].documents, query, options);
+  return renderIndex(sources[0].documents, query, settings);
 }
 
 function keys(html) {
@@ -146,6 +148,13 @@ function check() {
       const all = project(sources, query, inbox, 120);
       const first = project(sources, query, inbox);
 
+      const live = [];
+      const pageCount = Math.max(1, Math.ceil(expected.length / pageSize));
+      for (let number = 1; number <= pageCount; number++) {
+        live.push(...keys(render(sources, query, inbox, number)));
+      }
+
+      assert.deepEqual(live, expected, query);
       assert.deepEqual(keys(render(all.page)), expected, query);
       assert.deepEqual(keys(render(first.page)), expected.slice(0, pageSize), query);
     }
@@ -173,6 +182,7 @@ function check() {
   zulu.documents.pop();
   assert.deepEqual(keys(render(project(sources, 'needle').page)), []);
   assert.deepEqual(keys(render(sources, 'needle')), []);
+  assert.deepEqual(keys(render(sources, 'needle', '', 1)), []);
 
   console.log(JSON.stringify({ node: process.version, hub_cases: queries.length * 4, static_cases: queries.length, passed: true }));
 }
@@ -180,13 +190,19 @@ function check() {
 function measure(count, view, mode, copies) {
   assert.ok([100, 1000, 10000].includes(count));
   assert.ok(['viewer', 'hub'].includes(view));
-  assert.ok(['full', 'page'].includes(mode));
+  assert.ok(['full', 'page', 'live'].includes(mode));
   assert.ok(copies === 1 || (copies === 4 && count === 1000));
 
   const inputs = Array.from({ length: copies }, () => fixture(count, view));
   const before = process.memoryUsage().rss;
   const start = performance.now();
-  const bodies = inputs.map(sources => render(mode === 'full' ? sources : project(sources).page));
+  const bodies = inputs.map(sources => {
+    if (mode === 'live') {
+      return render(sources, '', '', 1);
+    }
+
+    return render(mode === 'full' ? sources : project(sources).page);
+  });
   const bytes = bodies.reduce((total, body) => total + Buffer.byteLength(body), 0);
   const elapsed = performance.now() - start;
   const rss = process.memoryUsage().rss;
@@ -211,6 +227,7 @@ function measure(count, view, mode, copies) {
   }
 
   assert.deepEqual(keys(render(project(sources, 'NEEDLE').page)), [expected]);
+  assert.deepEqual(keys(render(sources, 'NEEDLE', '', 1)), [expected]);
   console.log(JSON.stringify({
     node: process.version, count, view, mode, copies, rows_per_body: rows, total_bytes: bytes,
     render_ms: elapsed, rss_before_bytes: before, rss_after_bytes: rss, peak_rss_kib: peak,

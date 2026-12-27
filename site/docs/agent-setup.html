@@ -159,7 +159,7 @@
           <a href="#install">Install the skill</a> with Node.js 22.20.0 or newer
           and npm, then <a href="#reports">try a report</a>. Already have an HTML
           file? <a href="publishing.html#publish">Publish it with the CLI</a>
-          using Node.js 20 or newer. A source checkout and a global CLI
+          using CLI 0.7 on Node.js 20 or newer. A source checkout and a global CLI
           installation are optional.
         </p>
         <p>
@@ -291,9 +291,10 @@
         </p>
         <p>
           A successful <code>html-inbox --version</code> returning a single
-          stable 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x version selects the installed executable. A missing,
-          failed, malformed, older, prerelease, or newer minor or major version
-          selects the tested npm fallback. The skill checks that the fallback
+          stable version from 0.2.x through 0.7.x or 1.0.x selects the installed
+          executable. Update your skills before testing 1.0.x, which requires
+          Node.js 24.19.0 or newer. An unsupported version or failed check stops
+          the operation. Only a missing CLI selects the tested npm fallback. The skill checks that the fallback
           reports exactly 0.7.1 before continuing. The
           <a href="https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox/references/cli-resolution.md">CLI resolution reference</a>
           defines the exact accepted version forms and pin.

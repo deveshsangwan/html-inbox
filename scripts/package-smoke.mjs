@@ -15,6 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { checkRuntimeFloor } from "./compat/check-runtime-floor.mjs";
 import { isStableVersion } from "./npm-registry.mjs";
 import { readResolution, runResolvedCli } from "./skill-cli-fixtures.mjs";
 import { superviseFixtureChild } from "./fixture-child.mjs";
@@ -85,6 +86,8 @@ try {
   const executable = path.join(installedRoot, "bundle", "index.js");
   assert.equal((await stat(executable)).isFile(), true);
   await assertNoStaleChunks(path.dirname(executable));
+  assert.equal(installedPackage.engines.node, ">=24.19.0");
+  await checkRuntimeFloor(executable);
   assert.equal((await run(process.execPath, [executable, "--version"], consumerRoot)).output.trim(), installedPackage.version);
   const shimVersion = process.platform === "win32"
     ? await run("cmd.exe", ["/d", "/c", ".\\node_modules\\.bin\\html-inbox.cmd", "--version"], consumerRoot)
@@ -134,20 +137,25 @@ Module._load = function (request, ...args) {
   if (previous) {
     assert(isStableVersion(installedPackage.version));
     const [major, minor, patch] = installedPackage.version.split(".").map(Number);
-    assert(patch > 0, "Upgrade checks require a patch release");
+    const isModernTransition = installedPackage.version === "1.0.0";
+    assert(isModernTransition || patch > 0, "Expected the 1.0 transition or a patch upgrade");
 
     const previousRoot = path.join(temporaryRoot, "previous");
     const previousPackage = await installArchive(path.resolve(repositoryRoot, previous), previousRoot);
     const manifest = JSON.parse(await readFile(path.join(previousPackage, "package.json"), "utf8"));
     assert.equal(manifest.name, "html-inbox");
-    assert.equal(manifest.version, `${major}.${minor}.${patch - 1}`, "Expected the previous stable patch");
+    if (isModernTransition) {
+      assert(["0.7.3", "0.7.4"].includes(manifest.version), "Expected the published baseline or reviewed patch candidate");
+    } else {
+      assert.equal(manifest.version, `${major}.${minor}.${patch - 1}`, "Expected the previous stable patch");
+    }
 
     const previousCli = path.join(previousPackage, "bundle", "index.js");
     assert.equal((await run(process.execPath, [previousCli, "--version"], previousRoot)).stdout.trim(), manifest.version);
-    await checkPatchUpgrade(previousCli, executable, "ordinary");
+    await checkInstalledUpgrade(previousCli, executable, "ordinary", installedPackage.version);
 
     if (process.platform !== "win32") {
-      await checkPatchUpgrade(previousCli, executable, "managed");
+      await checkInstalledUpgrade(previousCli, executable, "managed", installedPackage.version);
     }
   }
 
@@ -529,7 +537,7 @@ async function installArchive(tarballPath, consumerRoot) {
   return path.join(consumerRoot, "node_modules", "html-inbox");
 }
 
-async function checkPatchUpgrade(previous, candidate, name) {
+async function checkInstalledUpgrade(previous, candidate, name, version) {
   const root = path.join(temporaryRoot, `upgrade-${name}`);
   const home = path.join(root, "library");
   const output = path.join(root, "export");
@@ -592,6 +600,11 @@ async function checkPatchUpgrade(previous, candidate, name) {
   const statusArgs = ["sync", "status", "--document", before[0].id];
   const status = name === "managed" ? await cli(previous, ...statusArgs) : undefined;
 
+  for (const skill of ["html-inbox", "html-inbox-remote"]) {
+    const preflight = path.join(repositoryRoot, "skills", skill, "scripts", "check-library.cjs");
+    await run(process.execPath, [preflight, version, home], root, env);
+  }
+
   assert.deepEqual(await cli(candidate, "list"), before);
   assert.equal((await cli(candidate, "preferences")).appearance, "dark");
   const added = await publish(candidate, "After");
@@ -618,7 +631,16 @@ async function checkPatchUpgrade(previous, candidate, name) {
     assert.deepEqual(await readFile(content), bytes);
   }
 
-  console.log(`Installed patch upgrade passed for the ${name} library and its existing static export.`);
+  // 1.0 retains the 0.7 format. A previous client must see the post-upgrade write.
+  assert.deepEqual(await cli(previous, "list"), after);
+
+  if (name === "managed") {
+    const reopened = await cli(previous, ...statusArgs);
+    assert.equal(reopened.inbox.id, status.inbox.id);
+    assert.deepEqual(reopened.document, status.document);
+  }
+
+  console.log(`Installed upgrade passed for the ${name} library and its existing static export.`);
 }
 
 // ncc writes into bundle/ without clearing it, so a pack that skips the clean bundle script can carry
