@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdtemp, rm } = require("node:fs/promises");
+const { mkdtemp, realpath, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { ManagedSyncStore } = require("../../../packages/cli/dist/sync-store.js");
@@ -145,7 +145,7 @@ function notificationSlot() {
 
 async function observe(path, subject, mode, scenario) {
   const slot = notificationSlot();
-  const hints = mode === "hints";
+  const hints = mode !== "poll";
   const changeAt = scenario === "late" ? 273 : 131;
   const finishAt = 300;
   let nextRead = 0;
@@ -190,7 +190,7 @@ async function observe(path, subject, mode, scenario) {
       if (now < changeAt) assert.equal(result, "pending");
 
       if (result === "pending" && now < finishAt) {
-        nextRead = now + (hints ? 120 : 40);
+        nextRead = now + (mode === "hints" ? 120 : 40);
         continue;
       }
     }
@@ -221,7 +221,7 @@ async function shutdown(subject) {
 }
 
 async function main() {
-  const root = await mkdtemp(join(tmpdir(), "inbox-notifications-"));
+  const root = await mkdtemp(join(await realpath(tmpdir()), "inbox-notifications-"));
 
   try {
     const startDelivery = await prepareDelivery(root);
@@ -241,12 +241,12 @@ async function main() {
       };
 
       for (const [scenario, outcome] of Object.entries(expected)) {
-        for (const mode of ["poll", "hints"]) {
+        for (const mode of ["poll", "hints", "hints-40"]) {
           const row = await observe(path, await start(), mode, scenario);
           const missedDeadline = path === "ticket" && mode === "hints" && scenario === "late";
           assert.equal(row.result, missedDeadline ? "deadline" : outcome);
           if (scenario === "normal") assert.equal(row.virtualEndMs, mode === "poll" ? 160 : 131);
-          if (scenario === "missed") assert.equal(row.virtualEndMs, mode === "poll" ? 160 : 240);
+          if (scenario === "missed") assert.equal(row.virtualEndMs, mode === "hints" ? 240 : 160);
 
           rows.push(row);
         }

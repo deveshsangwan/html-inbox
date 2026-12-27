@@ -1,9 +1,13 @@
 # Delivery waits and worker ownership (#111)
 
-**Keep polling for both waits.** A single pending hint can save reads when
-the worker signals completion. A missed hint delays both waits and can turn
-a completed ticket into a deadline error. The fallback interval in this
-experiment is unsuitable for that client.
+**Keep the current 40 ms polling interval.** The original comparison changed
+both notification delivery and the fallback interval. In the [48-case
+follow-up](results/notifications-matched.json), adding hints at the same
+40 ms interval completed the normal wait at 131 rather than 160 ms, with
+five inspections either way. A missed hint gave the same results as polling
+at 160 and 280 ms. Only the longer 120 ms fallback missed the late ticket.
+These are simulated times, with the same Linux Node 24 runtime for all
+three strategies. They do not establish a production latency benefit.
 
 **Keep direct storage clients.** No measurement here establishes a need
 for a dedicated storage process. Revisit that decision independently of
@@ -42,7 +46,7 @@ ask for status at or beyond its deadline.
 
 ## Observations
 
-All 32 cases matched their expected results on Linux with Node 24.19.0,
+All 32 original cases matched their expected results on Linux with Node 24.19.0,
 CLI build `337f7563`, niceness +10 and CPU affinity 0,1. The same build
 served both strategies. Each pair below lists polling first, then hints.
 
