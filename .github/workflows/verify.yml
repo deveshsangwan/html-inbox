@@ -144,7 +144,7 @@ jobs:
 
       - name: Website integrity
         if: startsWith(matrix.shard, '1/')
-        run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs scripts/site-discovery.test.mjs
+        run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs scripts/site-discovery.test.mjs scripts/site-indexnow.test.mjs
 
   skills:
     needs: plan

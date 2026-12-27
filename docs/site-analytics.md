@@ -41,3 +41,13 @@ Run `node --test scripts/site-analytics-browser.test.mjs` with Playwright Chromi
 After an authorized deployment, inspect the browser network log on the landing page and a guide. Look for one `page_view` per load, a clean page location, no referrer and no Analytics cookies. With GPC or DNT active, expect no tag or collection requests. Browser protections, the sandbox and blockers can prevent delivery.
 
 Check **Reports → Realtime** for `page_view`. In **Pages and screens**, choose **Page path and screen class** and filter by `/html-inbox/docs/`. The docs index appears as `/html-inbox/docs/index.html`. Reports may omit cookieless traffic. Google's [behavioral modeling](https://support.google.com/analytics/answer/11161109) requires substantial traffic with both denied and granted storage. This site alone cannot meet the granted-storage threshold. Do not rely on GA4 for exact counts or unique visitors.
+
+## Optional IndexNow notifications
+
+[IndexNow](https://www.indexnow.org/documentation) tells participating search engines which public URLs changed. It does not guarantee indexing. The Pages workflow skips notifications by default.
+
+1. Generate a dedicated key, for example with `openssl rand -hex 24`. Never reuse a password or API credential. Store it as the `INDEXNOW_KEY` secret in the `github-pages` environment. The deployed key file is publicly readable by design.
+2. Deploy Pages from `main` to publish the ownership file under `/html-inbox/`. The workflow supplies that project-scoped file URL with each submission. It has no authority over sibling sites.
+3. After a push to `main` deploys successfully, check the notification step. It sends only added, changed or removed homepage and guide URLs from that push. A manual deployment republishes the key file without sending URLs. Use the sitemap for discovery of existing pages.
+
+HTTP 200 or 202 acknowledges receipt or pending validation. A rejected notification leaves the successful deployment in place. Check the workflow log before retrying. To disable, remove the secret and redeploy to remove the ownership file.
