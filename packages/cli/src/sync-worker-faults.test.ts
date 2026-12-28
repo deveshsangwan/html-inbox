@@ -9,7 +9,6 @@ import { canonicalKey, parseObject, parseString, stateFingerprint, verifyOriginS
 import type { SyncRoute } from "./sync-model";
 import { defaultRuntimeConfig } from "./sync-runtime-config";
 import { ManagedSyncStore, toOriginState } from "./sync-store";
-import { availablePort } from "./test-fixtures";
 import { assertLoopbackClosed, startSyncApplication } from "./sync-protocol-fixture";
 import { createSyncSupervisorDefinition, inspectSyncSupervisor, renderSyncSupervisor } from "./sync-supervisor";
 import type { SyncSupervisorDefinition } from "./sync-supervisor";
@@ -124,7 +123,7 @@ test("three owned workers retain offline onward deletion through source and rela
   const f = await createOwnedPullPair(t);
   const third = await f.inbox("third");
   const thirdId = (await third.store.snapshot()).inboxId;
-  const thirdPort = await availablePort();
+  const thirdPort = await f.allocatePort();
   const thirdUrl = `https://127.0.0.1:${thirdPort}`;
   f.resources.push(() => assertLoopbackClosed(thirdUrl));
   await f.configure(third, { ...f.destinationConfig, listener: { host: "127.0.0.1", port: thirdPort, tlsRef: "listener" } });
@@ -165,7 +164,17 @@ test("three owned workers retain offline onward deletion through source and rela
   await waitUntil("third production worker receives canonical bytes", () => third.store.listDocuments(), (documents) => documents.length === 2, 12_000);
   const atThird = await assertReceiverCommitted(third, f.sourceId, publication.document.originDocumentId);
   assert.equal(atThird.record.signature, atRelay.record.signature);
-  await waitUntil("relay persists onward live custody", () => f.destination.store.deliveryStatus(onward.id, f.sourceId, publication.document.originDocumentId), (delivery) => delivery.isCommitted, 12_000);
+  // deliveryStatus takes the writer lock and flushes storage. Let the relay commit before checking custody.
+  await waitUntil("relay persists onward live custody", async () => {
+    const ledger = await f.destination.store.snapshot();
+    const confirmed = Object.values(ledger.outbox).some((entry) =>
+      entry.routeId === onward.id && entry.canonicalKey === key && entry.disposition === "confirmed");
+
+    if (!confirmed) return false;
+
+    const delivery = await f.destination.store.deliveryStatus(onward.id, f.sourceId, publication.document.originDocumentId);
+    return delivery.isCommitted;
+  }, Boolean, 12_000);
   await f.json(["sync", "worker", "stop", "--inbox", third.name]);
   await assertLoopbackClosed(thirdUrl);
 

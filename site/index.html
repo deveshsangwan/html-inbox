@@ -12,10 +12,10 @@
     <title>HTML Inbox | Save and search AI reports across devices</title>
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://deveshsangwan.github.io/html-inbox/" />
-    <meta property="og:title" content="HTML Inbox | Agent on a server. Report on your phone." />
-    <meta property="og:description" content="Keep work and personal reports separate. Sync from your Mac to a home server over your LAN or Tailscale. Read on your phone." />
-    <meta property="og:image" content="https://deveshsangwan.github.io/html-inbox/assets/demo.webp" />
-    <meta property="og:image:alt" content="A migration report open on a phone beside the HTML Inbox library." />
+    <meta property="og:title" content="HTML Inbox | Find your agent’s reports after the chat is closed" />
+    <meta property="og:description" content="Save HTML reports in a searchable local library. Read them on your phone over a trusted LAN or Tailscale and sync selected inboxes between your Mac and home server." />
+    <meta property="og:image" content="https://deveshsangwan.github.io/html-inbox/assets/find-it-again.webp" />
+    <meta property="og:image:alt" content="A sample slow SQL query chart beside the question “Which chat was that report in?”" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="canonical" href="https://deveshsangwan.github.io/html-inbox/" />
     <script type="application/ld+json">
@@ -92,82 +92,142 @@
     </header>
 
     <main id="main">
-      <section class="hero shell" aria-labelledby="hero-title">
-        <h1 id="hero-title">Read your agent’s HTML reports on your phone.</h1>
-        <div>
+      <section class="hero shell" id="find-it-again" aria-labelledby="hero-title">
+        <div class="intro">
+          <h1 id="hero-title">Close the chat. Keep the report.</h1>
           <p>
-            Search <a href="docs/named-inboxes.html#work-personal">work and personal inboxes</a>.
-            <a href="docs/named-inboxes.html#sync">Sync</a> from your Mac to a home server
-            over <a href="docs/lan.html">LAN</a> or
-            <a href="docs/tailscale.html">Tailscale</a>.
+            Ask Codex or Claude Code to save an HTML report to HTML Inbox.
+            Days later, skim the previews or search your local library by
+            title, type or filename.
           </p>
-          <div>
-            <div class="command">
-              <code id="skill-command">npx skills add deveshsangwan/html-inbox --skill html-inbox -g</code>
-              <button class="copy-button" type="button" data-copy-target="skill-command" data-copy-status="skill-status" hidden>Copy</button>
-            </div>
-            <p class="copy-status" id="skill-status" aria-live="polite"></p>
+        </div>
+        <figure class="film">
+          <video
+            controls
+            playsinline
+            preload="none"
+            width="1920"
+            height="1080"
+            poster="assets/find-it-again.webp"
+            src="assets/find-it-again.mp4"
+            aria-label="Find it again. Save and reopen a slow SQL query review."
+            aria-describedby="find-caption"
+          >
+            <track kind="captions" src="assets/find-it-again.vtt" srclang="en" label="English" />
+            <a href="assets/find-it-again.mp4">Download Find it again</a>
+          </video>
+          <figcaption id="find-caption">
+            <details>
+              <summary><strong>Find it again</strong> (30s) · Summary</summary>
+              <p>
+                A sample SQL review charts the slowest queries. Three days later,
+                the developer can’t remember which chat it came from. In a simulated
+                Codex session, they ask the agent to save the report to HTML Inbox.
+                Later, they search the library for “query” and reopen “Slow query
+                audit” to see the suggested index.
+              </p>
+            </details>
+          </figcaption>
+        </figure>
+        <div class="setup">
+          <a href="docs/agent-setup.html">Install the agent skill</a>
+          <div class="command">
+            <code id="skill-command">npx skills add deveshsangwan/html-inbox <span>--skill html-inbox -g</span></code>
+            <button class="copy-button" type="button" data-copy-target="skill-command" data-copy-status="skill-status" hidden>Copy</button>
           </div>
-          <p class="fine">
-            <a href="#demo">30-second demo</a> ·
-            <a href="docs/agent-setup.html#reports">Try a prompt</a> ·
+          <p class="copy-status" id="skill-status" aria-live="polite"></p>
+          <div class="shortcuts">
+            <a href="docs/saved-reviews.html">Save your first review</a>
             <a href="#install">Install the CLI</a>
-          </p>
+            <a href="#demo">Read on your phone</a>
+          </div>
         </div>
       </section>
 
-      <section class="table" data-loupe-table aria-label="A sheet of made-up sample pages">
-        <ul class="sheet">
-            <li><img src="assets/samples/lisbon.webp" width="800" height="1033" alt="Trip plan for Lisbon" /></li>
-            <li><img src="assets/samples/queue.webp" width="800" height="1000" alt="Support queue dashboard" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
-            <li><img src="assets/samples/kitchen.webp" width="800" height="1000" alt="Kitchen quotes compared" /></li>
-            <li><img src="assets/samples/running.webp" width="800" height="1000" alt="Half marathon training plan" /></li>
-            <li><img src="assets/samples/sequence.webp" width="800" height="1000" alt="Checkout callback sequence" /></li>
-            <li data-loupe-rest><img src="assets/samples/migration.webp" width="800" height="1033" alt="SvelteKit migration report" /></li>
-            <li><img src="assets/samples/tokens.webp" width="800" height="1000" alt="Colour tokens" /></li>
-            <li><img src="assets/samples/reliability.webp" width="800" height="1000" alt="Autumn reliability review" /></li>
-            <li><img src="assets/samples/slowquery.webp" width="800" height="1033" alt="Slow query audit" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
-            <li><img src="assets/samples/bundle.webp" width="800" height="1000" alt="Client bundle map" /></li>
-            <li><img src="assets/samples/phone.webp" width="800" height="1000" alt="QR code for the docs" /></li>
-            <li><img src="assets/samples/triage.webp" width="800" height="1000" alt="Pull request triage" /></li>
-            <li><img src="assets/samples/notes.webp" width="800" height="1000" alt="Rollout notes" /></li>
-        </ul>
-        <div class="loupe" data-loupe aria-hidden="true" hidden></div>
+      <section id="demo" class="remote" aria-labelledby="demo-title">
+        <div class="shell">
+          <div class="intro">
+            <h2 id="demo-title">From my home server to my phone</h2>
+            <p>
+              I used Theo Browne’s T3 Code on my phone to run agents on my
+              home server. When an agent gave me <code>review.html</code>, I
+              couldn’t open that path on my phone. A <code>localhost</code>
+              link pointed back to the phone itself.
+            </p>
+          </div>
+          <figure class="film">
+            <video
+              controls
+              playsinline
+              preload="none"
+              width="1280"
+              height="720"
+              poster="assets/demo.webp"
+              src="assets/demo.mp4"
+              aria-label="Silent demo. Read a migration report on a phone and find it again on a Mac."
+              aria-describedby="remote-caption"
+            >
+              <track kind="captions" src="assets/demo.vtt" srclang="en" label="English" />
+              <a href="assets/demo.mp4">Download the silent demo</a>
+            </video>
+            <figcaption id="remote-caption">
+              <details>
+                <summary><strong>Remote access and sync</strong> (30s) · Summary</summary>
+                <p>
+                  A simulated Codex session saves a migration report on the server.
+                  The developer skims the preview. A diagram shows a separate sync
+                  route for personal reports from a Mac to the server. With Tailscale
+                  Serve enabled, the developer opens the server’s report on a phone,
+                  then searches for “migration” on the Mac to reopen it.
+                </p>
+              </details>
+            </figcaption>
+          </figure>
+          <div class="access">
+            <p>
+              I started with <a href="docs/lan.html">LAN access</a> on my home Wi-Fi.
+              Then I set up <a href="docs/tailscale.html">Tailscale Serve</a> so I
+              could read a review while out for a walk.
+            </p>
+            <p>
+              New inboxes start local. Before you
+              <a href="docs/phone-reading.html">connect your phone</a>, limit access
+              to trusted readers. Anyone who can reach the live viewer can read
+              and delete reports across the inbox without a login.
+            </p>
+            <p>
+              I keep work and personal reports in <a href="docs/named-inboxes.html#work-personal">separate inboxes</a>
+              and <a href="docs/personal-sync.html">sync only my personal inbox</a>
+              from my Mac to the server. Sync needs its own setup on both machines.
+            </p>
+          </div>
+        </div>
       </section>
 
-      <section id="demo" class="demo shell" aria-labelledby="demo-title">
-        <div>
-          <h2 id="demo-title">Using T3 Code from your phone?</h2>
-          <p>
-            Ask Codex or Claude Code on a remote server to save a migration report to
-            your personal inbox. With <a href="docs/tailscale.html">Tailscale Serve</a>
-            set up, open the HTTPS link on your phone. Later, search for
-            “migration” on your Mac to find the same report.
-          </p>
-          <p>
-            The diagram shows a dashboard syncing from a personal Mac to a
-            home server over LAN or Tailscale. Set up sync on both machines
-            for just the personal inbox and keep work on the Mac.
-          </p>
-          <p>
-            New inboxes stay local by default. Anyone who can reach a live
-            library can read and delete its reports.
-          </p>
-          <a href="docs/agent-setup.html#phone">Try the remote workflow</a>
+      <section class="examples" aria-label="Sample pages">
+        <p class="origin shell">
+          Thariq Shihipar’s <a href="https://x.com/trq212/status/2052809885763747935">The Unreasonable Effectiveness of HTML</a>
+          got me asking coding agents for HTML in the first place.
+          Here are a few examples of what you can save.
+        </p>
+        <div class="table" data-loupe-table>
+          <ul class="sheet">
+            <li><img loading="lazy" src="assets/samples/lisbon.webp" width="800" height="1033" alt="Trip plan for Lisbon" /></li>
+            <li><img loading="lazy" src="assets/samples/queue.webp" width="800" height="1000" alt="Support queue dashboard" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
+            <li><img loading="lazy" src="assets/samples/kitchen.webp" width="800" height="1000" alt="Kitchen quotes compared" /></li>
+            <li><img loading="lazy" src="assets/samples/running.webp" width="800" height="1000" alt="Half marathon training plan" /></li>
+            <li><img loading="lazy" src="assets/samples/sequence.webp" width="800" height="1000" alt="Checkout callback sequence" /></li>
+            <li data-loupe-rest><img loading="lazy" src="assets/samples/migration.webp" width="800" height="1033" alt="SvelteKit migration report" /></li>
+            <li><img loading="lazy" src="assets/samples/tokens.webp" width="800" height="1000" alt="Colour tokens" /></li>
+            <li><img loading="lazy" src="assets/samples/reliability.webp" width="800" height="1000" alt="Autumn reliability review" /></li>
+            <li><img loading="lazy" src="assets/samples/slowquery.webp" width="800" height="1033" alt="Slow query audit" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
+            <li><img loading="lazy" src="assets/samples/bundle.webp" width="800" height="1000" alt="Client bundle map" /></li>
+            <li><img loading="lazy" src="assets/samples/phone.webp" width="800" height="1000" alt="QR code for the docs" /></li>
+            <li><img loading="lazy" src="assets/samples/triage.webp" width="800" height="1000" alt="Pull request triage" /></li>
+            <li><img loading="lazy" src="assets/samples/notes.webp" width="800" height="1000" alt="Rollout notes" /></li>
+          </ul>
+          <div class="loupe" data-loupe aria-hidden="true" hidden></div>
         </div>
-        <video
-          controls
-          playsinline
-          preload="none"
-          width="1280"
-          height="720"
-          poster="assets/demo.webp"
-          src="assets/demo.mp4"
-          aria-label="HTML Inbox demo with simulated agent prompts and real desktop and phone browser views"
-        >
-          <track kind="captions" src="assets/demo.vtt" srclang="en" label="English" />
-          <a href="assets/demo.mp4">Download the silent demo</a>
-        </video>
       </section>
 
       <section class="story" aria-labelledby="story-title">
@@ -284,13 +344,13 @@
             <div class="who-option">
               <input type="radio" name="reach" id="reach-machine" value="machine" checked />
               <label for="reach-machine">This machine</label>
-              <p>Only this computer. A new library starts this way. <a href="docs/viewer.html">Run the viewer</a></p>
-              <code>html-inbox viewer</code>
+              <p>A new inbox opens only on this computer. Existing inboxes reuse saved settings. <a href="docs/viewer.html">Run the viewer</a></p>
+              <code>html-inbox viewer --loopback</code>
             </div>
             <div class="who-option">
               <input type="radio" name="reach" id="reach-network" value="network" />
               <label for="reach-network">Your network</label>
-              <p>Anyone who can reach the port. There is no login. <a href="docs/lan.html">Open it on your LAN</a></p>
+              <p>Plain HTTP. The first LAN start listens on all IPv4 interfaces by default. <a href="docs/lan.html">Open it on your LAN</a></p>
               <code>html-inbox viewer --lan</code>
             </div>
             <div class="who-option">
@@ -311,9 +371,10 @@
           </div>
         </div>
         <p>
-          Stop the viewer before switching modes. Each mode serves the whole
-          library, and anyone who can open it can also
-          <a href="docs/security-storage.html">permanently delete from it</a>. To
+          Stop the viewer before switching modes. It remembers the last mode.
+          Use <code>html-inbox viewer --loopback</code> to return to local access.
+          Anyone who can open the live library can also
+          <a href="docs/security-storage.html">delete reports</a>. To
           show a page to someone else, <a href="docs/remote.html">export a
           read-only snapshot</a>. To keep links working after a restart,
           <a href="docs/boot-services.html">start the viewer at boot</a>. Work and
