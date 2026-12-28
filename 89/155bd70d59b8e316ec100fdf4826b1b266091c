@@ -1,0 +1,24 @@
+scripts/site-landing-browser.test.mjs
+  s_eb45c7030bc719::t_1b4072791cf45f 155-163,165
+  s_eb45c7030bc719::t_e2570677bb555f 139-154,164,166-168
+scripts/site-analytics-browser.test.mjs
+  s_eb45c7030bc719::t_b14ae29d8617cf 182-185
+site/assets/illustrations.js
+  s_eb45c7030bc719::t_928ce84d573a65 360,366-369,371-373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "89155bd70d59b8e316ec100fdf4826b1b266091c",
+  "prompts": {},
+  "sessions": {
+    "s_eb45c7030bc719": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b247-17d8-7f83-851a-517cf9652bde",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Devesh Sangwan <53528457+deveshsangwan@users.noreply.github.com>"
+    }
+  }
+}
