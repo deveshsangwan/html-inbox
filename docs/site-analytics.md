@@ -28,7 +28,9 @@ Missing configuration leaves the site unchanged. Malformed IDs fail the build. T
 
 ## What Google receives
 
-The site skips Google entirely for Global Privacy Control, Do Not Track, a saved `html-inbox-site-analytics` decline, or inaccessible preferences. It writes no analytics preferences or persistent identifiers. An earlier allow cannot grant storage.
+The site skips Google entirely for Global Privacy Control, Do Not Track, a saved `html-inbox-site-analytics` decline, Google Analytics opt-out signals, or inaccessible preferences. It writes no analytics preferences or persistent identifiers. An earlier allow cannot grant storage.
+
+The tag checks cookies for an opt-out even with storage denied. The browser blocks that read in the sandbox, so the frame exposes a read-only empty `document.cookie`. Before loading the tag, the parent checks only for the presence of `AMP_TOKEN` through the Cookie Store API. Any such cookie, an unavailable API or a failed lookup skips measurement. No cookie value goes to the frame.
 
 A sandboxed frame receives the public measurement ID and canonical path. The tag sees a fixed frame address, no referrer and no access to the parent page or its storage. The configured URL combines the public origin and path. The path also serves as the page title. Query strings, fragments and page content are excluded.
 
@@ -36,7 +38,7 @@ A sandboxed frame receives the public measurement ID and canonical path. The tag
 
 ## Verify
 
-Run `node --test scripts/site-analytics-browser.test.mjs` with Playwright Chromium installed. Tests run offline and intercept every request, including the tag. They verify what the site queues without testing Google delivery or creating visits.
+Run `node --test scripts/site-analytics-browser.test.mjs` with Playwright Chromium installed. Tests run offline and intercept every request, including the tag. A stand-in performs the cookie read. Tests check sandbox isolation and the order of the queued commands without testing Google delivery or creating visits.
 
 After an authorized deployment, inspect the browser network log on the landing page and a guide. Look for one `page_view` per load, a clean page location, no referrer and no Analytics cookies. With GPC or DNT active, expect no tag or collection requests. Browser protections, the sandbox and blockers can prevent delivery.
 
