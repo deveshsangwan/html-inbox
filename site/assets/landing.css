@@ -36,11 +36,54 @@ main p {
 .setup {
   align-self: start;
 }
-.setup > a {
+.installer {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.installer legend {
+  padding: 0;
   font-weight: 600;
 }
-.setup .command {
-  margin-top: 10px;
+.installer input {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+}
+.installer label {
+  padding: 10px 0;
+  border-bottom: 3px solid var(--line);
+  color: var(--muted);
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.installer label:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+.installer input:checked + label {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+.installer input:focus-visible + label {
+  outline: 2px solid var(--ink);
+  outline-offset: -3px;
+}
+.installer > div {
+  display: none;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#use-skill:checked ~ .install-skill,
+#use-claude:checked ~ .install-claude,
+#use-codex:checked ~ .install-codex {
+  display: block;
 }
 #skill-command span {
   white-space: nowrap;

@@ -130,12 +130,37 @@
           </figcaption>
         </figure>
         <div class="setup">
-          <a href="docs/agent-setup.html">Install the agent skill</a>
-          <div class="command">
-            <code id="skill-command">npx skills add deveshsangwan/html-inbox <span>--skill html-inbox -g</span></code>
-            <button class="copy-button" type="button" data-copy-target="skill-command" data-copy-status="skill-status" hidden>Copy</button>
-          </div>
-          <p class="copy-status" id="skill-status" aria-live="polite"></p>
+          <fieldset class="installer">
+            <legend><a href="docs/agent-setup.html#plugins">Install for your agent</a></legend>
+            <input type="radio" name="installer" id="use-skill" checked />
+            <label for="use-skill">Skills CLI</label>
+            <input type="radio" name="installer" id="use-claude" />
+            <label for="use-claude">Claude Code</label>
+            <input type="radio" name="installer" id="use-codex" />
+            <label for="use-codex">Codex</label>
+            <div class="install-skill">
+              <div class="command">
+                <code id="skill-command">npx skills add deveshsangwan/html-inbox <span>--skill html-inbox -g</span></code>
+                <button class="copy-button" type="button" data-copy-target="skill-command" data-copy-status="skill-status" aria-label="Copy Skills CLI install command" hidden>Copy</button>
+              </div>
+              <p class="copy-status" id="skill-status" aria-live="polite"></p>
+            </div>
+            <div class="install-claude">
+              <div class="command">
+                <code id="claude-command">claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory</code>
+                <button class="copy-button" type="button" data-copy-target="claude-command" data-copy-status="claude-status" aria-label="Copy Claude Code install command" hidden>Copy</button>
+              </div>
+              <p class="copy-status" id="claude-status" aria-live="polite"></p>
+            </div>
+            <div class="install-codex">
+              <div class="command">
+                <code id="codex-command">codex plugin marketplace add deveshsangwan/html-inbox@plugin-directory
+codex plugin add html-inbox@html-inbox-plugins</code>
+                <button class="copy-button" type="button" data-copy-target="codex-command" data-copy-status="codex-status" aria-label="Copy Codex install commands" hidden>Copy</button>
+              </div>
+              <p class="copy-status" id="codex-status" aria-live="polite"></p>
+            </div>
+          </fieldset>
           <div class="shortcuts">
             <a href="docs/saved-reviews.html">Save your first review</a>
             <a href="#install">Install the CLI</a>

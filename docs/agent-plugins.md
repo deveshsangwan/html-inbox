@@ -8,6 +8,13 @@ permissions, starts no viewer and publishes nothing. When used, the skills
 can run the HTML Inbox CLI or its pinned npm fallback. Review commands and
 the selected inbox's saved network exposure before approving them.
 
+## Install from GitHub
+
+For a ready-to-use package, choose your agent in the [installation guide](https://deveshsangwan.github.io/html-inbox/docs/agent-setup.html#plugins).
+The [GitHub marketplace](https://github.com/deveshsangwan/html-inbox/tree/plugin-directory)
+is called `html-inbox-plugins`. It has its own release schedule. The instructions
+below build a local marketplace called `html-inbox-local` from a specific checkout.
+
 ## Build once
 
 From a trusted [HTML Inbox checkout](https://github.com/deveshsangwan/html-inbox)
