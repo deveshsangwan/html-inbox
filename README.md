@@ -1,16 +1,24 @@
 # HTML Inbox
 
-**Run your agent on a home server. Read its reports on your phone or Mac.**
+**Save the HTML your coding agent makes. Find it again after you close the chat.**
 
-HTML Inbox is a searchable local library for HTML reports, dashboards and plans from Codex, Claude Code and other tools. Skim previews across projects or search by title, type or filename.
+Say your agent made a chart of slow SQL queries. Three days later you want to try the index it suggested. Which chat was that report in?
 
-- **Read from another device.** Using T3 Code from your phone while your agent runs on a home server? Open the library on your [trusted LAN](https://deveshsangwan.github.io/html-inbox/docs/lan.html) or over HTTPS with [Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). A new inbox stays local by default.
-- **Keep work and personal reports separate.** [Named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) have their own documents, viewer settings and sync configuration.
-- **Sync between your Mac and servers.** [Managed sync](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync) can copy personal reports from your Mac to a home server over your local network (LAN) or Tailscale while work stays local. You choose which Linux or macOS inboxes participate and configure each route.
+Ask Codex or Claude Code to save the report to HTML Inbox before you close the chat. Later, search for `query` or skim the previews. HTML Inbox keeps a local copy of each page you publish. It doesn’t read your chat history.
 
-[Watch the 30-second demo](https://deveshsangwan.github.io/html-inbox/#demo) | [Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
+**Two 30-second demos** · [Find the SQL review again](https://deveshsangwan.github.io/html-inbox/#find-it-again) · [Read a report from your home server on your phone](https://deveshsangwan.github.io/html-inbox/#demo)
 
-![HTML Inbox library showing generated reports, plans and dashboards as page previews grouped by day](docs/assets/library.png)
+[![HTML Inbox showing saved reports, plans and dashboards grouped by day](docs/assets/library.png)](https://deveshsangwan.github.io/html-inbox/#find-it-again)
+
+[Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [Agent setup](#set-up-your-agent) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
+
+## Why I built it
+
+Thariq Shihipar’s [The Unreasonable Effectiveness of HTML](https://x.com/trq212/status/2052809885763747935) got me asking coding agents for HTML. A chart or a side-by-side comparison was often easier to read than a long answer in a terminal.
+
+Part of the idea for HTML Inbox came from using Theo Browne’s T3 Code on my phone. My agents ran on a home server. When an agent saved `review.html`, I couldn’t open that server path on my phone. A link to `localhost` just pointed back to the phone.
+
+I started by opening the inbox over my home Wi-Fi. Then I set up Tailscale Serve so I could read a review while out for a walk. I keep work and personal reports in separate inboxes on my Mac and sync just the personal one to the server.
 
 ## Try it
 
@@ -20,9 +28,13 @@ Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-in
 npx html-inbox@0.7 publish ./report.html --title "SvelteKit migration report" --type report
 ```
 
-In a new inbox, `publish` saves the report on your computer and starts a local viewer in the background. Open the link it prints, then choose **Back to inbox** to see the library.
+In a new inbox, `publish` saves the report on your computer and starts a local viewer in the background. Open the printed link on that computer, then choose **Back to inbox**. Search for `migration` to find the saved report by title. You can also search by type or filename.
 
 Publishing saves a copy. You can close the chat or remove a temporary Git worktree and keep the report if the library lives outside the worktree. Embed images and styles in the page so they travel with it.
+
+The [saved reviews tutorial](https://deveshsangwan.github.io/html-inbox/docs/saved-reviews.html) walks through saving a review in Codex, checking the copy before removing a worktree and reopening it in Claude Code.
+
+![Searching for Checkout in the reviews inbox finds the before and after versions by filename and time](site/assets/review-search.png)
 
 ## Read the report on your phone over LAN or Tailscale
 
@@ -42,6 +54,15 @@ On the machine that saved the report, stop the running viewer with `npx html-inb
 
 Open the printed address on your phone and tap the report. The viewer must stay running. HTML Inbox remembers this mode. To return to local access, stop the viewer again and run `npx html-inbox@0.7 viewer --loopback`.
 
+See the [phone reading tutorial](https://deveshsangwan.github.io/html-inbox/docs/phone-reading.html) for a dedicated inbox and a prompt for a narrow screen.
+
+<details>
+<summary>See the example review on a phone</summary>
+
+<img src="site/assets/phone-review.png" width="320" alt="Checkout retries in the phone viewer, with the risk, change and test stacked in one column" />
+
+</details>
+
 ## Keep work and personal reports separate
 
 Create [named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) for `work` and `personal`. Once they exist, add `--inbox personal` to publish, list and viewer commands for that library. For example, ask your agent to “Save this report to my personal inbox in HTML Inbox.”
@@ -54,7 +75,9 @@ A shared hub gives readers access to all mounted inboxes, including deletion. Ke
 
 Suppose a migration report already lives on your home server. Configure a route from the Mac’s personal inbox to the server’s personal inbox, then publish a dashboard on your Mac. Once it arrives, you can read both pages from your phone even while the Mac is asleep. The home server and its viewer must stay online. You can also configure routes between servers.
 
-Sync uses HTTPS on both LAN and Tailscale. Neither viewer mode enables it. [Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
+Follow the [personal sync tutorial](https://deveshsangwan.github.io/html-inbox/docs/personal-sync.html) to set up a one-way route between selected inboxes on macOS or Linux. The route can carry existing reports as well as new ones. Sync uses HTTPS on both LAN and Tailscale. Neither viewer mode enables it.
+
+[Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
 
 ## Set up your agent
 
