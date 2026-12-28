@@ -13,9 +13,18 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://deveshsangwan.github.io/html-inbox/" />
     <meta property="og:title" content="HTML Inbox | Find your agent’s reports after the chat is closed" />
-    <meta property="og:description" content="Save HTML reports in a searchable local library. Read them on your phone over a trusted LAN or Tailscale and sync selected inboxes between your Mac and home server." />
-    <meta property="og:image" content="https://deveshsangwan.github.io/html-inbox/assets/find-it-again.webp" />
-    <meta property="og:image:alt" content="A sample slow SQL query chart beside the question “Which chat was that report in?”" />
+    <meta
+      property="og:description"
+      content="Save HTML reports in a searchable local library. Read them on your phone over a trusted LAN or Tailscale and sync selected inboxes between your Mac and home server."
+    />
+    <meta
+      property="og:image"
+      content="https://deveshsangwan.github.io/html-inbox/assets/find-it-again.webp"
+    />
+    <meta
+      property="og:image:alt"
+      content="A sample slow SQL query chart beside the question “Which chat was that report in?”"
+    />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="canonical" href="https://deveshsangwan.github.io/html-inbox/" />
     <script type="application/ld+json">
@@ -40,122 +49,376 @@
     <link rel="stylesheet" href="assets/landing.css" />
     <script src="assets/site.js" defer></script>
     <script src="assets/landing.js" defer></script>
+    <script src="assets/illustrations.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <header class="site-header">
-      <nav class="nav shell" aria-label="Primary">
-        <a class="brand" href="./" aria-label="HTML Inbox home">
-          <span class="brand-mark" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-              <path
-                d="M3.5 4h13v12h-13zM3.5 11h3.25l1.5 2h3.5l1.5-2h3.25"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </span>
-          <span>HTML Inbox</span>
-        </a>
-        <div class="nav-links">
-          <a href="docs/index.html">Documentation</a>
-          <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
-          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
-          <button
-            class="theme-toggle"
-            type="button"
-            data-theme-toggle
-            aria-label="Switch to dark mode"
-            hidden
+    <header class="wrapper sitehead">
+      <a class="brand" href="./"
+        ><svg viewBox="0 0 36 36" aria-hidden="true">
+          <rect x="1" y="1" width="34" height="34" rx="8" fill="#293fc2" />
+          <path
+            d="M8 10h20v16H8zM8 18h6l2 3h4l2-3h6"
+            fill="none"
+            stroke="white"
+            stroke-width="2.3"
+            stroke-linejoin="round"
+          /></svg
+        >HTML Inbox</a
+      >
+      <nav aria-label="Website">
+        <a href="#example">Walkthrough</a><a href="#demo">Phone access</a><a href="docs/index.html">Docs</a
+        ><a href="https://github.com/deveshsangwan/html-inbox" class="gh"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+        <button
+          type="button"
+          class="theme"
+          data-theme-toggle
+          hidden
+          aria-label="Toggle color theme"
+          title="Toggle color theme"
+        >
+          <svg
+            width="19"
+            height="19"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 20 20"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle
-                cx="10"
-                cy="10"
-                r="7"
-                stroke="currentColor"
-                stroke-width="1.5"
-              />
-              <path d="M10 3a7 7 0 0 1 0 14V3Z" fill="currentColor" />
-            </svg>
-            <span data-theme-label>Dark mode</span>
-          </button>
-        </div>
+            <circle cx="10" cy="10" r="8" />
+            <path d="M10 2a8 8 0 0 0 0 16z" fill="currentColor" /></svg
+          ><span data-theme-label hidden></span>
+        </button>
       </nav>
     </header>
-
     <main id="main">
-      <section class="hero shell" id="find-it-again" aria-labelledby="hero-title">
-        <div class="intro">
-          <h1 id="hero-title">Close the chat. Keep the report.</h1>
+      <section class="wrapper pair hero" id="find-it-again">
+        <div class="lead">
+          <h1>
+            Close the chat.<br />
+            Keep the
+            <span
+              >report.<svg viewBox="0 0 224 16" preserveAspectRatio="none" aria-hidden="true">
+                <path
+                  d="M3 12Q94 -1 221 7Q104 6 32 14"
+                  stroke="#f45445"
+                  stroke-width="4"
+                  fill="none"
+                  stroke-linecap="round"
+                /></svg
+            ></span>
+          </h1>
           <p>
-            Ask Codex or Claude Code to save an HTML report to HTML Inbox.
-            Days later, skim the previews or search your local library by
-            title, type or filename.
+            Save HTML reports from Codex or Claude Code in a searchable local library. Find them days later,
+            even from your phone.
           </p>
         </div>
-        <figure class="film">
-          <video
-            controls
-            playsinline
-            preload="none"
-            width="1920"
-            height="1080"
-            poster="assets/find-it-again.webp"
-            src="assets/find-it-again.mp4"
-            aria-label="Find it again. Save and reopen a slow SQL query review."
-            aria-describedby="find-caption"
-          >
-            <track kind="captions" src="assets/find-it-again.vtt" srclang="en" label="English" />
-            <a href="assets/find-it-again.mp4">Download Find it again</a>
-          </video>
+        <figure class="media" data-animation="archive">
+          <div class="surface">
+            <canvas
+              hidden
+              width="1500"
+              height="900"
+              role="img"
+              aria-label="Report previews fan out of a folder, revealing the orange chart in a saved SQL review."
+            ></canvas>
+            <button class="motion" hidden aria-label="Pause animation">Ⅱ</button>
+            <video
+              controls
+              playsinline
+              preload="none"
+              width="1920"
+              height="1080"
+              poster="assets/find-it-again.webp"
+              src="assets/find-it-again.mp4"
+              aria-label="Find it again. Save and reopen a slow SQL query review."
+              aria-describedby="find-caption"
+            >
+              <track kind="captions" src="assets/find-it-again.vtt" srclang="en" label="English" />
+              <a href="assets/find-it-again.mp4">Download Find it again</a>
+            </video>
+          </div>
           <figcaption id="find-caption">
+            <button class="movie" hidden><span aria-hidden="true">▶</span> Watch the full demo (30s)</button>
             <details>
-              <summary><strong>Find it again</strong> (30s) · Summary</summary>
+              <summary>Video summary</summary>
               <p>
-                A sample SQL review charts the slowest queries. Three days later,
-                the developer can’t remember which chat it came from. In a simulated
-                Codex session, they ask the agent to save the report to HTML Inbox.
-                Later, they search the library for “query” and reopen “Slow query
-                audit” to see the suggested index.
+                A sample SQL review charts the slowest queries. Three days later, the developer can’t remember
+                which chat it came from. In a simulated Codex session, they ask the agent to save the report
+                to HTML Inbox. Later, they search the library for “query” and reopen “Slow query audit” to see
+                the suggested index.
               </p>
             </details>
           </figcaption>
         </figure>
-        <div class="setup">
-          <a href="docs/agent-setup.html">Install the agent skill</a>
-          <div class="command">
-            <code id="skill-command">npx skills add deveshsangwan/html-inbox <span>--skill html-inbox -g</span></code>
-            <button class="copy-button" type="button" data-copy-target="skill-command" data-copy-status="skill-status" hidden>Copy</button>
-          </div>
-          <p class="copy-status" id="skill-status" aria-live="polite"></p>
+        <div class="setup" id="install" tabindex="-1">
+          <fieldset class="installer">
+            <legend class="visually-hidden">Choose an installation method</legend>
+            <input type="radio" name="installer" id="use-skill" checked />
+            <label for="use-skill">Skills CLI</label>
+            <input type="radio" name="installer" id="use-claude" />
+            <label for="use-claude">Claude Code</label>
+            <input type="radio" name="installer" id="use-codex" />
+            <label for="use-codex">Codex</label>
+            <input type="radio" name="installer" id="use-npm" /><label for="use-npm">npm</label>
+            <div class="install-skill">
+              <div class="command">
+                <!-- prettier-ignore -->
+                <code id="skill-command">npx skills add deveshsangwan/html-inbox <span>--skill html-inbox -g</span></code>
+                <button
+                  class="copy-button"
+                  type="button"
+                  data-copy-target="skill-command"
+                  data-copy-status="skill-status"
+                  aria-label="Copy Skills CLI install command"
+                  hidden
+                >
+                  Copy
+                </button>
+              </div>
+              <p class="copy-status" id="skill-status" aria-live="polite"></p>
+              <p class="note">Node.js 22.20+ and npm.</p>
+            </div>
+            <div class="install-claude">
+              <div class="command">
+                <!-- prettier-ignore -->
+                <code id="claude-command">claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory</code>
+                <button
+                  class="copy-button"
+                  type="button"
+                  data-copy-target="claude-command"
+                  data-copy-status="claude-status"
+                  aria-label="Copy Claude Code install command"
+                  hidden
+                >
+                  Copy
+                </button>
+              </div>
+              <p class="copy-status" id="claude-status" aria-live="polite"></p>
+              <p class="note">Claude Code, Node.js 20+ and npm.</p>
+            </div>
+            <div class="install-codex">
+              <div class="command">
+                <!-- prettier-ignore -->
+                <code id="codex-command">codex plugin marketplace add deveshsangwan/html-inbox@plugin-directory
+codex plugin add html-inbox@html-inbox-plugins</code>
+                <button
+                  class="copy-button"
+                  type="button"
+                  data-copy-target="codex-command"
+                  data-copy-status="codex-status"
+                  aria-label="Copy Codex install commands"
+                  hidden
+                >
+                  Copy
+                </button>
+              </div>
+              <p class="copy-status" id="codex-status" aria-live="polite"></p>
+              <p class="note">Codex CLI, Node.js 20+ and npm.</p>
+            </div>
+            <div class="install-npm">
+              <div class="command">
+                <code id="install-command">npm install --global html-inbox</code>
+                <button
+                  class="copy-button"
+                  type="button"
+                  data-copy-target="install-command"
+                  data-copy-status="install-status"
+                  hidden
+                >
+                  Copy
+                </button>
+              </div>
+              <p class="copy-status" id="install-status" role="status"></p>
+              <p class="note">Standalone CLI. Node.js 20+ and npm.</p>
+            </div>
+          </fieldset>
           <div class="shortcuts">
-            <a href="docs/saved-reviews.html">Save your first review</a>
-            <a href="#install">Install the CLI</a>
-            <a href="#demo">Read on your phone</a>
+            <a href="docs/agent-setup.html#plugins">Setup guide</a><a href="#demo">Read on your phone ↓</a>
           </div>
         </div>
       </section>
-
-      <section id="demo" class="remote" aria-labelledby="demo-title">
-        <div class="shell">
-          <div class="intro">
-            <h2 id="demo-title">From my home server to my phone</h2>
-            <p>
-              I used Theo Browne’s T3 Code on my phone to run agents on my
-              home server. When an agent gave me <code>review.html</code>, I
-              couldn’t open that path on my phone. A <code>localhost</code>
-              link pointed back to the phone itself.
-            </p>
+      <section id="example" tabindex="-1" class="story stacked" aria-labelledby="tour-title">
+        <div class="wrapper story-grid">
+          <div class="story-copy">
+            <div class="tour-intro">
+              <h2 id="tour-title">Follow one report from the terminal to the page.</h2>
+            </div>
+            <ol class="story-steps">
+              <li class="story-step" id="publish" tabindex="-1">
+                <div class="story-text">
+                  <h3>Save the report.</h3>
+                  <p>Try this in a project that uses SQL.</p>
+                  <div class="prompt">
+                    <!-- prettier-ignore -->
+                    <p id="prompt">Find a slow SQL query in this project. Save the findings and a suggested fix as a standalone HTML report titled “Slow query audit” in HTML Inbox. Give me the link and document ID.</p>
+                    <button
+                      type="button"
+                      class="copy-button"
+                      hidden
+                      data-copy-target="prompt"
+                      data-copy-status="prompt-status"
+                    >
+                      Copy prompt
+                    </button>
+                    <p role="status" class="copy-status" id="prompt-status"></p>
+                  </div>
+                  <details>
+                    <summary>Already have an HTML file?</summary>
+                    <div class="cmd">
+                      <!-- prettier-ignore -->
+                      <code id="publish-command">html-inbox publish ./report.html \
+  --title "Slow query audit" \
+  --type report</code>
+                      <button
+                        type="button"
+                        class="copy-button"
+                        hidden
+                        data-copy-target="publish-command"
+                        data-copy-status="publish-command-status"
+                      >
+                        Copy
+                      </button>
+                      <p role="status" class="copy-status" id="publish-command-status"></p>
+                    </div>
+                  </details>
+                </div>
+              </li>
+              <li class="story-step">
+                <div class="story-text">
+                  <h3>It lands in your library.</h3>
+                  <p>
+                    HTML Inbox keeps a copy of the file and gives you a link. The red outline marks the new
+                    report.
+                  </p>
+                  <p>
+                    Close the chat or delete the worktree. Your copy stays in the library, as long as the
+                    library lives outside that worktree.
+                  </p>
+                  <a data-example="chats" href="docs/saved-reviews.html">Try it across two chats →</a>
+                </div>
+              </li>
+              <li class="story-step">
+                <div class="story-text">
+                  <h3>Remember the orange chart?</h3>
+                  <p>
+                    <span class="pointer-tip">Move your pointer down a preview to skim the page.</span
+                    ><span class="touch-tip"
+                      >Look for the orange bars, then tap the preview to open the report.</span
+                    >
+                  </p>
+                  <a data-example="library" href="docs/viewer.html#library">Explore the library →</a>
+                </div>
+              </li>
+              <li class="story-step">
+                <div class="story-text">
+                  <h3>Open the exact report.</h3>
+                  <p>
+                    There’s the index your agent suggested. You can read the original review even if the code
+                    has changed since then.
+                  </p>
+                  <a href="#demo">Read it on your phone ↓</a>
+                </div>
+              </li>
+            </ol>
           </div>
-          <figure class="film">
+          <div class="story-stage" data-story-stage></div>
+        </div>
+        <template id="scene-template">
+          <div class="scene" aria-hidden="true">
+            <div class="scene-library" data-scene-library>
+              <div class="scene-bar"><strong>HTML Inbox</strong><span>Inbox</span></div>
+              <p class="scene-status">
+                <span data-scene-count></span><span class="new" data-scene-new>1 new</span>
+              </p>
+              <p class="scene-title" data-scene-title>
+                <strong>Slow query audit</strong><span class="new">New</span> Today, 09:12
+              </p>
+              <div class="scene-tile" data-scene-tile>
+                <img src="assets/samples/queue.webp" width="800" height="1000" alt="" />
+                <p class="scene-title"><strong>Support queue dashboard</strong>Today, 08:40</p>
+              </div>
+              <div class="scene-tile" data-scene-tile>
+                <img src="assets/samples/kitchen.webp" width="800" height="1000" alt="" />
+                <p class="scene-title"><strong>Kitchen quotes compared</strong>Yesterday, 19:05</p>
+              </div>
+              <div class="scene-tile" data-scene-tile>
+                <img src="assets/samples/migration.webp" width="800" height="1033" alt="" />
+                <p class="scene-title"><strong>Migration review</strong>Yesterday, 16:40</p>
+              </div>
+              <div class="scene-tile" data-scene-tile>
+                <img src="assets/samples/running.webp" width="800" height="1000" alt="" />
+                <p class="scene-title"><strong>Half marathon plan</strong>Monday, 21:14</p>
+              </div>
+              <div class="scene-tile" data-scene-tile>
+                <img src="assets/samples/lisbon.webp" width="800" height="1033" alt="" />
+                <p class="scene-title"><strong>Lisbon in four days</strong>Monday, 19:05</p>
+              </div>
+              <div class="scene-tile" data-scene-tile>
+                <img src="assets/samples/bundle.webp" width="800" height="1000" alt="" />
+                <p class="scene-title"><strong>Client bundle map</strong>Monday, 11:32</p>
+              </div>
+            </div>
+            <div class="scene-paper" data-scene-paper>
+              <div class="scene-crop">
+                <img src="assets/samples/slowquery.webp" width="800" height="1033" alt="" data-scene-image />
+              </div>
+              <svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path
+                  vector-effect="non-scaling-stroke"
+                  d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1"
+                />
+              </svg>
+            </div>
+            <div class="scene-reader-bar" data-scene-reader-bar>
+              <span>Back to inbox</span><strong>Slow query audit</strong>
+            </div>
+            <div class="scene-strip" data-scene-strip>
+              <img class="is-open" src="assets/samples/slowquery.webp" width="800" height="1033" alt="" />
+              <img src="assets/samples/queue.webp" width="800" height="1000" alt="" />
+              <img src="assets/samples/kitchen.webp" width="800" height="1000" alt="" />
+              <img src="assets/samples/migration.webp" width="800" height="1033" alt="" />
+              <img src="assets/samples/running.webp" width="800" height="1000" alt="" />
+            </div>
+            <pre
+              class="scene-terminal"
+              data-scene-terminal
+            ><span data-scene-typed></span><span class="scene-caret" data-scene-caret></span>
+<span data-scene-output>http://127.0.0.1:3217/documents/d41ef198</span></pre>
+            <svg class="scene-pointer" data-scene-pointer viewBox="0 0 24 24">
+              <path d="M5 2v17l4.6-4.2 2.9 6.7 3.1-1.4-2.9-6.5H19Z" />
+            </svg>
+          </div>
+        </template>
+      </section>
+      <section id="demo" tabindex="-1" class="wrapper pair remote">
+        <div class="read">
+          <h2>From my home server<br />to my phone.</h2>
+          <p>
+            I used Theo Browne’s T3 Code on my phone to run agents on my home server. I could ask for a
+            review, but I couldn’t open <code>review.html</code> on my phone.
+          </p>
+          <p>
+            The server’s <a href="docs/lan.html">LAN address</a> worked on my home Wi-Fi. Then I went for a
+            walk. Now I use <a href="docs/tailscale.html">Tailscale Serve</a> when I’m out.
+          </p>
+          <p class="caution">
+            <strong>Anyone who can reach the viewer can read and delete reports without signing in.</strong>
+            New inboxes start on localhost. LAN access uses plain HTTP.
+          </p>
+        </div>
+        <figure class="media" data-animation="phone">
+          <div class="surface">
+            <canvas
+              hidden
+              width="1500"
+              height="900"
+              role="img"
+              aria-label="A phone opens the same report from a home server via Tailscale Serve."
+            ></canvas>
+            <button class="motion" hidden aria-label="Pause animation">Ⅱ</button>
             <video
               controls
               playsinline
@@ -170,262 +433,139 @@
               <track kind="captions" src="assets/demo.vtt" srclang="en" label="English" />
               <a href="assets/demo.mp4">Download the silent demo</a>
             </video>
-            <figcaption id="remote-caption">
-              <details>
-                <summary><strong>Remote access and sync</strong> (30s) · Summary</summary>
-                <p>
-                  A simulated Codex session saves a migration report on the server.
-                  The developer skims the preview. A diagram shows a separate sync
-                  route for personal reports from a Mac to the server. With Tailscale
-                  Serve enabled, the developer opens the server’s report on a phone,
-                  then searches for “migration” on the Mac to reopen it.
-                </p>
-              </details>
-            </figcaption>
-          </figure>
-          <div class="access">
-            <p>
-              I started with <a href="docs/lan.html">LAN access</a> on my home Wi-Fi.
-              Then I set up <a href="docs/tailscale.html">Tailscale Serve</a> so I
-              could read a review while out for a walk.
-            </p>
-            <p>
-              New inboxes start local. Before you
-              <a href="docs/phone-reading.html">connect your phone</a>, limit access
-              to trusted readers. Anyone who can reach the live viewer can read
-              and delete reports across the inbox without a login.
-            </p>
-            <p>
-              I keep work and personal reports in <a href="docs/named-inboxes.html#work-personal">separate inboxes</a>
-              and <a href="docs/personal-sync.html">sync only my personal inbox</a>
-              from my Mac to the server. Sync needs its own setup on both machines.
-            </p>
           </div>
+          <figcaption id="remote-caption">
+            <button class="movie" hidden>
+              <span aria-hidden="true">▶</span> Watch remote access and sync (30s)
+            </button>
+            <details>
+              <summary>Video summary</summary>
+              <p>
+                A simulated Codex session saves a migration report on the server. The developer skims the
+                preview. A diagram shows a separate sync route for personal reports from a Mac to the server.
+                With Tailscale Serve enabled, the developer opens the server’s report on a phone, then
+                searches for “migration” on the Mac to reopen it.
+              </p>
+            </details>
+          </figcaption>
+        </figure>
+        <div class="sync">
+          <h3>Sync just one inbox</h3>
+          <p>
+            I <a href="docs/personal-sync.html">sync my personal inbox</a> to the server so I can close my
+            laptop. My <a href="docs/named-inboxes.html#work-personal">work inbox</a> stays on the Mac. Sync
+            needs setup on both machines.
+          </p>
         </div>
       </section>
-
-      <section class="examples" aria-label="Sample pages">
-        <p class="origin shell">
-          Thariq Shihipar’s <a href="https://x.com/trq212/status/2052809885763747935">The Unreasonable Effectiveness of HTML</a>
-          got me asking coding agents for HTML in the first place.
-          Here are a few examples of what you can save.
-        </p>
-        <div class="table" data-loupe-table>
-          <ul class="sheet">
-            <li><img loading="lazy" src="assets/samples/lisbon.webp" width="800" height="1033" alt="Trip plan for Lisbon" /></li>
-            <li><img loading="lazy" src="assets/samples/queue.webp" width="800" height="1000" alt="Support queue dashboard" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
-            <li><img loading="lazy" src="assets/samples/kitchen.webp" width="800" height="1000" alt="Kitchen quotes compared" /></li>
-            <li><img loading="lazy" src="assets/samples/running.webp" width="800" height="1000" alt="Half marathon training plan" /></li>
-            <li><img loading="lazy" src="assets/samples/sequence.webp" width="800" height="1000" alt="Checkout callback sequence" /></li>
-            <li data-loupe-rest><img loading="lazy" src="assets/samples/migration.webp" width="800" height="1033" alt="SvelteKit migration report" /></li>
-            <li><img loading="lazy" src="assets/samples/tokens.webp" width="800" height="1000" alt="Colour tokens" /></li>
-            <li><img loading="lazy" src="assets/samples/reliability.webp" width="800" height="1000" alt="Autumn reliability review" /></li>
-            <li><img loading="lazy" src="assets/samples/slowquery.webp" width="800" height="1033" alt="Slow query audit" /><svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg></li>
-            <li><img loading="lazy" src="assets/samples/bundle.webp" width="800" height="1000" alt="Client bundle map" /></li>
-            <li><img loading="lazy" src="assets/samples/phone.webp" width="800" height="1000" alt="QR code for the docs" /></li>
-            <li><img loading="lazy" src="assets/samples/triage.webp" width="800" height="1000" alt="Pull request triage" /></li>
-            <li><img loading="lazy" src="assets/samples/notes.webp" width="800" height="1000" alt="Rollout notes" /></li>
-          </ul>
-          <div class="loupe" data-loupe aria-hidden="true" hidden></div>
-        </div>
-      </section>
-
-      <section class="story" aria-labelledby="story-title">
-        <div class="shell">
-          <div class="story-grid">
-            <h2 id="story-title">Follow one report from the terminal to the page</h2>
-            <ol class="story-steps">
-              <li class="story-step" id="install">
-                <div class="story-text">
-                  <h3>Your agent publishes it</h3>
-                  <p>
-                    Install the CLI, or let the skill find it. Then you or your
-                    agent hand it a finished HTML file.
-                  </p>
-                  <div class="command">
-                    <code id="install-command">npm install --global html-inbox</code>
-                    <button class="copy-button" type="button" data-copy-target="install-command" data-copy-status="install-status" hidden>Copy</button>
-                  </div>
-                  <p class="copy-status" id="install-status" aria-live="polite"></p>
-                  <div class="command">
-                    <pre><code id="publish-command">html-inbox publish ./report.html \
-  --title "Migration report" \
-  --type report</code></pre>
-                    <button class="copy-button" type="button" data-copy-target="publish-command" data-copy-status="publish-status" hidden>Copy</button>
-                  </div>
-                  <p class="copy-status" id="publish-status" aria-live="polite"></p>
-                  <p class="fine">
-                    The CLI needs Node.js 20 or newer. The skill installer needs
-                    Node.js 22.20.0 or newer. Both need npm.
-                    <a href="docs/agent-setup.html">Set up your agent</a>
-                  </p>
-                </div>
-              </li>
-              <li class="story-step">
-                <div class="story-text">
-                  <h3>It lands in your library</h3>
-                  <p>
-                    HTML Inbox checks the file, stores the original bytes and
-                    prints a link. The page goes to the front, marked in red
-                    until you have looked at it.
-                  </p>
-                  <p>
-                    Reports with the same title stack behind the newest one.
-                  </p>
-                  <a href="docs/index.html">Publish your first document</a>
-                </div>
-              </li>
-              <li class="story-step">
-                <div class="story-text">
-                  <h3>You skim it without opening it</h3>
-                  <p>
-                    Move down a page and it scrolls under your pointer. Pages you
-                    half remember are easier to spot than titles.
-                  </p>
-                  <p>
-                    When you would rather read titles, slide the previews down to
-                    a plain list.
-                  </p>
-                  <a href="docs/viewer.html#library">How the library works</a>
-                </div>
-              </li>
-              <li class="story-step">
-                <div class="story-text">
-                  <h3>You open it and read</h3>
-                  <p>
-                    One click and the page fills the window. The strip below it
-                    takes you to the documents on either side, so you can read
-                    through a morning of reports without going back.
-                  </p>
-                  <a href="docs/viewer.html">How the reader works</a>
-                </div>
-              </li>
-            </ol>
-            <div class="story-stage" data-story-stage></div>
-          </div>
-        </div>
-        <template id="scene-template">
-          <div class="scene" aria-hidden="true">
-            <div class="scene-library" data-scene-library>
-              <div class="scene-bar"><strong>HTML Inbox</strong><span>Inbox</span></div>
-              <p class="scene-status"><span data-scene-count></span><span class="new" data-scene-new>1 new</span></p>
-              <p class="scene-title" data-scene-title><strong>Migration report</strong><span class="new">New</span> Today, 09:12</p>
-              <div class="scene-tile" data-scene-tile><img src="assets/samples/queue.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Support queue dashboard</strong>Today, 08:40</p></div>
-              <div class="scene-tile" data-scene-tile><img src="assets/samples/kitchen.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Kitchen quotes compared</strong>Yesterday, 19:05</p></div>
-              <div class="scene-tile" data-scene-tile><img src="assets/samples/slowquery.webp" width="800" height="1033" alt="" /><p class="scene-title"><strong>Slow query audit</strong>Yesterday, 16:40</p></div>
-              <div class="scene-tile" data-scene-tile><img src="assets/samples/running.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Half marathon plan</strong>Monday, 21:14</p></div>
-              <div class="scene-tile" data-scene-tile><img src="assets/samples/lisbon.webp" width="800" height="1033" alt="" /><p class="scene-title"><strong>Lisbon in four days</strong>Monday, 19:05</p></div>
-              <div class="scene-tile" data-scene-tile><img src="assets/samples/bundle.webp" width="800" height="1000" alt="" /><p class="scene-title"><strong>Client bundle map</strong>Monday, 11:32</p></div>
-            </div>
-            <div class="scene-paper" data-scene-paper>
-              <div class="scene-crop"><img src="assets/samples/report-tall.webp" width="1400" height="1953" alt="" data-scene-image /></div>
-              <svg class="pencil" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M7 5C30 1 70 4 96 3C98 28 96 70 98 97C70 99 32 96 3 98C1 70 4 30 2 4C20 1 40 3 52 1" /></svg>
-            </div>
-            <div class="scene-reader-bar" data-scene-reader-bar><span>Back to inbox</span><strong>Migration report</strong></div>
-            <div class="scene-strip" data-scene-strip>
-              <img class="is-open" src="assets/samples/report-tall.webp" width="1400" height="1953" alt="" />
-              <img src="assets/samples/queue.webp" width="800" height="1000" alt="" />
-              <img src="assets/samples/kitchen.webp" width="800" height="1000" alt="" />
-              <img src="assets/samples/slowquery.webp" width="800" height="1033" alt="" />
-              <img src="assets/samples/running.webp" width="800" height="1000" alt="" />
-            </div>
-            <pre class="scene-terminal" data-scene-terminal><span data-scene-typed></span><span class="scene-caret" data-scene-caret></span>
-<span data-scene-output>http://127.0.0.1:3217/documents/d41ef198</span></pre>
-            <svg class="scene-pointer" data-scene-pointer viewBox="0 0 24 24"><path d="M5 2v17l4.6-4.2 2.9 6.7 3.1-1.4-2.9-6.5H19Z" /></svg>
-          </div>
-        </template>
-      </section>
-
-      <section class="who shell" aria-labelledby="who-title">
-        <h2 id="who-title">Where will you read your reports?</h2>
-        <div class="who-grid">
-          <fieldset class="who-options">
-            <legend>Where the library opens</legend>
-            <div class="who-option">
-              <input type="radio" name="reach" id="reach-machine" value="machine" checked />
-              <label for="reach-machine">This machine</label>
-              <p>A new inbox opens only on this computer. Existing inboxes reuse saved settings. <a href="docs/viewer.html">Run the viewer</a></p>
-              <code>html-inbox viewer --loopback</code>
-            </div>
-            <div class="who-option">
-              <input type="radio" name="reach" id="reach-network" value="network" />
-              <label for="reach-network">Your network</label>
-              <p>Plain HTTP. The first LAN start listens on all IPv4 interfaces by default. <a href="docs/lan.html">Open it on your LAN</a></p>
-              <code>html-inbox viewer --lan</code>
-            </div>
-            <div class="who-option">
-              <input type="radio" name="reach" id="reach-tailnet" value="tailnet" />
-              <label for="reach-tailnet">Your tailnet (Tailscale)</label>
-              <p>Open the HTTPS link on devices your tailnet policy allows. <a href="docs/tailscale.html">Set up Tailscale Serve</a></p>
-              <code>html-inbox viewer --tailscale</code>
-            </div>
-          </fieldset>
-          <div class="devices" aria-hidden="true">
-            <svg class="wires" viewBox="0 0 160 110" preserveAspectRatio="none">
-              <path class="wire wire-desktop" pathLength="1" d="M37 64C37 32 56 22 90 22" />
-              <path class="wire wire-phone" pathLength="1" d="M66 78C92 92 104 76 128 76" />
-            </svg>
-            <div class="device laptop"><div class="screen"><img src="assets/samples/migration.webp" width="800" height="1033" alt="" /></div><span>This computer</span></div>
-            <div class="device desktop"><div class="screen"><img src="assets/samples/migration.webp" width="800" height="1033" alt="" /></div><span>A computer on your network</span></div>
-            <div class="device phone"><div class="screen"><img src="assets/samples/migration.webp" width="800" height="1033" alt="" /></div><span>Your phone, anywhere</span></div>
-          </div>
-        </div>
-        <p>
-          Stop the viewer before switching modes. It remembers the last mode.
-          Use <code>html-inbox viewer --loopback</code> to return to local access.
-          Anyone who can open the live library can also
-          <a href="docs/security-storage.html">delete reports</a>. To
-          show a page to someone else, <a href="docs/remote.html">export a
-          read-only snapshot</a>. To keep links working after a restart,
-          <a href="docs/boot-services.html">start the viewer at boot</a>. Work and
-          personal pages can live in <a href="docs/named-inboxes.html">separate
-          inboxes</a>.
-        </p>
-      </section>
-
-      <section class="safe-section shell" aria-labelledby="safe-title">
-        <div class="safe" data-frame>
-          <h2 id="safe-title">A page stays inside its frame.</h2>
+      <section class="bottom">
+        <div class="wrapper closing">
           <div>
-            <p>
-              Every document runs in a sandbox. It cannot read the rest of your
-              library or submit a form, and its scripts cannot fetch data. The
-              small previews in the library do not run document scripts at all.
-            </p>
-            <p>
-              HTML Inbox does not clean the stored file, so take the usual care if
-              you open it elsewhere.
-              <a href="docs/security-storage.html">Read the security guide</a>
-            </p>
+            <h2>Save your first report.</h2>
+            <p>Free, open source and MIT licensed.</p>
           </div>
-          <div class="escape" data-escape hidden>
-            <p id="escape-title">Let this page try to get out</p>
-            <div class="escape-buttons" role="group" aria-labelledby="escape-title">
-              <button type="button" data-attempt="read">Read your library</button>
-              <button type="button" data-attempt="submit">Submit a form</button>
-              <button type="button" data-attempt="fetch">Fetch data</button>
-            </div>
-            <p class="escape-result" data-escape-result aria-live="polite"></p>
-          </div>
-          <div class="arena" data-arena aria-hidden="true">
-            <img src="assets/samples/queue.webp" width="800" height="1000" alt="" />
+          <div>
+            <a href="#install" class="primary">Install HTML Inbox ↑</a
+            ><a href="docs/index.html">Read the docs</a>
           </div>
         </div>
       </section>
     </main>
-
     <footer class="site-footer">
-      <div class="footer-inner shell">
-        <p>HTML Inbox is free, open source and MIT licensed.</p>
-        <p><a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md">Runtime and release policy</a></p>
-        <nav aria-label="Footer">
-          <a href="docs/index.html">Documentation</a>
-          <a href="llms.txt">Agent guide</a>
-          <a href="sitemap.xml">XML sitemap</a>
-          <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
-          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
-        </nav>
+      <div class="wrapper end">
+        <div>
+          <strong>HTML Inbox</strong>
+          <p>
+            Inspired by Thariq Shihipar’s
+            <a href="https://x.com/trq212/status/2052809885763747935"
+              >The Unreasonable Effectiveness of HTML</a
+            >.
+          </p>
+        </div>
+        <div>
+          <p>The viewer sandboxes reports. Treat the original HTML as untrusted.</p>
+          <nav aria-label="Useful links">
+            <a href="docs/security-storage.html">Security</a><a href="docs/phone-reading.html">Phone setup</a
+            ><a href="sitemap.xml">XML sitemap</a
+            ><a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/release-policy.md"
+              >Release policy</a
+            ><a href="llms.txt">Agent guide</a><a href="https://www.npmjs.com/package/html-inbox">npm</a
+            ><a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
+          </nav>
+        </div>
       </div>
     </footer>
+    <dialog id="chats" aria-labelledby="chats-title">
+      <header>
+        <h2 id="chats-title">Try it across two chats</h2>
+        <form method="dialog"><button aria-label="Close">Close ×</button></form>
+      </header>
+      <div class="dialog-content">
+        <p>
+          Use a project with SQL and an agent with the <a href="docs/agent-setup.html">HTML Inbox skill</a>.
+          Keep both chats on the same inbox.
+        </p>
+        <h3>1. Save the review</h3>
+        <div class="prompt">
+          <!-- prettier-ignore -->
+          <p id="first-chat">Find a slow SQL query in this project. Save the findings and a suggested fix as a standalone HTML report titled “Slow query audit” in HTML Inbox. Give me the link and document ID.</p>
+          <button
+            type="button"
+            class="copy-button"
+            hidden
+            data-copy-target="first-chat"
+            data-copy-status="first-chat-status"
+          >
+            Copy first prompt
+          </button>
+          <p role="status" class="copy-status" id="first-chat-status"></p>
+        </div>
+        <h3>2. Open a fresh chat</h3>
+        <div class="prompt">
+          <!-- prettier-ignore -->
+          <p id="second-chat">Find “Slow query audit” in HTML Inbox. Open the saved report and give me its document ID. If several match, show me the options. Don’t run the review again.</p>
+          <button
+            type="button"
+            class="copy-button"
+            hidden
+            data-copy-target="second-chat"
+            data-copy-status="second-chat-status"
+          >
+            Copy second prompt
+          </button>
+          <p role="status" class="copy-status" id="second-chat-status"></p>
+        </div>
+        <p><strong>Compare the IDs.</strong> If they match, you’ve reopened the same copy.</p>
+        <a href="docs/saved-reviews.html">Full guide to saved reviews</a>
+      </div>
+    </dialog>
+    <dialog id="library" aria-labelledby="library-title">
+      <header>
+        <h2 id="library-title">Sample library</h2>
+        <form method="dialog"><button aria-label="Close">Close ×</button></form>
+      </header>
+      <div class="dialog-content">
+        <div id="results">
+          <label for="search">Search the sample reports</label>
+          <div class="filter">
+            <input type="search" id="search" placeholder="Try “query”" autocomplete="off" autofocus /><button
+              id="clear-search"
+              hidden
+            >
+              Clear
+            </button>
+          </div>
+          <p role="status" id="match-count"></p>
+          <div class="samples"></div>
+          <a href="docs/viewer.html#library">How the library works</a>
+        </div>
+        <div id="reader" hidden>
+          <button id="back">← Back to results</button>
+          <h3></h3>
+          <img src="assets/samples/slowquery.webp" alt="" />
+          <p></p>
+        </div>
+      </div>
+    </dialog>
   </body>
 </html>
