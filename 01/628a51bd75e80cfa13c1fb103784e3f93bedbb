@@ -1,0 +1,19 @@
+.github/workflows/verify.yml
+  s_eb45c7030bc719::t_4885ba16d6d8fd 226-229
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "01628a51bd75e80cfa13c1fb103784e3f93bedbb",
+  "prompts": {},
+  "sessions": {
+    "s_eb45c7030bc719": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b247-17d8-7f83-851a-517cf9652bde",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "deveshsangwan <dev.sangwan2001@gmail.com>"
+    }
+  }
+}
