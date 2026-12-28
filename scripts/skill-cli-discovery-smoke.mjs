@@ -99,7 +99,14 @@ for (const client of ["codex", "claude"]) {
       }
 
       run(client === "claude" ? "uninstall" : "remove", id);
+      const remaining = JSON.parse(run("list", "--json"));
+      const ids = client === "codex" ? remaining.installed.map(entry => entry.pluginId) : remaining.map(entry => entry.id);
+      assert.ok(!ids.includes(id), `${id} still installed`);
+
       run("marketplace", "remove", "html-inbox-local");
+      const sources = JSON.parse(run("marketplace", "list", "--json"));
+      const marketplaces = client === "codex" ? sources.marketplaces : sources;
+      assert.ok(!marketplaces.some(entry => entry.name === "html-inbox-local"), "Local marketplace still registered");
     });
   }
 }

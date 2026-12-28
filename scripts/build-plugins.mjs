@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -108,10 +108,21 @@ export async function buildPlugins(destination) {
   const tracked = git("ls-tree", "-r", "-z", "--name-only", commit, "--", "skills").toString().split("\0");
   const files = selectSkillFiles(tracked, read);
   const icon = await renderIcon(read("site/assets/favicon.svg"));
-  const iconPath = "./assets/icon.png";
 
-  // Require a fresh directory so old hooks or configuration cannot join the package.
+  // Keep the exclusive create outside the cleanup path. An existing folder belongs to the caller.
   mkdirSync(destination);
+
+  try {
+    writeMarketplace(destination, { version, read, files, icon });
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+
+    throw error;
+  }
+}
+
+function writeMarketplace(destination, { version, read, files, icon }) {
+  const iconPath = "./assets/icon.png";
 
   for (const { name, description } of plugins) {
     const directory = path.join(destination, "plugins", name);
