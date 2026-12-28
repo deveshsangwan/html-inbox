@@ -1,36 +1,21 @@
 // Opt-in loader check with already-installed clients. No user messages or model turns.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { buildPlugins } from "./build-plugins.mjs";
 import { spawnDiscoveryClient } from "./skill-cli-fixtures.mjs";
 
 for (const client of ["codex", "claude"]) {
   test(`${client} discovers both HTML Inbox skills`, async (t) => {
-    const home = await mkdtemp(path.join(await realpath(tmpdir()), "html-inbox-discovery-"));
-    t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
-
-    const cwd = path.join(home, "project");
-    const temp = path.join(home, "tmp");
-    const root = path.join(home, client === "codex" ? ".agents" : ".claude", "skills");
-    await mkdir(cwd);
-    await mkdir(temp);
+    const { cwd, env } = await createClientHome(t);
+    const root = path.join(env.HOME, client === "codex" ? ".agents" : ".claude", "skills");
     await cp(new URL("../skills/", import.meta.url), root, { recursive: true });
 
-    const env = {
-      PATH: process.env.PATH,
-      HOME: home, USERPROFILE: home, TMPDIR: temp, TMP: temp, TEMP: temp,
-      CODEX_HOME: path.join(home, ".codex"),
-      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1",
-      HTTP_PROXY: "http://127.0.0.1:1", HTTPS_PROXY: "http://127.0.0.1:1",
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-    };
-
-    await mkdir(env.CODEX_HOME);
     const skills = await discover(client, { cwd, env });
 
     for (const name of ["html-inbox", "html-inbox-remote"]) {
@@ -55,6 +40,97 @@ for (const client of ["codex", "claude"]) {
       }
     }
   });
+
+  for (const name of ["html-inbox", "html-inbox-remote"]) {
+    test(`${client} installs and discovers only the selected ${name} plugin`, async t => {
+      const { cwd, env } = await createClientHome(t);
+      const root = path.join(cwd, "local");
+      buildPlugins(root);
+
+      const id = name + "@html-inbox-local";
+
+      function run(...args) {
+        const options = { cwd, env, encoding: "utf8", timeout: 20_000 };
+
+        if (process.platform !== "win32") {
+          return execFileSync(client, ["plugin", ...args], options);
+        }
+
+        // Only fixed test values enter cmd to support npm's Windows shims.
+        const cmd = path.join(env.SystemRoot, "System32", "cmd.exe");
+        const command = [client, "plugin", ...args].join(" ");
+
+        return execFileSync(cmd, ["/d", "/v:off", "/c", command], { ...options, windowsVerbatimArguments: true });
+      }
+
+      if (client === "claude") {
+        run("validate", "--strict", "./local");
+        run("validate", "--strict", "./local/plugins/" + name);
+      }
+
+      run("marketplace", "add", "./local");
+      run(client === "claude" ? "install" : "add", id);
+
+      const skills = await discover(client, { cwd, env });
+      const selected = skills.filter(skill => skill.name.startsWith("html-inbox"));
+      assert.deepEqual(selected.map(skill => skill.name), [name + ":" + name]);
+
+      const [skill] = selected;
+      const source = await readFile(path.join(root, "plugins", name, "skills", name, "SKILL.md"), "utf8");
+      const description = /^description: (.+)$/m.exec(source)[1];
+      assert.ok(skill.description.includes(description));
+
+      if (client === "codex") {
+        const { installed } = JSON.parse(run("list", "--marketplace", "html-inbox-local", "--json"));
+        assert.deepEqual(installed.map(plugin => plugin.pluginId), [id]);
+        assert.equal(installed[0].enabled, true);
+        assert.equal(skill.pluginId, id);
+        assert.equal(skill.enabled, true);
+        assert.equal(await readFile(skill.path, "utf8"), source);
+      } else {
+        const plugin = JSON.parse(run("list", "--json")).find(entry => entry.id === id);
+        assert.equal(plugin.enabled, true);
+        assert.equal(await readFile(path.join(plugin.installPath, "skills", name, "SKILL.md"), "utf8"), source);
+
+        const inventory = run("details", id);
+        for (const component of ["Agents", "Hooks", "MCP servers", "LSP servers"]) {
+          assert.ok(inventory.includes(component + " (0)"), inventory);
+        }
+      }
+
+      run(client === "claude" ? "uninstall" : "remove", id);
+      run("marketplace", "remove", "html-inbox-local");
+    });
+  }
+}
+
+async function createClientHome(t) {
+  const home = await mkdtemp(path.join(await realpath(tmpdir()), "html-inbox-discovery-"));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
+
+  const cwd = path.join(home, "project");
+  const temp = path.join(home, "tmp");
+  await mkdir(cwd);
+  await mkdir(temp);
+
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home, USERPROFILE: home, TMPDIR: temp, TMP: temp, TEMP: temp,
+    CODEX_HOME: path.join(home, ".codex"),
+    CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1",
+    HTTP_PROXY: "http://127.0.0.1:1", HTTPS_PROXY: "http://127.0.0.1:1",
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+  };
+
+  if (process.platform === "win32") {
+    env.SystemRoot = process.env.SystemRoot;
+    env.PATHEXT = ".COM;.EXE;.BAT;.CMD";
+  }
+
+  await mkdir(env.CODEX_HOME);
+
+  return { cwd, env };
 }
 
 async function discover(client, options) {

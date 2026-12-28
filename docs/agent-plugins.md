@@ -47,13 +47,21 @@ look for `html-inbox:html-inbox` in the skills list.
 
 ## Optional plugin and updates
 
-For snapshots, repeat the install and verification steps with
-`html-inbox-remote@html-inbox-local`. Its skill is
-`html-inbox-remote:html-inbox-remote`. Both clients install for your user.
+For snapshots, use the command for your client after adding its marketplace.
+Both clients install for your user. Verify as above, looking for the skill
+`html-inbox-remote:html-inbox-remote`.
 
-To remove, run the matching commands below for installed plugins, then
-remove the marketplace once per client. To refresh, remove the old local
-registration, move the generated folder aside, rebuild and reinstall.
+```sh
+claude plugin install html-inbox-remote@html-inbox-local
+claude plugin details html-inbox-remote@html-inbox-local
+
+codex plugin add html-inbox-remote@html-inbox-local
+```
+
+Uninstall each plugin you added (substitute `html-inbox-remote` for
+`html-inbox` before the `@` for snapshots), then remove the marketplace.
+To refresh after removal, move the generated folder aside, rebuild and
+reinstall.
 
 ```sh
 claude plugin uninstall html-inbox@html-inbox-local

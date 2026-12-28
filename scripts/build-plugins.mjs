@@ -14,18 +14,34 @@ const reportFiles = [
   "references/library-selection.md",
 ];
 const plugins = [
-  { name: "html-inbox", description: "Save, find and reopen HTML reports in local inboxes." },
-  { name: "html-inbox-remote", description: "Manage read-only HTML Inbox snapshots on Cloudflare Pages." },
+  {
+    name: "html-inbox",
+    description: "Save, find and reopen HTML reports in local inboxes.",
+    files: [...sharedFiles, ...reportFiles],
+  },
+  {
+    name: "html-inbox-remote",
+    description: "Manage read-only HTML Inbox snapshots on Cloudflare Pages.",
+    files: sharedFiles,
+  },
 ];
 
 function git(...args) {
   return execFileSync("git", args, { cwd: root });
 }
 
-function writeJson(directory, file, value) {
+function writeFile(directory, file, value) {
   const target = path.join(directory, file);
   mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, JSON.stringify(value, null, 2) + "\n");
+  writeFileSync(target, value);
+}
+
+function writeJson(directory, file, value) {
+  writeFile(directory, file, JSON.stringify(value, null, 2) + "\n");
+}
+
+function copyBlob(commit, directory, source, destination = source) {
+  writeFile(directory, destination, git("cat-file", "blob", commit + ":" + source));
 }
 
 export function buildPlugins(destination) {
@@ -36,7 +52,7 @@ export function buildPlugins(destination) {
   // Require a fresh directory so old hooks or configuration cannot join the package.
   mkdirSync(destination);
 
-  for (const { name, description } of plugins) {
+  for (const { name, description, files } of plugins) {
     const directory = path.join(destination, "plugins", name);
     const manifest = { name, description, version, author, license: "MIT" };
     writeJson(directory, ".claude-plugin/plugin.json", manifest);
@@ -47,11 +63,11 @@ export function buildPlugins(destination) {
     });
 
     // Keep unrelated checkout files and new, unreviewed skill assets out of both caches.
-    const files = name === "html-inbox" ? [...sharedFiles, ...reportFiles] : sharedFiles;
-    for (const file of ["LICENSE", "docs/agent-plugins.md", ...files.map(file => `skills/${name}/${file}`)]) {
-      const target = path.join(directory, file === "docs/agent-plugins.md" ? "README.md" : file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, git("cat-file", "blob", commit + ":" + file));
+    copyBlob(commit, directory, "LICENSE");
+    copyBlob(commit, directory, "docs/agent-plugins.md", "README.md");
+
+    for (const file of files) {
+      copyBlob(commit, directory, `skills/${name}/${file}`);
     }
   }
 
@@ -59,7 +75,7 @@ export function buildPlugins(destination) {
     name: marketplace,
     owner: author,
     metadata: { description: "Local HTML Inbox skills and optional Cloudflare snapshots." },
-    plugins: plugins.map(plugin => ({ ...plugin, source: "./plugins/" + plugin.name })),
+    plugins: plugins.map(({ name, description }) => ({ name, description, source: "./plugins/" + name })),
   });
   writeJson(destination, ".agents/plugins/marketplace.json", {
     name: marketplace,
