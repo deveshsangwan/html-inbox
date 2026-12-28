@@ -158,7 +158,7 @@ test("every escape attempt stops inside the frame and says so", { timeout: 30_00
 });
 
 test("agent installers match the README and copy complete shell commands", { timeout: 30_000 }, async (t) => {
-  const readme = await readFile("README.md", "utf8");
+  const readme = (await readFile("README.md", "utf8")).replaceAll("\r\n", "\n");
   const commands = {
     skill: "npx skills add deveshsangwan/html-inbox --skill html-inbox -g",
     claude: "claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory",
