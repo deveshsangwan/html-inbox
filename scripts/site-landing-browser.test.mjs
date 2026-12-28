@@ -136,6 +136,36 @@ test("short windows stack the four scenes, and the new report appears even when 
   assert.deepEqual(errors, []);
 });
 
+test("replay draws new frames when the viewport is shorter than the illustration", async (t) => {
+  const { page, errors } = await openLanding(t, {
+    viewport: { width: 800, height: 240 },
+    reducedMotion: "reduce",
+  });
+  const canvas = page.locator(".hero canvas");
+  await canvas.waitFor({ state: "visible" });
+
+  // Cross 50% visibility first, then fill the window without ever reaching 72%.
+  await canvas.evaluate(async (element) => {
+    const top = element.getBoundingClientRect().top + scrollY;
+    scrollTo(0, top - 52);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    element.scrollIntoView({ block: "end" });
+  });
+
+  await canvas.evaluate((element) => {
+    const context = element.getContext("2d");
+    const drawImage = context.drawImage.bind(context);
+    context.drawImage = (...args) => {
+      drawImage(...args);
+      element.dataset.replayed = "true";
+      context.drawImage = drawImage;
+    };
+  });
+  await page.locator(".hero .motion").click();
+  await page.locator(".hero canvas[data-replayed]").waitFor({ timeout: 5_000 });
+  assert.deepEqual(errors, []);
+});
+
 test("both examples work with keyboard input and return to the same step", { timeout: 30000 }, async (t) => {
   for (const width of [1440, 390]) {
     const { page, errors } = await openLanding(t, { viewport: { width, height: 844 } });

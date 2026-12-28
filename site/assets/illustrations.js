@@ -357,15 +357,20 @@ function enhanceFilm(figure, images) {
   const visibility = new IntersectionObserver(
     (entries) => {
       const entry = entries.at(-1);
-      visible = entry.intersectionRatio >= 0.72 || entry.intersectionRect.height >= innerHeight * 0.8;
+      const isVisible = entry.intersectionRatio >= 0.72 || entry.intersectionRect.height >= innerHeight * 0.8;
 
       if (!entry.isIntersecting) {
         video.pause();
       }
 
-      update();
+      if (visible !== isVisible) {
+        visible = isVisible;
+        update();
+      }
     },
-    { threshold: [0, 0.25, 0.5, 0.72, 1] },
+    // Short windows can fill up between 50% and 72% of the artwork. Include
+    // intermediate crossings as well as the normal 72% trigger (18/25).
+    { threshold: Array.from({ length: 26 }, (_, index) => index / 25) },
   );
 
   reduced.addEventListener("change", () => {
