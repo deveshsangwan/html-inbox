@@ -1,70 +1,30 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { test } from "node:test";
-import { buildPlugins } from "./build-plugins.mjs";
+import { selectSkillFiles } from "./build-plugins.mjs";
 
-const names = ["html-inbox", "html-inbox-remote"];
+const git = (...args) => execFileSync("git", args, { cwd: new URL("../", import.meta.url), encoding: "utf8" });
+const tracked = git("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "skills").split("\0").filter(Boolean);
+const guide = "skills/html-inbox/references/managed-sync.md";
+const helper = "skills/html-inbox-remote/scripts/remote.cjs";
+const original = tracked.filter(file => file !== guide && file !== helper);
 
-function readJson(directory, file) {
-  return JSON.parse(readFileSync(path.join(directory, file), "utf8"));
-}
+test("every committed skill resource is explicitly packaged", () => {
+  const files = selectSkillFiles(tracked, file => git("cat-file", "blob", "HEAD:" + file));
+  assert.deepEqual(files.sort(), tracked.toSorted());
+});
 
-test("local marketplaces offer independent, skills-only plugins from the committed sources", t => {
-  const home = mkdtempSync(path.join(tmpdir(), "html-inbox-plugins-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+test("include the managed sync guide and remote helper together or neither", () => {
+  const read = () => "";
+  const pair = [...original, guide, helper];
 
-  const root = path.join(home, "local marketplace");
-  buildPlugins(root);
-  assert.throws(() => buildPlugins(root), { code: "EEXIST" });
+  assert.deepEqual(selectSkillFiles(original, read).sort(), original.toSorted());
+  assert.deepEqual(selectSkillFiles([...pair, "skills/html-inbox/.env"], read).sort(), pair.toSorted());
+  assert.throws(() => selectSkillFiles([...original, guide], read), /Missing plugin resource: .*remote.cjs/);
+  assert.throws(() => selectSkillFiles([...original, helper], read), /Missing plugin resource: .*managed-sync.md/);
+});
 
-  const claude = readJson(root, ".claude-plugin/marketplace.json");
-  const codex = readJson(root, ".agents/plugins/marketplace.json");
-  assert.equal(claude.name, "html-inbox-local");
-  assert.equal(codex.name, claude.name);
-  assert.deepEqual(claude.plugins.map(entry => entry.name), names);
-  assert.deepEqual(codex.plugins.map(entry => entry.name), names);
-  assert.deepEqual(readdirSync(path.join(root, "plugins")).sort(), names);
-
-  for (const [index, name] of names.entries()) {
-    const source = "./plugins/" + name;
-    const directory = path.join(root, source);
-    const manifest = readJson(directory, ".claude-plugin/plugin.json");
-    assert.equal(manifest.name, name);
-    assert.match(manifest.version, /^0\.0\.0-local\.g[a-f0-9]{12}$/);
-    assert.deepEqual(Object.keys(manifest).sort(), ["author", "description", "license", "name", "version"]);
-    assert.deepEqual(readJson(directory, "plugin.json"), {
-      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-      ...manifest,
-      extensions: { "com.openai": { requires_local_executor: true } },
-    });
-
-    assert.deepEqual(claude.plugins[index], { name, source, description: manifest.description });
-    assert.deepEqual(codex.plugins[index], {
-      name,
-      source: { source: "local", path: source },
-      policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
-      category: "Productivity",
-    });
-
-    const git = (...args) => execFileSync("git", args, { cwd: new URL("../", import.meta.url) });
-    const files = git("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "skills/" + name)
-      .toString().split("\0").filter(Boolean);
-    const entries = readdirSync(directory, { recursive: true, withFileTypes: true });
-    const packaged = entries.filter(entry => !entry.isDirectory()).map(entry => {
-      assert.ok(entry.isFile(), entry.name);
-
-      return path.relative(directory, path.join(entry.parentPath, entry.name)).split(path.sep).join("/");
-    });
-    assert.deepEqual(packaged.sort(), [".claude-plugin/plugin.json", "plugin.json", "LICENSE", "README.md", ...files].sort());
-
-    for (const file of files) {
-      assert.deepEqual(readFileSync(path.join(directory, file)), git("cat-file", "blob", "HEAD:" + file), file);
-    }
-
-    const skill = readFileSync(path.join(directory, "skills", name, "SKILL.md"), "utf8");
-    assert.match(skill, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n`));
-  }
+test("reject missing local references even when both optional resources are absent", () => {
+  const read = file => file === "skills/html-inbox/SKILL.md" ? "[guide](./references/managed-sync.md)" : "";
+  assert.throws(() => selectSkillFiles(original, read), /unpackaged resource: .*managed-sync.md/);
 });

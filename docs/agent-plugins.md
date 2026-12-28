@@ -11,10 +11,14 @@ the selected inbox's saved network exposure before approving them.
 ## Build once
 
 From a trusted [HTML Inbox checkout](https://github.com/deveshsangwan/html-inbox)
-with Git and Node.js 20 or newer, run the following from the repository root.
-No dependency install is needed.
+with Git, Node.js 24 and pnpm, run these commands at the repository root.
+The first two prepare the existing Playwright dependency and its Chromium
+headless shell. Skip them if already installed. The build renders the site's
+SVG favicon offline into a 512 × 512 PNG shared by both plugin formats.
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm exec playwright install --only-shell chromium
 node scripts/build-plugins.mjs
 ```
 
@@ -73,11 +77,13 @@ codex plugin marketplace remove html-inbox-local
 
 ## Verification
 
-Run `node --test scripts/skill-cli-plugins.test.mjs` for packaging checks.
-With the CLIs on PATH, run the optional discovery checks in temporary homes.
-They send no model prompt.
+Check the file list, packaged resources and icons, then run the optional
+discovery tests with both CLIs on PATH. These run Claude's strict directory
+validation and install and remove each plugin in temporary homes. They send
+no model prompt. Directory validation covers local checks only.
 
 ```sh
+node --test scripts/skill-cli-plugins.test.mjs scripts/agent-plugins-browser.test.mjs
 node --test scripts/skill-cli-discovery-smoke.mjs
 ```
 

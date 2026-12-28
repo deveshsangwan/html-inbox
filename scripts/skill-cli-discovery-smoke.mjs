@@ -45,7 +45,7 @@ for (const client of ["codex", "claude"]) {
     test(`${client} installs and discovers only the selected ${name} plugin`, async t => {
       const { cwd, env } = await createClientHome(t);
       const root = path.join(cwd, "local");
-      buildPlugins(root);
+      await buildPlugins(root);
 
       const id = name + "@html-inbox-local";
 
@@ -65,7 +65,7 @@ for (const client of ["codex", "claude"]) {
 
       if (client === "claude") {
         run("validate", "--strict", "./local");
-        run("validate", "--strict", "./local/plugins/" + name);
+        run("validate", "--strict", "--profile", "directory", "./local/plugins/" + name);
       }
 
       run("marketplace", "add", "./local");
