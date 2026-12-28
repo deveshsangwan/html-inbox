@@ -1,0 +1,19 @@
+{
+  "name": "html-inbox",
+  "description": "Save standalone HTML reports on macOS or Linux, find them by title, and reopen the same copy in another chat.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Devesh Sangwan"
+  },
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "homepage": "https://deveshsangwan.github.io/html-inbox/",
+  "repository": "https://github.com/deveshsangwan/html-inbox",
+  "keywords": [
+    "html",
+    "reports",
+    "coding-agents",
+    "local-library",
+    "worktrees"
+  ]
+}
