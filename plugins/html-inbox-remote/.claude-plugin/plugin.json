@@ -1,0 +1,18 @@
+{
+  "name": "html-inbox-remote",
+  "description": "Publish and manage read-only snapshots of an HTML Inbox library on Cloudflare Pages.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Devesh Sangwan"
+  },
+  "license": "MIT",
+  "icon": "./assets/icon.png",
+  "homepage": "https://deveshsangwan.github.io/html-inbox/",
+  "repository": "https://github.com/deveshsangwan/html-inbox",
+  "keywords": [
+    "html",
+    "reports",
+    "cloudflare-pages",
+    "snapshots"
+  ]
+}

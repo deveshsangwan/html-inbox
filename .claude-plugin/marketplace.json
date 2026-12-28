@@ -1,0 +1,21 @@
+{
+  "name": "html-inbox-plugins",
+  "owner": {
+    "name": "Devesh Sangwan"
+  },
+  "metadata": {
+    "description": "Local HTML Inbox skills and optional Cloudflare snapshots."
+  },
+  "plugins": [
+    {
+      "name": "html-inbox",
+      "description": "Save, find and reopen HTML reports in local inboxes.",
+      "source": "./plugins/html-inbox"
+    },
+    {
+      "name": "html-inbox-remote",
+      "description": "Manage read-only HTML Inbox snapshots on Cloudflare Pages.",
+      "source": "./plugins/html-inbox-remote"
+    }
+  ]
+}

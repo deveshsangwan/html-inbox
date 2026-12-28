@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Document title</title>
+  <style>
+    /* Theme wiring only. Choose the palette, type and layout for this document. */
+    :root {
+      color-scheme: light dark;
+      --ground: light-dark(#fff, #000);
+      --ink: light-dark(#000, #fff);
+      color: var(--ink);
+      background: var(--ground);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--ground); }
+  </style>
+  <script>
+    window.addEventListener("message", (event) => {
+      if (event.source !== window.parent) {
+        return;
+      }
+
+      const appearance = event.data;
+
+      if (
+        appearance === null || typeof appearance !== "object" ||
+        appearance.type !== "html-inbox:appearance" ||
+        (appearance.theme !== "light" && appearance.theme !== "dark")
+      ) {
+        return;
+      }
+
+      document.documentElement.style.colorScheme = appearance.theme;
+    });
+  </script>
+</head>
+<body>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "html-inbox",
+  "description": "Save standalone HTML reports in a local library, search by title and reopen the original file across coding sessions.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Devesh Sangwan"
+  },
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "displayName": "HTML Inbox",
+        "developerName": "Devesh Sangwan",
+        "category": "Productivity",
+        "websiteURL": "https://deveshsangwan.github.io/html-inbox/",
+        "supportURL": "https://github.com/deveshsangwan/html-inbox/issues",
+        "shortDescription": "Save and reopen HTML reports",
+        "longDescription": "Save a standalone HTML report from your coding session, then search for it by title and reopen the same copy later. The local viewer starts on localhost by default. Anyone who can reach it can read and delete reports. Keep styles and images inside the HTML file. Requires Node.js 20 or newer and the HTML Inbox CLI or npm.",
+        "defaultPrompt": [
+          "Save a review of my last three commits as a standalone HTML report called Release review.",
+          "Find my saved Release review and reopen it."
+        ]
+      }
+    }
+  },
+  "homepage": "https://deveshsangwan.github.io/html-inbox/",
+  "repository": "https://github.com/deveshsangwan/html-inbox",
+  "keywords": [
+    "html",
+    "reports",
+    "coding-agents",
+    "local-library",
+    "worktrees"
+  ]
+}

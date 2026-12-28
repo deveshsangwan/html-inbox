@@ -1,0 +1,29 @@
+{
+  "name": "html-inbox-plugins",
+  "plugins": [
+    {
+      "name": "html-inbox",
+      "source": {
+        "source": "local",
+        "path": "./plugins/html-inbox"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "html-inbox-remote",
+      "source": {
+        "source": "local",
+        "path": "./plugins/html-inbox-remote"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

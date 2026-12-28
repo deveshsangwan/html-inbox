@@ -1,0 +1,38 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "html-inbox-remote",
+  "description": "Publish and manage read-only snapshots of an HTML Inbox library on Cloudflare Pages.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Devesh Sangwan"
+  },
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "displayName": "HTML Inbox Remote",
+        "developerName": "Devesh Sangwan",
+        "category": "Productivity",
+        "websiteURL": "https://deveshsangwan.github.io/html-inbox/",
+        "supportURL": "https://github.com/deveshsangwan/html-inbox/issues",
+        "shortDescription": "Manage read-only snapshots",
+        "longDescription": "Check and manage read-only HTML Inbox snapshots on Cloudflare Pages. Publishing can upload every eligible original in a library. Anyone with the link can read the snapshot, and earlier deployment URLs can survive revocation. Requires Node.js 20 or newer, the HTML Inbox CLI or npm, and your own Cloudflare access.",
+        "defaultPrompt": [
+          "Check my snapshot status without showing any private links or making changes.",
+          "Explain which reports would be included in a snapshot. Do not publish it."
+        ]
+      }
+    }
+  },
+  "homepage": "https://deveshsangwan.github.io/html-inbox/",
+  "repository": "https://github.com/deveshsangwan/html-inbox",
+  "keywords": [
+    "html",
+    "reports",
+    "cloudflare-pages",
+    "snapshots"
+  ]
+}

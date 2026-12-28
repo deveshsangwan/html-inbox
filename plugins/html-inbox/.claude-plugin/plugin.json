@@ -1,0 +1,19 @@
+{
+  "name": "html-inbox",
+  "description": "Save standalone HTML reports in a local library, search by title and reopen the original file across coding sessions.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Devesh Sangwan"
+  },
+  "license": "MIT",
+  "icon": "./assets/icon.png",
+  "homepage": "https://deveshsangwan.github.io/html-inbox/",
+  "repository": "https://github.com/deveshsangwan/html-inbox",
+  "keywords": [
+    "html",
+    "reports",
+    "coding-agents",
+    "local-library",
+    "worktrees"
+  ]
+}
