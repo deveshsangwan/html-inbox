@@ -24,6 +24,8 @@ Verify each enrolled inbox UUID, peer, origin key, grant scope, direction, desti
 }
 ```
 
+Each credential file must contain a canonical, unpadded base64url token encoding 32 to 96 random bytes. Store the token alone in the private file. The mapping uses only its reference name.
+
 All shown fields are required. Set `listener` and `intendedTarget` to null when unconfigured. Empty reference objects are valid without routes/listening. References are opaque local names. Each configured active route must resolve its credential and trust references. A listener's TLS reference must resolve locally. No input field can enable a worker or set supervision evidence.
 
 Use this mapping shape with the approved origin grants:
@@ -39,7 +41,7 @@ Use this mapping shape with the approved origin grants:
     "peerUrl": "https://127.0.0.1:43210",
     "sourceInboxId": "<source-inbox-uuid>",
     "destinationInboxId": "<destination-inbox-uuid>",
-    "localInboxName": "source",
+    "localInboxName": "research",
     "readerAudience": "unknown",
     "allowedOrigins": [{"inboxId":"<origin-uuid>","historyEpoch":"<origin-epoch>","publicKey":"<Ed25519-public-PEM>","completeHistory":true,"redistribute":false}],
     "credentialRef": "paired",
