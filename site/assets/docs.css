@@ -104,6 +104,17 @@
   margin-top: 7px;
 }
 
+.tutorial-phone {
+  max-width: 390px;
+  margin: 24px auto;
+}
+
+.tutorial-phone figcaption {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 16px;
+}
+
 .docs-article :not(pre, .command) > code {
   padding: 1px 5px;
   background: var(--canvas);
