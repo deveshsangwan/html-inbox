@@ -42,7 +42,11 @@ async function openSite(t, id = testId) {
       external.push([url.href, request.headers().referer]);
       return route.fulfill({
         contentType: "application/javascript",
-        body: 'document.documentElement.id = "tag-loaded"',
+        // The real tag reads cookies during its opt-out check, before sending a view.
+        body: `
+          document.documentElement.dataset.cookies = document.cookie;
+          document.documentElement.id = "tag-loaded";
+        `,
       });
     }
 
@@ -190,7 +194,7 @@ test("each public page queues one cookieless, canonical view by default", { time
     assert.equal(view.origin, "null");
     assert.equal(view.url, root + "assets/pageview.html");
     assert.equal(view.referrer, "");
-    assert.equal(view.commands.length, 4);
+    assert.equal(view.commands.length, 5);
     assert.deepEqual(view.commands[0], ["consent", "default", {
       analytics_storage: "denied",
       ad_storage: "denied",
@@ -198,20 +202,90 @@ test("each public page queues one cookieless, canonical view by default", { time
       ad_personalization: "denied",
     }]);
     assert.deepEqual(view.commands[1], ["set", "ads_data_redaction", true]);
-    assert.equal(view.commands[2][0], "js");
-    assert.deepEqual(view.commands[3], ["config", testId, {
+    assert.deepEqual(view.commands[2], ["set", {
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
       page_location: canonical,
       page_title: new URL(canonical).pathname,
       page_referrer: "",
-      send_page_view: true,
     }]);
+    assert.equal(view.commands[3][0], "js");
+    assert.deepEqual(view.commands[4], ["config", testId, { send_page_view: true }]);
     assert.equal(external.length, index + 1, path);
     assert.deepEqual(external.at(-1), [tagUrl, undefined]);
   }
 
   assert.deepEqual(await page.context().cookies(), []);
+});
+
+test("the tag can check cookies without receiving access to storage or the parent", async t => {
+  const { page } = await openSite(t);
+  await page.context().addCookies([{ url: root, name: "private", value: "parent-only" }]);
+  await page.goto(root);
+
+  const frame = page.locator('iframe[src$="/pageview.html"]');
+  assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
+  assert.equal(await frame.getAttribute("credentialless"), "");
+  assert.equal(await frame.getAttribute("referrerpolicy"), "no-referrer");
+
+  const access = await frame.contentFrame().locator("#tag-loaded").evaluate(element => {
+    function isBlocked(read) {
+      try {
+        read();
+
+        return false;
+      } catch (error) {
+        return error.name === "SecurityError";
+      }
+    }
+
+    return {
+      cookies: element.dataset.cookies,
+      canWrite: Reflect.set(document, "cookie", "test=1"),
+      nativeCookiesBlocked: isBlocked(() => Reflect.get(Document.prototype, "cookie", document)),
+      storageBlocked: isBlocked(() => localStorage),
+      parentBlocked: isBlocked(() => parent.document),
+    };
+  });
+
+  assert.deepEqual(access, {
+    cookies: "",
+    canWrite: false,
+    nativeCookiesBlocked: true,
+    storageBlocked: true,
+    parentBlocked: true,
+  });
+  assert.equal(await page.evaluate(() => document.cookie), "private=parent-only");
+});
+
+test("the parent honors Google opt-outs before loading the sandboxed tag", async t => {
+  const { page, external } = await openSite(t);
+
+  for (const signal of ["disable", "extension", "unavailable", "blocked", "amp"]) {
+    const tab = await page.context().newPage();
+    await tab.addInitScript(({ signal, testId }) => {
+      if (window !== top) {
+        return;
+      }
+
+      if (signal === "disable") {
+        window["ga-disable-" + testId] = true;
+      } else if (signal === "extension") {
+        window._gaUserPrefs = { ioo: () => true };
+      } else if (signal === "unavailable") {
+        Object.defineProperty(window, "cookieStore", { value: undefined });
+      } else if (signal === "blocked") {
+        window.cookieStore.get = async () => { throw new Error("blocked"); };
+      } else {
+        document.cookie = "AMP_TOKEN=%24OPT_OUT; path=/";
+      }
+    }, { signal, testId });
+
+    await tab.goto(root);
+    await tab.locator("iframe").waitFor({ state: "detached", timeout: 2000 });
+    assert.deepEqual(external, [], signal);
+    await tab.close();
+  }
 });
 
 test("prior declines, browser privacy signals and inaccessible preferences block the tag", async t => {

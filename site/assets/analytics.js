@@ -21,9 +21,28 @@
     }
 
     try {
-      return localStorage.getItem(storageKey) === "decline";
+      return (
+        localStorage.getItem(storageKey) === "decline" ||
+        window["ga-disable-" + measurementId] === true ||
+        window._gaUserPrefs?.ioo?.() ||
+        window.external?._gaUserPrefs === "oo" ||
+        document.documentElement.hasAttribute("data-google-analytics-opt-out") ||
+        Boolean(document.getElementById("__gaOptOutExtension"))
+      );
     } catch {
       // A saved decline may be inaccessible.
+      return true;
+    }
+  }
+
+  async function shouldSkipForAmpToken() {
+    try {
+      // The tag checks AMP_TOKEN for an opt-out. Skip any token without reading
+      // unrelated cookies or passing cookie data into the opaque frame.
+      const token = await window.cookieStore.get("AMP_TOKEN");
+
+      return token !== null;
+    } catch {
       return true;
     }
   }
@@ -62,9 +81,10 @@
   frame.setAttribute("credentialless", "");
   frame.referrerPolicy = "no-referrer";
   frame.src = "/html-inbox/assets/pageview.html";
-  frame.addEventListener("load", () => {
-    if (isOptedOut()) {
+  frame.addEventListener("load", async () => {
+    if (await shouldSkipForAmpToken() || !frame.isConnected || isOptedOut()) {
       frame.remove();
+
       return;
     }
 
