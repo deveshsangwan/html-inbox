@@ -90,7 +90,7 @@ A saved boot service may reference an older executable than the selected shell C
 
 ## Read explicit local membership through a hub
 
-For user-requested combined reading, check help for `hub init` and `hub`, then capture only the approved names in a new trusted local config:
+Before starting a hub, verify the user trusts the chosen audience to read and delete documents from every approved source. A request for read-only access cannot be met by a live hub. For user-requested combined reading, check help for `hub init` and `hub`, then capture only the approved names in a new trusted local config:
 
 ```sh
 inbox hub init --config /absolute/path/to/reading-hub.json \
