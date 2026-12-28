@@ -1,0 +1,29 @@
+.github/workflows/pages.yml
+  s_eb45c7030bc719::t_1341b0a58d1922 12,33-35,54-58,65-75
+.github/workflows/verify.yml
+  s_eb45c7030bc719::t_2ed3cded316c71 147
+docs/site-analytics.md
+  s_eb45c7030bc719::t_7ebd942a8d8a17 44-53
+package.json
+  s_eb45c7030bc719::t_afbcf8e4a32259 17
+scripts/site-indexnow.mjs
+  s_eb45c7030bc719::t_5103b99e469cd9 1-74
+scripts/site-indexnow.test.mjs
+  s_eb45c7030bc719::t_1178cd1aaaa52e 1-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "56b014608de024c1afcb0181e3401a861ce33cde",
+  "prompts": {},
+  "sessions": {
+    "s_eb45c7030bc719": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b247-17d8-7f83-851a-517cf9652bde",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "deveshsangwan <dev.sangwan2001@gmail.com>"
+    }
+  }
+}
