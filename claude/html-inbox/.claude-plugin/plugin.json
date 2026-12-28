@@ -15,5 +15,8 @@
     "coding-agents",
     "local-library",
     "worktrees"
-  ]
+  ],
+  "displayName": "HTML Inbox",
+  "supportUrl": "https://github.com/deveshsangwan/html-inbox/issues",
+  "documentationUrl": "https://deveshsangwan.github.io/html-inbox/docs/agent-setup.html"
 }
