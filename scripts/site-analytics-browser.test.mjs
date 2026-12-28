@@ -179,7 +179,10 @@ test("each public page queues one cookieless, canonical view by default", { time
     const disclosure = page.locator(".site-footer .analytics-disclosure");
     assert.match(await disclosure.textContent(), /Google Analytics/);
     assert.equal(await disclosure.locator("button, input, select").count(), 0);
-    assert.equal(await page.locator(".analytics-choice, .analytics-settings, dialog").count(), 0);
+    assert.equal(await page.locator(".analytics-choice, .analytics-settings, dialog[open]").count(), 0);
+    const isHomepage = path === "" || path === "index.html";
+    const dialogs = await page.locator("dialog").evaluateAll(nodes => nodes.map(node => node.id).sort());
+    assert.deepEqual(dialogs, isHomepage ? ["chats", "library"] : [], path);
     assert.equal(await page.evaluate(() => localStorage.getItem("html-inbox-site-analytics")), null);
 
     const frame = page.frameLocator('iframe[src$="/pageview.html"]');
