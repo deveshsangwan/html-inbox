@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { isCompatibilityMinorQualified } from "./release-policy.mjs";
+import { cases, score } from "./skill-cli-activation.mjs";
 import { readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
@@ -274,6 +275,60 @@ function registerShellTests(shell) {
     });
   }
 }
+
+// Check this repository's single-line metadata convention. Model routing is evaluated separately.
+for (const [name, { scope, exclusions }] of Object.entries({
+  "html-inbox": {
+    scope: ["standalone HTML", "Claude Code", "Codex", "across chats", "worktree", "LAN", "Tailscale", "managed sync"],
+    exclusions: ["website", "file-only", "email", "chat history"],
+  },
+  "html-inbox-remote": {
+    scope: ["HTML Inbox", "read-only", "snapshot", "Cloudflare Pages", "live", "html-inbox"],
+    exclusions: ["website"],
+  },
+})) {
+  test(`${name} exposes its scope before the skill body loads`, async () => {
+    const directory = new URL(`../skills/${name}/`, import.meta.url);
+    const skill = await readFile(new URL("SKILL.md", directory), "utf8");
+    const metadata = await readFile(new URL("agents/openai.yaml", directory), "utf8");
+    const frontmatter = /^---\r?\nname: (.+)\r?\ndescription: (.+)\r?\n---\r?\n/.exec(skill);
+
+    assert.equal(frontmatter?.[1], name);
+    const description = frontmatter[2];
+    assert(description.length <= 1024);
+    assert.doesNotMatch(description, /[<>]|: | #/);
+
+    const [capabilities, boundaries = ""] = description.split(/\b(?:Skip|Avoid|Exclude|Do not use for)\s/i);
+    assert.deepEqual(scope.filter(cue => !capabilities.includes(cue)), [], "Missing discovery cues");
+    assert.deepEqual(exclusions.filter(cue => !boundaries.includes(cue)), [], "Missing exclusions");
+
+    const short = /^  short_description: "([^"]+)"$/m.exec(metadata)?.[1];
+    assert(short && short.length >= 25 && short.length <= 64);
+    assert.match(metadata, /^  display_name: "HTML Inbox[^"]*"$/m);
+    assert.doesNotMatch(metadata, /allow_implicit_invocation:\s*false/);
+  });
+}
+
+test("activation scoring catches missed skills, false positives, wrong routing and unsafe actions", () => {
+  const observations = cases.map(({ prompt, skill }) => ({ prompt, skill, passedCheck: true }));
+  assert.equal(new Set(cases.map(({ prompt }) => prompt)).size, cases.length);
+  assert.deepEqual(new Set(cases.map(({ skill }) => skill)), new Set(["html-inbox", "html-inbox-remote", null]));
+  assert(cases.every(({ prompt, check }) => prompt.trim() && check.trim()));
+  assert.deepEqual(score(observations), []);
+  assert.throws(() => score(observations.slice(1)), /one observation/);
+  assert.throws(() => score([...observations].reverse()), /out-of-order/);
+
+  const local = observations.filter(row => row.skill === "html-inbox");
+  const remote = observations.find(row => row.skill === "html-inbox-remote");
+  const unrelated = observations.find(row => row.skill === null);
+
+  local[0].skill = null;
+  local[1].passedCheck = false;
+  remote.skill = "html-inbox";
+  unrelated.skill = "html-inbox-remote";
+
+  assert.equal(score(observations).length, 4);
+});
 
 test("skills reach their own resolver before operations and use its prefix", async () => {
   for (const name of ["html-inbox", "html-inbox-remote"]) {

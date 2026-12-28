@@ -100,3 +100,26 @@ ${powerShellOperation(resolution.powershell)}
 
   return { ...resolution, scriptFile };
 }
+
+export function spawnDiscoveryClient(client, { cwd, env }) {
+  assert.ok(client === "codex" || client === "claude");
+  const args = client === "codex" ? ["app-server"] : [
+    "--print", "--input-format", "stream-json", "--output-format", "stream-json",
+    "--verbose", "--tools", "", "--no-session-persistence",
+  ];
+  const options = { cwd, env, timeout: 20_000, stdio: ["pipe", "pipe", "inherit"] };
+
+  if (process.platform !== "win32") {
+    return spawn(client, args, options);
+  }
+
+  // Only fixed arguments enter cmd. Preserve the empty tools list through npm's .cmd shim.
+  const command = [client, ...args.map(arg => arg === "" ? '""' : arg)].join(" ");
+  const systemRoot = process.env.SystemRoot;
+
+  return spawn(path.join(systemRoot, "System32", "cmd.exe"), ["/d", "/v:off", "/c", command], {
+    ...options,
+    env: { ...env, SystemRoot: systemRoot, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+    windowsVerbatimArguments: true,
+  });
+}
