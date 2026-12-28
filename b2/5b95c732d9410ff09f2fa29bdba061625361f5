@@ -1,0 +1,31 @@
+README.md
+  s_eb45c7030bc719::t_bdc6f6115da08c 13,84-99,105-107,117-118,131-147,186
+docs/agent-plugins.md
+  s_eb45c7030bc719::t_0e53cae4249467 11-17
+scripts/site-landing-browser.test.mjs
+  s_eb45c7030bc719::t_3f2e637cfb89f9 2,159-207
+site/assets/landing.css
+  s_eb45c7030bc719::t_1b1bf792263945 39-62,64-81,83-86
+site/docs/agent-setup.html
+  s_eb45c7030bc719::t_42c71aae3b149b 175-177,197-225,253-255,427-444,472,526-527
+site/docs/index.html
+  s_eb45c7030bc719::t_594e41f9004aa2 209-211
+site/index.html
+  s_eb45c7030bc719::t_d4be6ca0ad3c04 133-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b25b95c732d9410ff09f2fa29bdba061625361f5",
+  "prompts": {},
+  "sessions": {
+    "s_eb45c7030bc719": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b247-17d8-7f83-851a-517cf9652bde",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Devesh Sangwan <53528457+deveshsangwan@users.noreply.github.com>"
+    }
+  }
+}
