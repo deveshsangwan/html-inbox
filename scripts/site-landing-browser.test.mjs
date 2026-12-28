@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
@@ -154,4 +155,53 @@ test("every escape attempt stops inside the frame and says so", { timeout: 30_00
 
   assert.equal(await page.locator(".scuff").count(), 3);
   assert.deepEqual(errors, []);
+});
+
+test("agent installers match the README and copy complete shell commands", { timeout: 30_000 }, async (t) => {
+  const readme = (await readFile("README.md", "utf8")).replaceAll("\r\n", "\n");
+  const commands = {
+    skill: "npx skills add deveshsangwan/html-inbox --skill html-inbox -g",
+    claude: "claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory",
+    codex: "codex plugin marketplace add deveshsangwan/html-inbox@plugin-directory\ncodex plugin add html-inbox@html-inbox-plugins",
+  };
+  const { page, errors } = await openLanding(t, { viewport: { width: 320, height: 800 } });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text) => { window.copied = text; } },
+    });
+  });
+  await page.reload();
+
+  for (const [id, command] of Object.entries(commands)) {
+    await page.locator(`label[for="use-${id}"]`).click();
+    assert.equal(await page.locator(".installer code:visible").textContent(), command);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator(".installer button:visible").click();
+    assert.equal(await page.evaluate(() => window.copied), command);
+  }
+
+  await page.locator(".installer legend a").click();
+  assert.ok(page.url().endsWith("/docs/agent-setup.html#plugins"));
+
+  for (const [id, command] of Object.entries({
+    ...commands,
+    "claude-remote": "claude plugin install html-inbox-remote@html-inbox-plugins",
+    "codex-remote": "codex plugin add html-inbox-remote@html-inbox-plugins",
+  })) {
+    assert.ok(readme.includes("\n" + command + "\n"), id);
+    await page.locator(`[data-copy-target="${id}-command"]`).click();
+    assert.equal(await page.evaluate(() => window.copied), command);
+  }
+
+  assert.deepEqual(errors, []);
+});
+
+test("agent install commands remain selectable without JavaScript", async (t) => {
+  const { page } = await openLanding(t, { javaScriptEnabled: false });
+
+  for (const id of ["claude", "codex", "skill"]) {
+    await page.locator(`label[for="use-${id}"]`).click();
+    assert.equal(await page.locator(".installer code:visible").getAttribute("id"), id + "-command");
+    assert.equal(await page.locator(".installer button:visible").count(), 0);
+  }
 });

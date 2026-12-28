@@ -10,7 +10,7 @@ Ask Codex or Claude Code to save the report to HTML Inbox before you close the c
 
 [![HTML Inbox showing saved reports, plans and dashboards grouped by day](docs/assets/library.png)](https://deveshsangwan.github.io/html-inbox/#find-it-again)
 
-[Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [Agent setup](#set-up-your-agent) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
+[Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [Install for Claude Code or Codex](#set-up-your-agent) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
 
 ## Why I built it
 
@@ -81,13 +81,30 @@ Follow the [personal sync tutorial](https://deveshsangwan.github.io/html-inbox/d
 
 ## Set up your agent
 
-Start with the main skill if you want your agent to publish HTML and manage the viewer. The current skills CLI requires Node.js 22.20.0 or newer and npm for installation and updates:
+Choose **one** install method per agent. The plugins bundle the same skill you can install with the skills CLI. Run the commands on the machine where your agent works. HTML Inbox needs Node.js 20 or newer and npm for the CLI fallback.
+
+**Claude Code** · Install from the [HTML Inbox marketplace on GitHub](https://github.com/deveshsangwan/html-inbox/tree/plugin-directory).
+
+```sh
+claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory
+```
+
+**Codex** · Add the marketplace once, then install the plugin.
+
+```sh
+codex plugin marketplace add deveshsangwan/html-inbox@plugin-directory
+codex plugin add html-inbox@html-inbox-plugins
+```
+
+**Skills CLI** · For a standalone skill, use Node.js 22.20.0 or newer and npm.
 
 ```sh
 npx skills add deveshsangwan/html-inbox --skill html-inbox -g
 ```
 
-Once the skill is loaded, try this in a project with a few commits.
+### Try it in a new chat
+
+Open a new session in a project with a few commits.
 
 > Review the last five commits. Turn the main changes and risks into a standalone HTML report titled “Release review”. Save it to HTML Inbox and give me the link.
 
@@ -96,6 +113,8 @@ Later, ask “Find my Release review in HTML Inbox.” See [how to save and reop
 The skill installs agent instructions. The npm package supplies the executable. The installers are independent: adding a skill does not install a global CLI, and installing the CLI does not add a skill.
 
 On first use, the skill reuses a working, stable `html-inbox` 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x executable or selects the tested fallback `npx --yes html-inbox@0.7.1`. That published fallback supports named libraries, hubs, reader copying, live-reader deletion and managed sync on Linux and macOS. The [CLI resolution reference](skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and fallback pin. It keeps that command prefix for the operation and preserves your inbox selection, catalog, port, saved viewer exposure, and Tailscale executable override. It checks actual command support before using newer features and reports unavailable capabilities without changing your destination or upgrading the pin. The HTML Inbox runtime requires Node.js 20 or newer. The fallback needs npm and registry access or a cached package.
+
+### Skills CLI options
 
 `-g` installs the skill for your user across projects. Omit it to install in the current project. The installer lets you choose target agents; use `--agent codex` or `--agent claude-code` to choose explicitly:
 
@@ -109,7 +128,23 @@ List the repository's available skills without installing them:
 npx skills add deveshsangwan/html-inbox --list
 ```
 
-Cloudflare Pages setup, snapshot publishing, recovery, and revocation use an optional, separately installed skill:
+### Optional Cloudflare snapshots
+
+For read-only Cloudflare Pages snapshots, add the remote plugin after the main plugin. Skip this for local reports, LAN or Tailscale.
+
+**Claude Code**
+
+```sh
+claude plugin install html-inbox-remote@html-inbox-plugins
+```
+
+**Codex**
+
+```sh
+codex plugin add html-inbox-remote@html-inbox-plugins
+```
+
+**Skills CLI**
 
 ```sh
 npx skills add deveshsangwan/html-inbox --skill html-inbox-remote -g
@@ -148,7 +183,7 @@ Use `html-inbox inbox list --running [--json]` for registered, verified running 
 
 ## Update skills and the CLI
 
-Skill and CLI updates are separate. Update the global main skill by name:
+If you installed a plugin, use your agent’s plugin manager for updates. For a global skill installed with the skills CLI, run the following command.
 
 ```sh
 npx skills update html-inbox -g
