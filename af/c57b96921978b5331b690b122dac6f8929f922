@@ -1,0 +1,37 @@
+README.md
+  s_eb45c7030bc719::t_026503b217ffdf 9-12
+claude/html-inbox/.claude-plugin/plugin.json
+  s_eb45c7030bc719::t_ff5b4747180928 1-19
+claude/html-inbox/LICENSE
+  s_eb45c7030bc719::t_44ad9ed7ca72e5 1-21
+claude/html-inbox/README.md
+  s_eb45c7030bc719::t_9e49491db021a1 1-17
+claude/html-inbox/skills/html-inbox/SKILL.md
+  s_eb45c7030bc719::t_cbc59e8596a71d 1-222
+claude/html-inbox/skills/html-inbox/references/cli-resolution.md
+  s_eb45c7030bc719::t_222f99ca2b2319 1-76
+claude/html-inbox/skills/html-inbox/references/document-appearance.md
+  s_eb45c7030bc719::t_6bf5848920ebbc 1-23
+claude/html-inbox/skills/html-inbox/references/document-design.md
+  s_eb45c7030bc719::t_0d2a8a7c345f24 1-59
+claude/html-inbox/skills/html-inbox/references/library-selection.md
+  s_eb45c7030bc719::t_83bbf5e99220d8 1-117
+claude/html-inbox/skills/html-inbox/references/managed-sync.md
+  s_eb45c7030bc719::t_35524ca03934b6 1-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "afc57b96921978b5331b690b122dac6f8929f922",
+  "prompts": {},
+  "sessions": {
+    "s_eb45c7030bc719": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b247-17d8-7f83-851a-517cf9652bde",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Devesh Sangwan <53528457+deveshsangwan@users.noreply.github.com>"
+    }
+  }
+}
