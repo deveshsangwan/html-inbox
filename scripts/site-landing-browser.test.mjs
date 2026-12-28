@@ -22,6 +22,33 @@ function centerStep(page, index) {
   });
 }
 
+test("both demos stay inline, captioned and ready for manual playback", async (t) => {
+  const { page } = await openLanding(t, { javaScriptEnabled: false });
+  assert.equal(await page.locator("video").count(), 2);
+
+  for (const [section, file] of [["#find-it-again", "find-it-again"], ["#demo", "demo"]]) {
+    const video = page.locator(section).locator("video");
+    assert.equal(await video.getAttribute("src"), `assets/${file}.mp4`);
+    assert.ok(await video.getAttribute("poster"));
+    assert.ok(await video.getAttribute("aria-label"));
+    assert.ok(await video.evaluate(element =>
+      element.controls && element.playsInline && !element.autoplay && element.preload === "none"
+    ));
+    assert.equal(await video.locator('track[kind="captions"][srclang="en"]').count(), 1);
+
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const bounds = await video.boundingBox();
+
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, section);
+      assert.ok(Math.abs(bounds.height - bounds.width * 9 / 16) < 1, section);
+    }
+
+    await page.locator(section).locator("summary").click();
+    assert.ok(await page.locator(section).locator("details p").isVisible());
+  }
+});
+
 test("the pinned scene follows the steps down the page and back up", { timeout: 30_000 }, async (t) => {
   const { page, errors } = await openLanding(t);
   const scene = page.locator(".scene");
