@@ -1,13 +1,15 @@
 ---
 name: html-inbox
-description: Create, save, find and reopen standalone HTML reports, dashboards, plans and notes across projects. Use for HTML Inbox publishing, rejected files, deletion, named inboxes for work and personal reports, hubs, appearance, viewer startup at boot, LAN access, reading reports from a remote server on your phone over Tailscale, or managed sync over a local network (LAN) or Tailscale between selected inboxes on macOS and Linux. Skip ordinary website edits and email inboxes.
+description: Create and save standalone HTML reports, dashboards, plans and notes from Claude Code, Codex or other tools. Find and reopen saved reports across chats and projects or keep a copy before Git worktree cleanup. Use for HTML Inbox publishing, rejected files, deletion, named inboxes, hubs, appearance and boot startup. Covers live phone access to remote server reports and managed sync between selected macOS and Linux inboxes over LAN or Tailscale. Skip website development, file-only edits, snippets, email and chat history searches.
 ---
 
 # HTML Inbox
 
 Publish a finished HTML artifact into the selected local library. `publish` stores the original bytes and starts or reuses a detached viewer. An unenrolled library returns its document URL after readiness. An enrolled library reports durable local storage separately from intended-server delivery and viewer readiness.
 
-This skill owns publishing and live viewer operation. Cloudflare Pages hosts a separate static snapshot. When the user requests Cloudflare setup, snapshot publishing, recovery, or revocation, install the optional remote skill if it is absent:
+Use this workflow for a standalone document the user wants to keep or open, even if they don't name HTML Inbox. Respect requests for code or a file only. A report on a remote server still uses the live viewer. A request for a link or phone access alone never authorizes changing exposure, enabling sync or uploading a snapshot.
+
+For an explicit HTML Inbox snapshot request on Cloudflare Pages, follow the separate `html-inbox-remote` skill or its [repository guidance](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox-remote/SKILL.md). Install that optional skill only when the user chooses installation:
 
 ```sh
 npx skills@1.7.0 add deveshsangwan/html-inbox --skill html-inbox-remote
@@ -15,9 +17,9 @@ npx skills@1.7.0 add deveshsangwan/html-inbox --skill html-inbox-remote
 
 The skills installer requires Node.js 22.20.0 or newer for skill installation or updates. HTML Inbox itself, including the fallback used by an already-installed skill, requires Node.js 20 or newer.
 
-Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed directory contains `SKILL.md`, `references/cli-resolution.md`, `references/library-selection.md`, `references/document-design.md`, `references/document-appearance.md`, `assets/document-template.html`, and the bundled `scripts/windows-cli.cjs` before using it. Installer exit code zero alone does not prove every selected agent target succeeded.
+Choose a supported agent explicitly when needed, for example by appending `--agent codex -y`. Verify that agent's installed `html-inbox-remote` directory contains `SKILL.md`, `references/cli-resolution.md` and `scripts/windows-cli.cjs`. Installer exit code zero alone does not prove every selected agent target succeeded.
 
-Then follow the installed `html-inbox-remote` skill, or read its [repository guidance](https://github.com/deveshsangwan/html-inbox/blob/main/skills/html-inbox-remote/SKILL.md). This skill requires neither a repository checkout nor that optional skill for live viewer operations.
+Live viewer operations require neither a repository checkout nor the optional remote skill.
 
 ## Resolve the CLI
 
@@ -29,9 +31,13 @@ Before any library command, read [library selection and hub operation](./referen
 
 Keep the resolved selector on preferences, publish, list, delete, export, remote, and viewer commands. Preserve `HTML_INBOX_NAME`, `HTML_INBOX_HOME`, `HTML_INBOX_CATALOG_HOME`, the port and Tailscale overrides, and the selected library's saved exposure. Ordinary artifact work reuses the intended library. Create or register a library, or change a default, only for that deliberate user request. Do not create a library per task or select the first or only catalog entry on the user's behalf.
 
+For a report that must survive worktree cleanup, verify that the selected library resolves outside the worktree before publishing. If it lives inside, ask for a durable destination. Publish before cleanup and verify the save. Only the HTML file is copied, so flag dependencies on files that will disappear. Saving a report grants no permission to remove the worktree.
+
+For a local-only request, check the selected library's saved viewer mode, managed delivery settings, and any running hub that mounts it before publishing or starting a viewer. A loopback viewer does not prevent a LAN or Tailscale hub from exposing the same reports for reading and deletion. A stopped viewer can restart with LAN or Tailscale access. If the restriction conflicts with the destination or you cannot verify it, resolve that with the user first.
+
 ## Find a saved report
 
-For a lookup, run `inbox list --json` with the selected library if supported, or `inbox list` otherwise. Match the title, source filename or type. Use the creation time to distinguish versions. If the request is ambiguous, show the relevant matches. Do not regenerate or republish a document to find it.
+For a saved report from another chat or project, search the selected library. HTML Inbox has no access to chat history. Run `inbox list --json` if supported, or `inbox list` otherwise. Match the title, source filename or type. Use the creation time to distinguish versions. If the request is ambiguous, show the relevant matches. Do not regenerate or republish a document to find it.
 
 Report a missing match in the selected library without silently searching other inboxes. For a metadata lookup alone, leave the viewer as it is.
 
@@ -151,7 +157,7 @@ If the CLI reports another inbox on the requested port, choose another port and 
 
 ## Choose reader access
 
-Network exposure requires an explicit user choice. Keep an existing saved mode during ordinary publishing or startup. Stop the verified viewer before changing its mode, port, or bind address. `--loopback`, `--lan`, and `--tailscale` are mutually exclusive.
+Network exposure requires an explicit user choice. Keep an existing saved mode during ordinary publishing or startup. If another device cannot reach the viewer, explain that every reachable reader can read and delete documents throughout the library. Resolve the intended library and access mode before widening access. Stop the verified viewer before changing its mode, port, or bind address. `--loopback`, `--lan`, and `--tailscale` are mutually exclusive.
 
 ### Loopback
 

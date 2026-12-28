@@ -2,11 +2,15 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "parse5";
 
-const siteDirectory = path.resolve("site");
+const siteDirectory = path.resolve(process.argv[2] ?? "site");
 const siteOrigin = "https://deveshsangwan.github.io";
 const sitePrefix = "/html-inbox/";
 const pages = new Map();
 const failures = [];
+
+function canonicalUrl(page) {
+  return siteOrigin + sitePrefix + (page === "index.html" ? "" : page);
+}
 
 async function collectPages(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -22,12 +26,20 @@ async function collectPages(directory) {
     }
 
     const relative = path.relative(siteDirectory, filename).split(path.sep).join("/");
+
+    // The production build can include a sandboxed iframe, outside the public guide set.
+    if (relative === "assets/pageview.html") {
+      continue;
+    }
+
     const errors = [];
     const document = parse(await readFile(filename, "utf8"), {
       onParseError: error => errors.push(error.code),
     });
     const elements = [];
-    visitElements(document, elements);
+    const anchors = new Set();
+    visitElements(document, elements, anchors);
+
     const ids = new Set();
     for (const element of elements) {
       const id = attribute(element, "id");
@@ -59,20 +71,25 @@ async function collectPages(directory) {
       failures.push(`${relative}: missing viewport metadata`);
     }
 
-    pages.set(relative, { elements, ids });
+    pages.set(relative, { elements, ids, anchors, links: new Set() });
   }
 }
 
-function visitElements(node, elements) {
+function visitElements(node, elements, anchors) {
   if (node.tagName) {
     elements.push(node);
   }
 
+  if (node.tagName === "a") {
+    anchors?.add(node);
+  }
+
   for (const child of node.childNodes ?? []) {
-    visitElements(child, elements);
+    visitElements(child, elements, anchors);
   }
 
   if (node.content) {
+    // Check assets inside templates without treating inert links as navigation.
     visitElements(node.content, elements);
   }
 }
@@ -81,12 +98,16 @@ function attribute(element, name) {
   return element.attrs.find(item => item.name === name)?.value;
 }
 
-async function verifyReference(page, reference) {
+function hasRel(element, relation) {
+  return attribute(element, "rel")?.toLowerCase().split(/\s+/).includes(relation) ?? false;
+}
+
+async function verifyReference(page, reference, anchor) {
   if (!reference || /^(?:mailto:|tel:|data:)/i.test(reference)) {
     return;
   }
 
-  const url = new URL(reference, `${siteOrigin}${sitePrefix}${page}`);
+  const url = new URL(reference, canonicalUrl(page));
   if (url.origin !== siteOrigin && /^https?:/i.test(reference)) {
     return;
   }
@@ -121,18 +142,73 @@ async function verifyReference(page, reference) {
   if (url.hash && pages.has(target) && !pages.get(target).ids.has(decodeURIComponent(url.hash.slice(1)))) {
     failures.push(`${page}: missing fragment: ${reference}`);
   }
+
+  if (!anchor || !pages.has(target)) {
+    return;
+  }
+
+  const expected = canonicalUrl(target);
+
+  if (url.origin + url.pathname !== expected) {
+    failures.push(`${page}: link ${reference} should use ${expected}${url.search}${url.hash}`);
+  }
+
+  if (!hasRel(anchor, "nofollow")) {
+    pages.get(page).links.add(target);
+  }
+}
+
+function verifyReachability() {
+  if (!pages.has("index.html")) {
+    failures.push("index.html: missing homepage");
+    return;
+  }
+
+  const reachable = new Set(["index.html"]);
+
+  for (const page of reachable) {
+    for (const target of pages.get(page).links) {
+      reachable.add(target);
+    }
+  }
+
+  for (const page of pages.keys()) {
+    if (!reachable.has(page)) {
+      failures.push(`${page}: unreachable from the homepage through HTML links`);
+    }
+  }
 }
 
 async function verifyDiscoveryMetadata() {
   const locations = [];
 
   for (const [page, { elements }] of pages) {
-    const expected = siteOrigin + sitePrefix + (page === "index.html" ? "" : page);
+    const expected = canonicalUrl(page);
     locations.push(expected);
 
-    const canonicals = elements.filter(element => element.tagName === "link" && attribute(element, "rel") === "canonical");
-    if (canonicals.length !== 1 || attribute(canonicals[0], "href") !== expected) {
-      failures.push(`${page}: expected one canonical URL pointing to ${expected}`);
+    const canonicals = elements.filter(element => element.tagName === "link" && hasRel(element, "canonical"));
+
+    if (canonicals.length !== 1 || canonicals[0].parentNode.tagName !== "head" ||
+        attribute(canonicals[0], "href") !== expected) {
+      failures.push(`${page}: expected one canonical URL in the head pointing to ${expected}`);
+    }
+
+    const metadata = elements.filter(element => element.tagName === "meta");
+    const descriptions = metadata.filter(element => attribute(element, "name")?.toLowerCase() === "description");
+
+    if (descriptions.length !== 1 || descriptions[0].parentNode.tagName !== "head" ||
+        !attribute(descriptions[0], "content")?.trim()) {
+      failures.push(`${page}: expected one nonempty description in the head`);
+    }
+
+    for (const meta of metadata) {
+      const name = attribute(meta, "name")?.toLowerCase();
+      const directives = attribute(meta, "content")?.toLowerCase().split(/[\s,]+/);
+
+      if (["robots", "googlebot", "bingbot"].includes(name) &&
+          directives?.some(value => ["noindex", "nofollow", "none"].includes(value))) {
+        failures.push(`${page}: restrictive ${name} metadata on a sitemap page`);
+      }
     }
 
     const blocks = elements.filter(element => element.tagName === "script" && attribute(element, "type") === "application/ld+json");
@@ -169,17 +245,20 @@ async function verifyDiscoveryMetadata() {
 
 await collectPages(siteDirectory);
 await verifyDiscoveryMetadata();
-for (const [page, { elements }] of pages) {
+
+for (const [page, { elements, anchors }] of pages) {
   for (const element of elements) {
-    for (const name of ["href", "src", "poster"]) {
-      await verifyReference(page, attribute(element, name));
-    }
+    await verifyReference(page, attribute(element, "href"), anchors.has(element) ? element : undefined);
+    await verifyReference(page, attribute(element, "src"));
+    await verifyReference(page, attribute(element, "poster"));
 
     if (element.tagName === "img" && attribute(element, "alt") === undefined) {
       failures.push(`${page}: image missing alt attribute`);
     }
   }
 }
+
+verifyReachability();
 
 if (failures.length) {
   console.error(failures.join("\n"));

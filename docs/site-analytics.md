@@ -11,6 +11,13 @@ With a measurement ID configured, the production [website](https://deveshsangwan
 
 The build adds the verification tag only on the homepage. This works independently of Google Analytics. Both variables can be set before a single deployment.
 
+## Verify the site in Bing Webmaster Tools
+
+1. In [Bing Webmaster Tools](https://www.bing.com/webmasters/), add `https://deveshsangwan.github.io/html-inbox/` manually and choose **HTML Meta Tag**.
+2. Set the `BING_SITE_VERIFICATION` variable on the `github-pages` environment to the 32 hexadecimal characters in the `msvalidate.01` tag's `content` attribute.
+3. After the Pages deployment from `main`, confirm the tag on the live homepage and click **Verify**. Keep the variable in place. This works independently of Google verification and analytics.
+4. Check **Sitemaps** and submit the [sitemap](https://deveshsangwan.github.io/html-inbox/sitemap.xml) if missing.
+
 ## Configure the existing stream
 
 1. Review the [Analytics terms](https://marketingplatform.google.com/about/analytics/terms/us/) and applicable privacy, disclosure and consent requirements before enabling. Cookieless measurement still sends data to Google. This implementation does not obtain consent. Leave the variable unset where prior consent is required.
@@ -34,3 +41,15 @@ Run `node --test scripts/site-analytics-browser.test.mjs` with Playwright Chromi
 After an authorized deployment, inspect the browser network log on the landing page and a guide. Look for one `page_view` per load, a clean page location, no referrer and no Analytics cookies. With GPC or DNT active, expect no tag or collection requests. Browser protections, the sandbox and blockers can prevent delivery.
 
 Check **Reports → Realtime** for `page_view`. In **Pages and screens**, choose **Page path and screen class** and filter by `/html-inbox/docs/`. The docs index appears as `/html-inbox/docs/index.html`. Reports may omit cookieless traffic. Google's [behavioral modeling](https://support.google.com/analytics/answer/11161109) requires substantial traffic with both denied and granted storage. This site alone cannot meet the granted-storage threshold. Do not rely on GA4 for exact counts or unique visitors.
+
+## Optional IndexNow notifications
+
+[IndexNow](https://www.indexnow.org/documentation) tells participating search engines which public URLs changed. It does not guarantee indexing. The Pages workflow skips notifications by default.
+
+1. Generate a dedicated key, for example with `openssl rand -hex 24`. Never reuse a password or API credential. Store it as the `INDEXNOW_KEY` secret in the `github-pages` environment. The deployed key file is publicly readable by design.
+2. Deploy Pages from `main` to publish the ownership file under `/html-inbox/`. The workflow supplies that project-scoped file URL with each submission. It has no authority over sibling sites.
+3. After a push to `main` deploys successfully, check the notification step. It compares the deployed commit with the last successfully notified push. This includes homepage and guide additions, edits and removals from any intervening canceled or failed deployments. A manual deployment republishes the key file without sending URLs or advancing the checkpoint.
+
+The workflow reads job results for up to ten recent successful Pages pushes to `main`. On first use or when no checkpoint is available in that history, it submits all canonical homepage and guide paths from the branch’s first-parent history once, including removed guides. Rewriting branch history can make past removals unrecoverable.
+
+HTTP 200 or 202 acknowledges receipt or pending validation. A rejected notification leaves the successful deployment in place. The next successful push deployment retries outstanding changes. A canceled run may cause duplicate submissions. To disable, remove the secret and redeploy to remove the ownership file.
