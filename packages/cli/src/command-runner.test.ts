@@ -2,6 +2,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import path from "node:path";
 import {
   NodeCommandRunner,
@@ -89,23 +90,50 @@ test("Wrangler deployment output without a URL is rejected", () => {
   );
 });
 
-test("command timeout stops descendant processes", async (t) => {
-  const runnerHome = await temporaryHome(t);
-  const lateMarker = path.join(runnerHome, "late.txt");
-  const descendantScript = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(lateMarker)}, "late"), 300)`;
-  const parentScript = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(descendantScript)}], { stdio: "ignore" }); setInterval(() => {}, 1000)`;
-  await assert.rejects(
-    new NodeCommandRunner().run({
-      command: process.execPath,
-      args: ["-e", parentScript],
-      cwd: runnerHome,
-      env: {},
-      timeoutMs: 50,
-    }),
-    /did not finish/,
-  );
-  await delay(400);
-  await assert.rejects(readFile(lateMarker), /ENOENT/);
+test("command timeout stops descendant processes", { timeout: 10_000 }, async (t) => {
+  const server = createServer();
+  let connection: Socket | undefined;
+  t.after(async () => {
+    connection?.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+
+  // Only the grandchild owns this connection. It stays open even if the parent alone dies.
+  const connected = new Promise<Socket>((resolve) => server.once("connection", resolve));
+  const descendant = `require("node:net").connect(${address.port}, "127.0.0.1")`;
+  const parent = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: "ignore" })`;
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const command = new NodeCommandRunner().run({
+    command: process.execPath,
+    args: ["-e", parent],
+    cwd: process.cwd(),
+    env: {},
+    timeoutMs: 50,
+  });
+
+  const socket = await Promise.race([
+    connected,
+    command.then(() => assert.fail("Command exited before descendant connected")),
+  ]);
+  connection = socket;
+  const closed = new Promise<void>((resolve, reject) => {
+    socket.setTimeout(5_000, () => reject(new Error("Descendant kept its connection after command timeout")));
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET") reject(error);
+    });
+    socket.once("close", () => resolve());
+  });
+
+  t.mock.timers.tick(50);
+  await Promise.all([assert.rejects(command, /did not finish within 50ms/), closed]);
 });
 
 test("failed commands stop SIGTERM-resistant descendants after the parent closes", {

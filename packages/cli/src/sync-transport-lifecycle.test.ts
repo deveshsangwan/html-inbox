@@ -11,7 +11,7 @@ import { SyncClient } from "./sync-client";
 import { withStoreLock } from "./sync-files";
 import { createSyncHttpsCredentials } from "./sync-https-fixtures";
 import { createSyncIngestionServer } from "./sync-http-server";
-import { parseObject, type OriginGrant, type SyncRoute } from "./sync-model";
+import { parseObject, SYNC_DEFAULTS, type OriginGrant, type SyncRoute } from "./sync-model";
 import { startProtocolFaultChild } from "./sync-protocol-fault-child";
 import { assertLoopbackClosed } from "./sync-protocol-fixture";
 import { reconcileSyncRoutes, routeAuthorization } from "./sync-reconciliation";
@@ -25,7 +25,7 @@ const test = process.platform === "win32" ? platformTest.skip : platformTest;
 const input = { originalBytes: Buffer.from("<!doctype html><html><body>transport fixture</body></html>"), title: "Transport fixture", type: "report", sourceFileName: "fixture.html" };
 
 async function until<T>(read: () => Promise<T> | T, accepts: (value: T) => boolean, label: string, milliseconds = 6000): Promise<T> {
-  const deadline = Date.now() + milliseconds;
+  const deadline = performance.now() + milliseconds;
   do {
     const value = await read();
     if (accepts(value)) {
@@ -33,7 +33,7 @@ async function until<T>(read: () => Promise<T> | T, accepts: (value: T) => boole
     }
 
     await new Promise<void>((resolve) => setTimeout(resolve, 10));
-  } while (Date.now() < deadline);
+  } while (performance.now() < deadline);
 
   throw new Error(`Transport regression deadline: ${label}`);
 }
@@ -84,21 +84,21 @@ async function fixture(t: TestContext) {
     await writeFile(tokenPath, token, { mode: 0o600 });
     const defaults = defaultRuntimeConfig();
     await store.configureRuntime({ ...defaults, credentials: { token: tokenPath }, trust: { ca: certificates.caPath },
-      timings: { ...defaults.timings, reconcileMs: 1000, requestMs: 1000 } });
+      timings: { ...defaults.timings, reconcileMs: 1000 } });
     await store.setWorkerEnabled(true);
     const owned = await startOwnedSyncWorker((await store.snapshot()).ownerAnchor.home);
     cleanup.push(async () => { await owned.close(); await assertLoopbackClosed(owned.record.controlOrigin); });
     return owned;
   }
 
-  async function run(store: ManagedSyncStore, route: SyncRoute, requestMs = 1000) {
-    return reconcileSyncRoutes({ store, peerId: (await store.snapshot()).inboxId, credentials: () => ({ token, ca }), routeIds: [route.id], requestMs, deadlineMs: 4000 });
+  async function run(store: ManagedSyncStore, route: SyncRoute) {
+    return reconcileSyncRoutes({ store, peerId: (await store.snapshot()).inboxId, credentials: () => ({ token, ca }), routeIds: [route.id] });
   }
 
-  async function runIsolated(store: ManagedSyncStore, route: SyncRoute, requestMs = 1000) {
+  async function runIsolated(store: ManagedSyncStore, route: SyncRoute) {
     const ledger = await store.snapshot();
     const runner = await startProtocolFaultChild(context, { mode: "runner", home: ledger.ownerAnchor.home, peerId: ledger.inboxId, token, caPath: certificates.caPath });
-    const reply = await runner.command({ type: "run", routeIds: [route.id], requestMs, deadlineMs: 4000 });
+    const reply = await runner.command({ type: "run", routeIds: [route.id] });
     await runner.stop();
     await store.recover();
 
@@ -189,8 +189,19 @@ for (const fault of ["truncated", "malformed"] as const) {
     let requests = 0;
     const upstreamStatuses: number[] = [];
     const sockets = new Set<import("node:stream").Duplex>();
-    const proxy = https.createServer({ key: f.key, cert: f.cert }, (request, response) => {
+
+    let markRelayReady = () => {};
+    const relayReady = new Promise<void>((resolve) => { markRelayReady = resolve; });
+    const proxy = https.createServer({ key: f.key, cert: f.cert }, async (request, response) => {
       requests += 1;
+
+      // The worker must initiate its own retry. Don't let that retry take an empty
+      // inventory cut while A is still uploading the document to B.
+      if (hits > 0 && fault === "truncated") {
+        await relayReady;
+        if (response.destroyed) return;
+      }
+
       const outgoing = https.request(new URL(request.url ?? "/", relay.url), { method: request.method, headers: request.headers, ca: f.ca,
         rejectUnauthorized: true, agent: false }, (incoming) => {
         upstreamStatuses.push(incoming.statusCode ?? 0);
@@ -221,17 +232,27 @@ for (const fault of ["truncated", "malformed"] as const) {
     const address = proxy.address();
     assert.ok(address && typeof address !== "string");
     const proxyUrl = `https://127.0.0.1:${address.port}`;
-    t.after(async () => { for (const socket of sockets) socket.destroy(); await new Promise<void>((resolve) => proxy.close(() => resolve())); await assertLoopbackClosed(proxyUrl); });
+    t.after(async () => {
+      for (const socket of sockets) socket.destroy();
+      markRelayReady();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await assertLoopbackClosed(proxyUrl);
+    });
+
     const ab = await f.connect(a, b, "https://127.0.0.1:1", relay.url);
     const bc = await f.connect(b, c, proxyUrl, "https://127.0.0.1:1", { ...(await a.snapshot()).originKeys[0], redistribute: true });
-    await f.worker(c);
-    const initial = await until(() => c.snapshot(), (ledger) => !!ledger.routeRetries[bc.inbound.id], "first interrupted/error result");
+    const worker = await f.worker(c);
+    const initial = await until(() => c.snapshot(), (ledger) => ledger.worker.lastRunAt !== null, "first interrupted/error result");
+    const retry = initial.routeRetries[bc.inbound.id];
+
     assert.equal(hits, 1);
     assert.deepEqual(upstreamStatuses, [409]);
-    assert.equal(initial.routeRetries[bc.inbound.id].lastError, fault === "truncated" ? "response-truncated" : "invalid-response-envelope");
-    assert.equal(initial.routeRetries[bc.inbound.id].blocked, fault === "malformed");
+    assert.ok(retry, "first pass must persist the route failure");
+    assert.equal(retry.lastError, fault === "truncated" ? "response-truncated" : "invalid-response-envelope");
+    assert.equal(retry.blocked, fault === "malformed");
     assert.equal((await c.listDocuments()).length, 0);
     assert.equal(Object.keys(initial.checkpoints).length, 0);
+
     await a.publish(input, "upstream-ready");
     const started = performance.now();
     const upstream = await f.run(a, ab.outbound);
@@ -244,12 +265,29 @@ for (const fault of ["truncated", "malformed"] as const) {
     }
 
     assert.equal(route.status, "confirmed");
+    markRelayReady();
+
     if (fault === "truncated") {
-      await until(() => c.listDocuments(), (documents) => documents.length === 1, "automatic independent pull after interruption");
+      try {
+        await until(() => c.listDocuments(), (documents) => documents.length === 1, "automatic independent pull after interruption");
+      } catch (error) {
+        const ledger = await c.snapshot().catch(() => undefined);
+        t.diagnostic(JSON.stringify({
+          phase: "B to C automatic retry", worker: worker.status().processState, lastRun: ledger?.worker,
+          retry: ledger?.routeRetries[bc.inbound.id], requests, upstreamStatuses,
+        }));
+
+        throw error;
+      }
     } else {
-      const before = requests;
-      await new Promise<void>((resolve) => setTimeout(resolve, 2200));
-      assert.equal(requests, before, "complete malformed response remains blocked across periodic checks");
+      let previousRun = initial.worker.lastRunAt;
+      for (let pass = 0; pass < 2; pass++) {
+        const next = await until(() => c.snapshot(), (ledger) => ledger.worker.lastRunAt !== previousRun, "periodic check of blocked route");
+        assert.equal(next.worker.lastError, null);
+        assert.equal(requests, 1, "complete malformed response remains blocked across periodic checks");
+        previousRun = next.worker.lastRunAt;
+      }
+
       assert.equal((await c.listDocuments()).length, 0);
     }
 
@@ -300,6 +338,9 @@ test("a genuine active body retains its busy lease through expiry and then commi
   const endpoint = await f.listen(source, { requestMs: 5000, leaseMs: 1500 });
   const routes = await f.connect(source, receiver, endpoint.url, "https://127.0.0.1:1");
   await source.publish(input, "active-body");
+
+  // Keep real I/O timers running, but expire the session only after pin admission.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const { client, auth, session, state } = await f.preparePull(receiver, routes.inbound);
   const pin = source.pinOutgoing.bind(source);
   let release = () => {};
@@ -311,10 +352,10 @@ test("a genuine active body retains its busy lease through expiry and then commi
   t.mock.method(source, "pinOutgoing", async (...args: Parameters<typeof pin>) => { pins += 1; entered(); await gate; return pin(...args); });
   const pulling = client.pullBody(auth, session.sessionId, state, { requestMs: 4000 });
   try {
-    await reachedPin;
+    await Promise.race([reachedPin, pulling.then(() => assert.fail("Body completed before pin admission"))]);
     await assert.rejects(client.json(auth, "manifest", { op: "complete", sessionId: session.sessionId }, (value) => value, WIRE_LIMITS.identity),
       (error: unknown) => error instanceof SyncProtocolError && error.status === 403);
-    await until(() => Date.now(), (now) => now > session.expiresAt + 30, "busy lease past expiry");
+    t.mock.timers.setTime(session.expiresAt + 1);
     assert.equal(endpoint.server.status().sessions, 1, "expiry cannot purge the active body cut");
     assert.equal(endpoint.server.status().counters.activeRequests, 1);
   } finally {
@@ -340,8 +381,8 @@ for (const termination of ["disconnect", "quiesce", "server-close"] as const) {
     const createServer = https.createServer;
     t.mock.method(https, "createServer", (options: https.ServerOptions, listener: (request: import("node:http").IncomingMessage, response: ServerResponse) => void) =>
       createServer(options, (request, response) => { if (request.method === "GET") bodyResponse = response; listener(request, response); }));
-    const requestMs = termination === "disconnect" ? 5000 : 3000;
-    const endpoint = await f.listen(source, { requestMs: termination === "disconnect" ? requestMs : 1000, leaseMs: 1400 });
+    // A short lease can expire during setup or mask a session leaked by termination.
+    const endpoint = await f.listen(source);
     const routes = await f.connect(source, receiver, endpoint.url, "https://127.0.0.1:1");
     await source.publish(input, "interrupted-body");
     const sourceHome = (await source.snapshot()).ownerAnchor.home;
@@ -389,21 +430,21 @@ for (const termination of ["disconnect", "quiesce", "server-close"] as const) {
       }
     });
     const disconnect = new AbortController();
-    const deadlineAt = Date.now() + requestMs;
-    const request = client.pullBody(auth, session.sessionId, state, { requestMs, deadlineAt, signal: disconnect.signal });
+    const deadlineAt = Date.now() + SYNC_DEFAULTS.attemptMs;
+    const request = client.pullBody(auth, session.sessionId, state, { deadlineAt, signal: disconnect.signal });
     const pulling = assert.rejects(request);
     void pulling.catch(() => {});
     const failures: unknown[] = [];
     try {
       await Promise.race([reachedPin, pulling.then(() => { throw new Error("Body request settled before pin admission"); })]);
 
+      assert.ok(bodyResponse);
+      assert.equal(bodyResponse.closed, false);
+      assert.equal(bodyResponse.destroyed, false);
+      assert.equal(bodyResponse.socket?.destroyed, false);
+      assert.ok(Date.now() < deadlineAt, "the request must still be live at pin admission");
+
       if (termination === "disconnect") {
-        // Trigger the disconnect at the held-lock boundary, after setup has completed.
-        assert.ok(bodyResponse);
-        assert.equal(bodyResponse.closed, false);
-        assert.equal(bodyResponse.destroyed, false);
-        assert.equal(bodyResponse.socket?.destroyed, false);
-        assert.ok(Date.now() < deadlineAt, "the request deadline must not trigger the disconnect");
         disconnect.abort();
       }
 
@@ -435,7 +476,7 @@ for (const termination of ["disconnect", "quiesce", "server-close"] as const) {
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, "Body response test and cleanup failed");
 
-    await until(() => endpoint.server.status(), (status) => status.sessions === 0 && status.sockets === 0 && status.counters.activeRequests === 0, "expired/released interrupted session");
+    await until(() => endpoint.server.status(), (status) => status.sessions === 0 && status.sockets === 0 && status.counters.activeRequests === 0, "released interrupted session");
     assert.equal((await receiver.listDocuments()).length, 0);
     assert.equal(Object.keys((await receiver.snapshot()).receipts).length, 0);
     assert.ok(bodyResponse);
