@@ -3,6 +3,7 @@ const { renderIndex, renderHubIndex } = require('../../../packages/cli/dist/view
 
 const pageSize = 50;
 const options = { timeZone: 'UTC' };
+const liveOptions = { ...options, deletion: { token: Buffer.alloc(32).toString('base64url') } };
 
 function fixture(count, view) {
   const names = view === 'hub' ? ['zulu', 'alpha'] : [''];
@@ -29,12 +30,12 @@ function fixture(count, view) {
   return sources;
 }
 
-function render(sources, query = '', inbox = '') {
+function render(sources, query = '', inbox = '', settings = options) {
   if (sources[0].name) {
-    return renderHubIndex(sources, query, inbox, options);
+    return renderHubIndex(sources, query, inbox, settings);
   }
 
-  return renderIndex(sources[0].documents, query, options);
+  return renderIndex(sources[0].documents, query, settings);
 }
 
 function keys(html) {
@@ -180,21 +181,25 @@ function check() {
 function measure(count, view, mode, copies) {
   assert.ok([100, 1000, 10000].includes(count));
   assert.ok(['viewer', 'hub'].includes(view));
-  assert.ok(['full', 'page'].includes(mode));
+  assert.ok(['full', 'page', 'full-controls', 'page-controls'].includes(mode));
   assert.ok(copies === 1 || (copies === 4 && count === 1000));
 
+  const isFull = mode.startsWith('full');
+  const hasControls = mode.endsWith('-controls');
+  const settings = hasControls ? liveOptions : options;
   const inputs = Array.from({ length: copies }, () => fixture(count, view));
   const before = process.memoryUsage().rss;
   const start = performance.now();
-  const bodies = inputs.map(sources => render(mode === 'full' ? sources : project(sources).page));
+  const bodies = inputs.map(sources => render(isFull ? sources : project(sources).page, '', '', settings));
   const bytes = bodies.reduce((total, body) => total + Buffer.byteLength(body), 0);
   const elapsed = performance.now() - start;
   const rss = process.memoryUsage().rss;
   const peak = process.resourceUsage().maxRSS;
-  const rows = mode === 'full' ? count : pageSize;
+  const rows = isFull ? count : pageSize;
 
   for (const body of bodies) {
     assert.equal(keys(body).length, rows);
+    assert.equal(body.match(/data-delete-document /g)?.length ?? 0, hasControls ? rows : 0);
   }
 
   const sources = inputs[0];
@@ -204,7 +209,7 @@ function measure(count, view, mode, copies) {
 
   for (let run = 0; run < 3; run++) {
     const start = performance.now();
-    const body = render(sources, 'NEEDLE');
+    const body = render(sources, 'NEEDLE', '', settings);
     searchMs.push(performance.now() - start);
 
     assert.deepEqual(keys(body), [expected]);

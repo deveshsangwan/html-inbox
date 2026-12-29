@@ -54,3 +54,30 @@ All 80 hub and 20 static cases passed. The differential corpus compares all orde
 2. Keep CLI and static output complete. For live paging, require sources ordered by the same comparator as the merge. The current ordinary viewer only sorts by timestamp, so settle tie order first. Bind a cursor to source revisions, mount names, filter, query and the final ordered key. Restart explicitly on publication, removal, suppression or availability changes. Preserve unavailable-source warnings and derive deletion authority from the original mount.
 3. Exact counts and earlier-title membership still require a scan here. Compare revision-bound summaries with an explicit partial state before promising a bounded first page. Verify Back, focus, previews, new indicators, reader neighbors, deletion and navigation with JavaScript disabled in a separate browser run.
 4. Keep substring scanning as the reference until end-to-end search has a target and measured misses. Test any index against this corpus, query-time hub renames, and real deletion and suppression transitions. Require equivalent ordering and freshness before adoption.
+
+## Deletion controls and response size
+
+The original measurements exclude deletion forms. The following separate run used the 0.7.4 candidate at `5e3eb2a6`, Linux and Node 24.19.0. Each cell reports uncompressed UTF-8 bytes from one render. The controls modes pass a synthetic token with the same encoded length as a 32-byte live deletion token. The probe checks for exactly one delete control per rendered row in those modes and zero otherwise.
+
+| View | Records | Full | Full with controls | 50 rows | 50 rows with controls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Viewer | 1,000 | 684,841 | 1,676,350 | 37,908 | 88,924 |
+| Hub | 1,000 | 761,941 | 1,779,450 | 42,336 | 94,656 |
+| Viewer | 10,000 | 6,813,843 | 16,715,352 | 37,908 | 88,924 |
+| Hub | 10,000 | 7,579,445 | 17,740,954 | 42,336 | 94,656 |
+
+Deletion forms more than doubled the size of each full result here. A projection still omits navigation and expansion data. Real titles, IDs, access policies and source availability vary. This experiment measures rendering only and cannot establish a response limit or network performance.
+
+```sh
+set -e
+pnpm build
+probe=scripts/bench/next/library.cjs
+node "$probe" check
+for count in 1000 10000; do
+  for view in viewer hub; do
+    for mode in full page full-controls page-controls; do
+      nice -n 10 node --max-old-space-size=448 "$probe" "$count" "$view" "$mode" 1
+    done
+  done
+done
+```

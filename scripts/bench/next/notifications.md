@@ -2,7 +2,7 @@
 
 **Keep the current 40 ms polling interval.** The original comparison changed
 both notification delivery and the fallback interval. In the [48-case
-follow-up](results/notifications-matched.json), adding hints at the same
+follow-up](results.tar.gz) (`results/notifications-matched.json`), adding hints at the same
 40 ms interval completed the normal wait at 131 rather than 160 ms, with
 five inspections either way. A missed hint gave the same results as polling
 at 160 and 280 ms. Only the longer 120 ms fallback missed the late ticket.
