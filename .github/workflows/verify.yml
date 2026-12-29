@@ -104,6 +104,10 @@ jobs:
           CI_FOCUSED_TESTS: ${{ needs.plan.outputs.tests }}
         run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
 
+      - name: Verify interrupted and concurrent ordinary reads
+        if: runner.os == 'Linux' && matrix.shard == '1/2'
+        run: node scripts/bench/next/body-disconnect.cjs
+
       - name: Managed read-view GC retention
         if: runner.os != 'Windows' && matrix.shard == '1/2'
         run: node --test packages/cli/dist/managed-view-retention-check.js
