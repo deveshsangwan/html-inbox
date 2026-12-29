@@ -1137,13 +1137,17 @@ export class ManagedSyncStore {
     });
   }
 
-  async listDocuments(maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<DocumentMetadata[]> {
-    return this.listCheckedDocuments(await this.snapshot(), maximumDocumentBytes);
+  async listDocuments(signal?: AbortSignal, maximumDocumentBytes = SYNC_LIMITS.htmlBytes): Promise<DocumentMetadata[]> {
+    signal?.throwIfAborted();
+
+    return this.listCheckedDocuments(await this.snapshot(), maximumDocumentBytes, signal);
   }
 
-  private async listCheckedDocuments(ledger: SyncLedger, maximumDocumentBytes: number): Promise<DocumentMetadata[]> {
+  private async listCheckedDocuments(ledger: SyncLedger, maximumDocumentBytes: number, signal?: AbortSignal): Promise<DocumentMetadata[]> {
     const documents: DocumentMetadata[] = [];
     for (const record of Object.values(ledger.records)) {
+      signal?.throwIfAborted();
+
       if (isVisible(record)) {
         this.assertReadLimit(record, maximumDocumentBytes);
       }

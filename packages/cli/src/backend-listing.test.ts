@@ -596,3 +596,27 @@ test("a record removed after enumeration remains a silent missing record", { tim
     expected.filter((record) => record.id !== "document-000"));
   assert.deepEqual(warnings, []);
 });
+
+test("cancelling an ordinary listing stops new metadata work and releases read permits", { timeout: 10_000 }, async t => {
+  const home = await temporaryHome(t);
+  const records = await seed(home, 24);
+  const backend = new LocalDocumentBackend(home);
+  const controller = new AbortController();
+  const readFile = fs.readFile;
+  let started = 0;
+
+  const read = t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
+    if (String(args[0]).endsWith("metadata.json")) {
+      started++;
+      controller.abort();
+    }
+
+    return readFile(...args);
+  });
+
+  await assert.rejects(backend.listDocuments(controller.signal), { name: "AbortError" });
+  assert.ok(started > 0 && started <= 8);
+
+  read.mock.restore();
+  assert.equal((await backend.listDocuments()).length, records.length);
+});

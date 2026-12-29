@@ -49,16 +49,18 @@ export class LocalDocumentSource implements DocumentSource {
     }), operation, signal, this.maximumDocumentBytes);
   }
 
-  async listDocuments(): Promise<DocumentMetadata[]> {
-    return this.listCurrentDocuments();
+  async listDocuments(signal?: AbortSignal): Promise<DocumentMetadata[]> {
+    signal?.throwIfAborted();
+
+    return this.listCurrentDocuments(undefined, signal);
   }
 
-  private async listCurrentDocuments(managed?: DocumentReadView): Promise<DocumentMetadata[]> {
+  private async listCurrentDocuments(managed?: DocumentReadView, signal?: AbortSignal): Promise<DocumentMetadata[]> {
     await this.checkIdentity();
     if (await ManagedSyncStore.isEnrolled(this.location.home)) {
       const documents = managed
         ? await managed.listDocuments()
-        : await new ManagedSyncStore(this.location.home).listDocuments(this.maximumDocumentBytes);
+        : await new ManagedSyncStore(this.location.home).listDocuments(signal, this.maximumDocumentBytes);
       await this.checkIdentity();
       return documents;
     }
@@ -72,6 +74,8 @@ export class LocalDocumentSource implements DocumentSource {
 
     const documents: DocumentMetadata[] = [];
     for (const id of await readdir(directory)) {
+      signal?.throwIfAborted();
+
       if (!isSafeDocumentId(id)) {
         continue;
       }

@@ -53,7 +53,7 @@ export class DocumentTooLargeError extends Error {}
 
 export interface DocumentBackend {
   publish(input: PublishInput): Promise<DocumentMetadata>;
-  listDocuments(): Promise<DocumentMetadata[]>;
+  listDocuments(signal?: AbortSignal): Promise<DocumentMetadata[]>;
   getDocumentMetadata(id: string): Promise<DocumentMetadata | null>;
   getDocument(id: string, signal?: AbortSignal): Promise<StoredDocument | null>;
   deleteDocument(id: string): Promise<DeleteResult | null>;

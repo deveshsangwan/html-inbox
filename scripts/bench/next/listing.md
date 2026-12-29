@@ -2,7 +2,13 @@
 
 Allow up to four simultaneous library requests per HTTP listener. Excess requests receive HTTP 503 with `Retry-After: 1` before starting storage work. There is no application queue. This is a proposed 1.0 overload behavior. Four allows a small burst of interactive requests while bounding the number of whole-library results held for slow clients. The optimum depends on the workload.
 
-The backend's existing eight metadata read slots limit outstanding filesystem operations. These new slots count requests, including HEAD, from admission through the last source read and the HTTP response closing. A disconnected client cannot cause replacement work to start while the original reads are still running. Other URLs remain available. A slow source can occupy a slot indefinitely. After rendering, the viewer closes connections that fail to drain the listing within 30 seconds, including any queued requests on that connection. The limit does not cap a single response's byte size, the number of mounted inboxes, socket buffers or memory used by other listeners.
+GET and HEAD share the same four slots. A request keeps its slot until its source reads settle or time out and the rendered response closes. Health checks and document requests bypass this limit.
+
+The listener allows 60 seconds in total for preferences and listing reads, including slow sources that are still making progress. On timeout, the viewer returns HTTP 503 with `Retry-After: 1`. The hub marks unfinished mounts unavailable and renders results from the remaining mounts. A disconnect or timeout signals local readers to stop starting new metadata reads. Native operations may remain blocked. Every unfinished read continues to count against a separate limit of four reads per source per listener until it settles. If all four stay blocked, the viewer immediately returns 503 on retries and the hub skips that source. Recovery requires a read to settle. The ordinary backend also shares eight metadata read permits across instances.
+
+The listener checks for outbound progress every 30 seconds while a page drains. It closes the connection, including queued requests, after a full interval without an increase in bytes written. Incoming requests cannot reset the check. Large pages submit one 8 KiB chunk at a time so completion of one write allows the next to start. A slow connection can continue across many checks, although a write that stalls for a full interval can still time out. Progress is measured across the connection, including earlier responses in a pipeline.
+
+The limits do not cap page size, socket buffers, the number of mounts or memory used by other listeners. A hub can still have up to four outstanding reads per mounted source. The measurements below predate the timeout and chunking changes.
 
 ## Reproduce
 
