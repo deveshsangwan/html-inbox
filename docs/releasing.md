@@ -2,6 +2,38 @@
 
 The source workspace uses Node.js 24, Corepack, and the pinned pnpm lockfile. The published `html-inbox` CLI supports Node.js 20 or newer and ships an ncc entry point and its lazily loaded chunks with no runtime package dependencies. Publish `packages/cli`, never the private workspace root.
 
+## Prepare 0.7.4
+
+Use `main`, version `0.7.4` and tag `latest` after approval. Keep both skill fallbacks at 0.7.1. Include the [upgrade notes](../CHANGELOG.md#upgrade-to-074) and replace the unreleased heading with the release date when cutting the patch.
+
+Coordinate the merge with the release owner. Merging these site changes into `main` triggers [GitHub Pages](../.github/workflows/pages.yml), so the CLI reference can show 0.7.4 while npm still serves 0.7.3. Wait for Verify on the merge commit and confirm that the `npm` environment requires approval before dispatching [Publish npm release](#publish-with-github-actions).
+
+Before dispatch, check an upgrade from the published 0.7.3 archive. In a clean checkout with pinned dependencies installed, run the following from the repository root on Linux with Node 24. Set `NODE20_BIN` to the absolute directory containing Node 20 and its npm. The checksum pins the previous release to the bytes recorded by npm.
+
+```bash
+set -euo pipefail
+: "${NODE20_BIN:?Set NODE20_BIN to the Node 20 bin directory}"
+test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+test "$("$NODE20_BIN/node" -p 'process.versions.node.split(".")[0]')" = 20
+archives=$(mktemp -d)
+previous="$archives/html-inbox-0.7.3.tgz"
+candidate="$archives/html-inbox-0.7.4.tgz"
+curl -fsS https://registry.npmjs.org/html-inbox/-/html-inbox-0.7.3.tgz -o "$previous"
+echo "8f3bef357bd2722ca2a4df10f22a7226066eb1938ac27ce278a46132eaf2172456f26ab89196825824100064526820170966bcf5bf96f257ed97a02a6dde27c9  $previous" | sha512sum -c -
+(cd ./packages/cli && npm pack --ignore-scripts=false --pack-destination "$archives")
+sha512sum "$candidate" > "$candidate.sha512"
+node scripts/package-smoke.mjs "$candidate" --upgrade-from "$previous"
+sha512sum -c "$candidate.sha512"
+PATH="$NODE20_BIN:$PATH" node scripts/package-smoke.mjs "$candidate" --upgrade-from "$previous"
+sha512sum -c "$candidate.sha512"
+```
+
+The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Network replication and service upgrades need separate checks.
+
+**Before approving the `npm` deployment**, download the `html-inbox-v0.7.4` artifact from that Publish npm release run and extract it into an empty directory. Compare the SHA-512 of the extracted `html-inbox-0.7.4.tgz` with the local digest in `$candidate.sha512`. The workflow runs the installed upgrade from the checksum-pinned 0.7.3 package on both Node 24 and 20 for 0.7.4, using this same candidate archive before upload. Other versions retain the ordinary smoke checks.
+
+If the digests differ, hold approval and investigate. From the dispatched commit, set `candidate` to the absolute path of the extracted tarball and repeat the last five commands above. Approve only after accounting for the difference, passing both upgrade checks against the verified 0.7.3 archive and confirming the workflow tarball stayed unchanged. Record both digests and the results with the release evidence.
+
 ## Prepare 0.7.2
 
 This patch release accepts a changed device number for an otherwise unchanged managed inbox and replaces the library's toolbar. Use `main`, version `0.7.2` and tag `latest`. It keeps the 0.7.1 commands, viewer protocol 3, managed ledger schema 1 and ownership schema 2. Both skill fallbacks stay pinned to the published 0.7.1. Include the [0.7.2 upgrade notes](../CHANGELOG.md#upgrade-to-072).
@@ -167,7 +199,7 @@ Complete any npm authentication or 2FA challenge. Local publication does not cla
 
 The [Publish npm release workflow](../.github/workflows/publish.yml) verifies source and browser tests, builds a tarball, runs installed-package smoke against that exact tarball, uploads it as an artifact, and publishes it through npm's trusted-publishing identity. The build job installs dependencies and runs tests without permission to request an identity token. It smoke-tests the same archive on Node 24 and Node 20 and checks its digest after each run. A separate publishing job on a fresh GitHub-hosted Linux runner uses Node.js 24 and `id-token: write`. It fetches the public branch tip without saving checkout credentials. It downloads the archive outside the checkout and compares its SHA-512 to the build job’s pre-smoke digest before publishing with scripts disabled. It needs no npm token secret.
 
-The first authorized dispatch will be the first end-to-end check of GitHub artifact transfer, identity exchange, publication and registry confirmation together. Local fixtures use a recording substitute for publication. Never dispatch this workflow as a test.
+Local fixtures use a recording substitute for publication. Never dispatch this workflow as a test.
 
 The package owner must configure a trusted publisher once in [html-inbox package settings](https://www.npmjs.com/package/html-inbox/access). Use these exact values:
 
