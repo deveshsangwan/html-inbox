@@ -28,6 +28,9 @@
       return;
     }
 
+    // The tag reads document.cookie even with storage denied. In this opaque
+    // frame the native getter throws. Expose a constant empty string only here.
+    Object.defineProperty(document, "cookie", { value: "" });
     window.dataLayer = [];
 
     function gtag() {
@@ -41,15 +44,17 @@
       ad_personalization: "denied",
     });
     gtag("set", "ads_data_redaction", true);
-    gtag("js", new Date());
-    gtag("config", measurementId, {
+
+    // Initialization can capture the frame URL and title before config runs.
+    gtag("set", {
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
       page_location: origin + path,
       page_title: path,
       page_referrer: "",
-      send_page_view: true,
     });
+    gtag("js", new Date());
+    gtag("config", measurementId, { send_page_view: true });
 
     const tag = document.createElement("script");
     tag.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;

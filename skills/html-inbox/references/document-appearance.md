@@ -14,7 +14,7 @@ For JavaScript-rendered charts, update theme-dependent labels and surfaces after
 
 ## Preserve authored colors
 
-Pair theme-aware surrounding text and surfaces without blanket inversion or global text overrides. Keep photographs, image colors, and chart series meaningful. An intentionally white resume, invoice, or print preview should declare its own `color-scheme: light`, white background, and dark text together. The repository's [appearance example](https://github.com/deveshsangwan/html-inbox/blob/main/examples/appearance.html) shows one. When a single background is the document's identity, such as a poster or an illustrated plan, the whole document may keep that one palette: declare the matching `color-scheme` and pair every color itself. Theme-aware surrounding text must not inherit the paper's fixed colors.
+Pair theme-aware surrounding text and surfaces without blanket inversion or global text overrides. Keep photographs, image colors, and chart series meaningful. An intentionally white resume, invoice, or print preview should declare its own `color-scheme: light`, white background, and dark text together. When a single background is the document's identity, such as a poster or an illustrated plan, the whole document may keep that one palette: declare the matching `color-scheme` and pair every color itself. Theme-aware surrounding text must not inherit the paper's fixed colors.
 
 ## Verification
 

@@ -84,6 +84,14 @@
             </ul>
           </div>
           <div class="docs-nav-group">
+            <p class="docs-nav-label">Tutorials</p>
+            <ul>
+              <li><a href="saved-reviews.html">Save and find reviews</a></li>
+              <li><a href="phone-reading.html">Read on your phone</a></li>
+              <li><a href="personal-sync.html">Sync personal reports</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
             <p class="docs-nav-label">Run and share</p>
             <ul>
               <li><a href="viewer.html">Viewer</a></li>
@@ -122,6 +130,14 @@
                 <li>
                   <a href="html-compatibility.html">HTML compatibility</a>
                 </li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Tutorials</p>
+              <ul>
+                <li><a href="saved-reviews.html">Save and find reviews</a></li>
+                <li><a href="phone-reading.html">Read on your phone</a></li>
+                <li><a href="personal-sync.html">Sync personal reports</a></li>
               </ul>
             </div>
             <div class="docs-nav-group">
@@ -206,9 +222,10 @@
         </p>
         <p>
           For automation, use <code>--json</code>. Normally let the exporter
-          generate the 128-bit capability. <code>--capability</code> can
-          reproduce a known path, but it must be a canonical 22-character
-          base64url encoding of exactly 16 bytes.
+          generate the 128-bit capability. To reuse a known path, pass
+          <code>--capability=&lt;value&gt;</code>. The equals sign keeps a
+          leading dash in the value from being read as an option. The value
+          must be a canonical 22-character base64url encoding of exactly 16 bytes.
         </p>
         <div class="docs-code">
           <pre

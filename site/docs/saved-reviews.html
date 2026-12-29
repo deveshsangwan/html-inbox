@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#e6ebee" />
+    <meta
+      name="description"
+      content="Save a standalone review before worktree cleanup, then search versions and reopen the saved copy in a new Codex chat or Claude Code."
+    />
+    <title>Keep a report across Codex chats and Git worktrees | HTML Inbox docs</title>
+    <link
+      rel="canonical"
+      href="https://deveshsangwan.github.io/html-inbox/docs/saved-reviews.html"
+    />
+    <link rel="icon" type="image/png" sizes="192x192" href="../assets/favicon.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="../assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="../assets/favicon.png" />
+    <script src="../assets/theme.js"></script>
+    <link rel="stylesheet" href="../assets/site.css" />
+    <link rel="stylesheet" href="../assets/docs.css" />
+    <script src="../assets/site.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell nav">
+        <a class="brand" href="../" aria-label="HTML Inbox home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+              <path
+                d="M3.5 4h13v12h-13zM3.5 11h3.25l1.5 2h3.5l1.5-2h3.25"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
+          <span>HTML Inbox</span>
+        </a>
+        <nav class="nav-links" aria-label="Main navigation">
+          <a href="index.html" aria-current="true">Documentation</a>
+          <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
+          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
+          <button
+            class="theme-toggle"
+            type="button"
+            data-theme-toggle
+            aria-label="Switch to dark mode"
+            hidden
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="10"
+                cy="10"
+                r="7"
+                stroke="currentColor"
+                stroke-width="1.5"
+              />
+              <path d="M10 3a7 7 0 0 1 0 14V3Z" fill="currentColor" />
+            </svg>
+            <span data-theme-label>Dark mode</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+    <div class="shell docs-layout">
+      <aside class="docs-sidebar">
+        <nav class="docs-nav" aria-label="Documentation">
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Use HTML Inbox</p>
+            <ul>
+              <li>
+                <a href="index.html">Getting started</a>
+              </li>
+              <li><a href="agent-setup.html">Agent setup</a></li>
+              <li><a href="named-inboxes.html">Named inboxes and hubs</a></li>
+              <li><a href="publishing.html">Publish documents</a></li>
+              <li><a href="html-compatibility.html">HTML compatibility</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Tutorials</p>
+            <ul>
+              <li><a href="saved-reviews.html" aria-current="page">Save and find reviews</a></li>
+              <li><a href="phone-reading.html">Read on your phone</a></li>
+              <li><a href="personal-sync.html">Sync personal reports</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Run and share</p>
+            <ul>
+              <li><a href="viewer.html">Viewer</a></li>
+              <li><a href="lan.html">LAN access</a></li>
+              <li><a href="tailscale.html">Tailscale access</a></li>
+              <li><a href="boot-services.html">Boot services</a></li>
+              <li><a href="remote.html">Static and remote publishing</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Reference</p>
+            <ul>
+              <li><a href="security-storage.html">Security and storage</a></li>
+              <li><a href="cli-reference.html">CLI reference</a></li>
+              <li><a href="troubleshooting.html">Troubleshooting</a></li>
+              <li><a href="development.html">Development</a></li>
+            </ul>
+          </div>
+        </nav>
+      </aside>
+      <main class="docs-article" id="main">
+        <details class="docs-mobile-nav">
+          <summary>Documentation navigation</summary>
+          <nav class="docs-nav" aria-label="Mobile documentation">
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Use HTML Inbox</p>
+              <ul>
+                <li>
+                  <a href="index.html">Getting started</a>
+                </li>
+                <li><a href="agent-setup.html">Agent setup</a></li>
+                <li><a href="named-inboxes.html">Named inboxes and hubs</a></li>
+                <li><a href="publishing.html">Publish documents</a></li>
+                <li>
+                  <a href="html-compatibility.html">HTML compatibility</a>
+                </li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Tutorials</p>
+              <ul>
+                <li><a href="saved-reviews.html" aria-current="page">Save and find reviews</a></li>
+                <li><a href="phone-reading.html">Read on your phone</a></li>
+                <li><a href="personal-sync.html">Sync personal reports</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Run and share</p>
+              <ul>
+                <li><a href="viewer.html">Viewer</a></li>
+                <li><a href="lan.html">LAN access</a></li>
+                <li><a href="tailscale.html">Tailscale access</a></li>
+                <li><a href="boot-services.html">Boot services</a></li>
+                <li><a href="remote.html">Static and remote publishing</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Reference</p>
+              <ul>
+                <li>
+                  <a href="security-storage.html">Security and storage</a>
+                </li>
+                <li><a href="cli-reference.html">CLI reference</a></li>
+                <li><a href="troubleshooting.html">Troubleshooting</a></li>
+                <li><a href="development.html">Development</a></li>
+              </ul>
+            </div>
+          </nav>
+        </details>
+        <h1>Keep a report across Codex chats and Git worktrees</h1>
+        <p class="docs-lead">
+          Save a code review once, close the chat, then find it in a new Codex
+          session or in Claude Code. Try it with two versions of the same
+          review so you can tell which one you’re looking at after cleanup.
+        </p>
+
+        <h2 id="library">Pick a library outside the checkout</h2>
+        <p>
+          Use the same machine and OS account for both agents.
+          <a href="index.html#install">Install the CLI</a> for the terminal
+          steps and <a href="agent-setup.html#scope">add the skill to each agent</a>
+          for the prompts. These examples use the 0.7 CLI and a Mac or Linux shell.
+          Run <code>html-inbox inbox list --json</code> to check registered names
+          and paths first.
+        </p>
+        <p>
+          For a new library, pick an unused name and a private local directory
+          outside any worktree. If you already use the unregistered
+          <code>~/.html-inbox</code>, you can
+          <a href="named-inboxes.html#catalog">register that library</a> as
+          <code>reviews</code> instead and skip the create command below.
+          Creating a new one won’t move old reports.
+          Once you register an inbox, give scripts an
+          <a href="named-inboxes.html#selection">explicit destination</a>.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Create a new review library"><code>html-inbox inbox create reviews --home "$HOME/html-reviews"
+html-inbox viewer status --inbox reviews</code></pre>
+        </div>
+        <p>
+          Expect a stopped viewer with a loopback address on a fresh setup.
+          An existing library can remember LAN or Tailscale access. Check who
+          can read and delete reports before saving anything sensitive.
+          Keep both the library and its catalog private.
+          <a href="security-storage.html#storage">File permissions</a> don’t
+          encrypt reports or isolate agents running as you.
+        </p>
+        <p>
+          If status shows <code>conflict</code> because another viewer uses
+          the default port <code>3217</code>, leave it running. Start the new
+          viewer on a free port before publishing. For example, if
+          <code>4321</code> is free, run
+          <code>html-inbox viewer --inbox reviews --port 4321</code>.
+          Later publishes reuse that port unless
+          <a href="viewer.html#configuration"><code>HTML_INBOX_PORT</code></a>
+          overrides it.
+        </p>
+
+        <h2 id="save">Save the first review in Codex</h2>
+        <p>In a worktree with a change to review, adapt this prompt to your diff.</p>
+        <blockquote>
+          Review the checkout retry changes in my working tree. Put the main
+          risk and a test case in a standalone checkout-before.html with inline
+          styles. Use HTML Inbox to publish it to reviews with the title
+          “Checkout retries” and type review. Give me the saved link and ID.
+          Keep the viewer settings unchanged.
+        </blockquote>
+        <p>
+          Already have the file? Run this from its directory instead of asking
+          the agent to publish. For a dry run, save the
+          <a href="index.html#first-document">sample HTML</a> as
+          <code>checkout-before.html</code>.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Save an existing review"><code>html-inbox publish ./checkout-before.html --inbox reviews \
+  --title "Checkout retries" --type review</code></pre>
+        </div>
+        <p>
+          In a new inbox, a viewer startup failure can prevent the save.
+          If you don’t get a document URL, keep the source file and check
+          <code>html-inbox list --inbox reviews --json</code> for the filename
+          and creation time. After resolving the viewer issue, reopen an
+          existing copy from the library. Publish again only if the review
+          is missing.
+        </p>
+        <p>
+          Open the printed document URL on the host. Choose <strong>Back to
+          inbox</strong> and bookmark the library. The saved page is a copy.
+          Edits to the source won’t change it.
+        </p>
+
+        <h2 id="worktree">Check the copy before removing a worktree</h2>
+        <ol>
+          <li>
+            In the checkout, run <code>git rev-parse --show-toplevel</code>.
+            Run <code>html-inbox inbox list --json</code> and check that
+            the <code>home</code> for <code>reviews</code> is outside that
+            directory. Keep the catalog outside it too.
+          </li>
+          <li>
+            Check the saved page in the viewer, especially images and charts.
+            Publishing copies one HTML file. A sibling CSS file, image directory
+            or development server won’t come with it.
+            <a href="html-compatibility.html#embedded-resources">Embed the assets</a>
+            and publish a corrected copy if needed.
+          </li>
+          <li>
+            From a terminal outside the worktree, run the commands below.
+            Match the ID in the list to the end of the saved URL and reopen
+            the report. Keep the worktree until you’ve verified the saved
+            copy and saved any other work you need.
+          </li>
+        </ol>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Verify and reopen the saved copy"><code>html-inbox list --inbox reviews --json
+html-inbox viewer --inbox reviews</code></pre>
+        </div>
+        <p>
+          The list includes the ID, creation time and original filename. The
+          viewer command starts or reuses the reader and prints the library URL.
+          If the viewer stopped with the agent or the address changed, use
+          that current URL. You can repeat this check after cleanup.
+        </p>
+
+        <h2 id="reopen">Reopen it in a new chat or Claude Code</h2>
+        <p>Close the first chat. Try this from a different project.</p>
+        <blockquote>
+          Find “Checkout retries” in the reviews inbox with HTML Inbox.
+          Show the matching filenames, dates and IDs. Open the library for me
+          using its saved settings. Don’t publish another copy.
+        </blockquote>
+        <p>
+          If Claude Code sees an empty library, compare
+          <code>html-inbox inbox list --json</code> in both environments.
+          The <code>home</code> and <code>instanceId</code> should match.
+          Check the account and <code>HTML_INBOX_CATALOG_HOME</code>. A remote
+          shell or container may have a different filesystem even when the
+          inbox name matches. Agents share saved pages through the library.
+          HTML Inbox can’t recover a report that only existed in chat.
+        </p>
+
+        <h2 id="search">Find the right version</h2>
+        <p>
+          After the fix, have Claude Code write a follow-up to
+          <code>checkout-after.html</code>. For the dry run, save a second
+          sample with one sentence changed. Keep the title and type for this
+          series, and use the filename to tell the two runs apart.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Save a second review"><code>html-inbox publish ./checkout-after.html --inbox reviews \
+  --title "Checkout retries" --type review</code></pre>
+        </div>
+        <p>
+          Each publish gets a new ID. The newest review sits on top of
+          the earlier one. Choose <strong>1 earlier</strong> to expand it,
+          or press <kbd>/</kbd>, type <strong>Checkout</strong> and press
+          Enter. Drag the preview slider all the way left to see filenames.
+        </p>
+        <img src="../assets/review-search.png" width="1125" height="461" loading="lazy"
+          alt="Search results in reviews show checkout-after.html and checkout-before.html under the same title, Checkout retries." />
+        <p>
+          Search matches titles, types and original filenames. A phrase buried
+          in the body won’t find the page. Use a project name in titles and a
+          short set of types such as <code>review</code> and <code>plan</code>.
+          If you remember the layout better than the name, try
+          <a href="viewer.html#library">skimming the previews</a>.
+        </p>
+
+        <nav class="docs-page-links" aria-label="Adjacent documentation pages">
+          <a href="index.html">Getting started</a>
+          <a href="phone-reading.html">Next: Read on your phone</a>
+        </nav>
+        <p class="docs-source">
+          See a mistake?
+          <a href="https://github.com/deveshsangwan/html-inbox/issues">Report a documentation issue</a>.
+        </p>
+      </main>
+      <aside class="docs-toc">
+        <nav aria-label="On this page">
+          <p class="docs-toc-label">On this page</p>
+          <ul>
+            <li><a href="#library">Choose a library</a></li>
+            <li><a href="#save">Save from Codex</a></li>
+            <li><a href="#worktree">Before worktree removal</a></li>
+            <li><a href="#reopen">Reopen in either agent</a></li>
+            <li><a href="#search">Find a version</a></li>
+          </ul>
+        </nav>
+      </aside>
+    </div>
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <p>HTML Inbox is free, open source and MIT licensed.</p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/deveshsangwan/html-inbox">Source on GitHub</a>
+          <a href="https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE">License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

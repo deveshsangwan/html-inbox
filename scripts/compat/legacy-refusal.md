@@ -28,7 +28,7 @@ Exit zero from the probe means the experiment completed. The separate checker re
 
 ## Linux results on 27 December 2026
 
-The [raw reports](results/) and [archive hashes](results/archives.sha512) identify this historical run. Verify the archives from the directory containing the version folders with `sha512sum -c /path/to/archives.sha512`. Replay each report with `node scripts/compat/check-refusal.mjs scripts/compat/results/probe-24.19.0.json`, substituting the matching runtime filename.
+The checker accepts new JSON reports and gzip-compressed copies of the original bytes. The [raw reports](results/) and [archive hashes](results/archives.sha512) identify this historical run. Verify the archives from the directory containing the version folders with `sha512sum -c /path/to/archives.sha512`. Replay each report with `node scripts/compat/check-refusal.mjs scripts/compat/results/probe-24.19.0.json.gz`, substituting the matching runtime filename.
 
 The matrix used the public npm archives through 0.7.3 and the #161 candidate at 337f7563. Node 20.20.2, 24.19.0 and 26.15.1 each ran all six executables against ten layouts with three operations per layout. Each run used 0.7.3 to enroll the library. The seven observer and checker tests available at the time passed on each runtime. A preliminary setup failed the healthy managed control because directory copies had lost their private modes. All results below use explicit mode preservation and the original home inode.
 
