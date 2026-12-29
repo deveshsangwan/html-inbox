@@ -528,7 +528,13 @@ for (const mode of ["local", "static"]) {
     assert.equal(await page.locator(".empty-state:visible").count(), 1);
     assert.match(await page.locator(".empty-state:visible").innerText(), /Nothing matches "missing"/);
     await page.getByRole(mode === "local" ? "link" : "button", { name: "Clear search", exact: true }).click();
-    assert.equal(await command.isVisible(), true);
+
+    if (mode === "local") {
+      await page.waitForURL(`${inboxUrl}#document-search`);
+    }
+
+    await command.waitFor({ state: "visible" });
+    assert.equal(await search.inputValue(), "");
     assert.equal(await page.locator("[data-document-count]").textContent(), "0 documents");
   });
 }
