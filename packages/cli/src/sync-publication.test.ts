@@ -27,7 +27,7 @@ async function publicationFixture(t: TestContext) {
     credentialRef: "missing", tlsTrustRef: "missing", state: "reconnecting", lastError: null });
   const filePath = path.join(root, "report.html");
   await writeFile(filePath, "<!doctype html><html><body>durable synthetic report</body></html>");
-  const env = { PATH: process.env.PATH, HOME: root, HTML_INBOX_CATALOG_HOME: catalogHome, HTML_INBOX_HOME: entry.home };
+  const env = { PATH: process.env.PATH, HOME: root, HTML_INBOX_TELEMETRY_DISABLED: "1", HTML_INBOX_CATALOG_HOME: catalogHome, HTML_INBOX_HOME: entry.home };
   return { root, entry, store, route, filePath, env };
 }
 

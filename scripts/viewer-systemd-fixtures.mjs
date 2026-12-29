@@ -31,6 +31,7 @@ export async function withViewerSystemdFixture(supervised, exercise, {
       if (key.startsWith("HTML_INBOX_")) delete environment[key];
     }
 
+    environment.HTML_INBOX_TELEMETRY_DISABLED = "1";
     environment.HTML_INBOX_HOME = home;
     environment.HTML_INBOX_PORT = String(await findPort());
     const watchOwner = (owner) => {

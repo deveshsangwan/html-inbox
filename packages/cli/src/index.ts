@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isRecord } from "./validation";
 import { USAGE } from "./cli-usage";
-import { VIEWER_OWNER_PREFLIGHT } from "./cli-entrypoints";
+import { USAGE_SENDER, VIEWER_OWNER_PREFLIGHT } from "./cli-entrypoints";
 
 export { USAGE } from "./cli-usage";
 
@@ -56,8 +56,14 @@ export function getCliVersion(): string {
   return packageJson.version;
 }
 
-
-if (require.main === module) {
+if (require.main === module && process.argv.length === 3 && process.argv[2] === USAGE_SENDER && typeof process.send === "function") {
+  // Bound even DNS stalls in the detached helper. Register before loading the sender
+  // so the publishing process can disconnect immediately.
+  setTimeout(() => process.exit(0), 3000).unref();
+  process.once("message", (week: unknown) => {
+    void import("./cli-telemetry.js").then(({ sendUsage }) => sendUsage(week)).catch(() => {});
+  });
+} else if (require.main === module) {
   const isDeletionWorker = process.argv.length === 3 && process.argv[2] === "__delete-document" &&
     typeof process.send === "function" && process.connected;
   const execution = isDeletionWorker

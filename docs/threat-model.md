@@ -12,6 +12,10 @@ HTML Inbox protects the local viewer and local machine from untrusted HTML repor
 - Library selection follows the [named-inbox rules](named-inboxes.md#select-a-publishing-destination). With no registered entries or binding, storage defaults to `~/.html-inbox`. Names do not confer reader access.
 - The filesystem enforces Unix permission modes on POSIX, or the user has restricted Windows ACLs throughout the storage subtree as described below.
 
+## CLI usage boundary
+
+This build has no usage collector. A configured build would add a default outbound HTTPS request after an eligible local CLI save, even for a loopback-only inbox. That changes the network boundary. Before the first command, set `HTML_INBOX_TELEMETRY_DISABLED=1` or create `~/.html-inbox-telemetry-disabled` on the host running the CLI to prevent usage recording across inboxes. Report HTML, readers, exports and sync workers have no role in measurement. Review [the payload, network metadata and rollout gates](cli-usage.md) before configuring a release.
+
 ## Main Risks
 
 - Stored HTML script escapes its isolated document frame.
