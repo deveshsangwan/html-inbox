@@ -115,6 +115,17 @@ export function startHubHttpServer(
   return startReaderServer({ mounts, renderOptions }, configuration);
 }
 
+// Limit retained list results per listener independently of metadata read slots.
+const MAX_ACTIVE_LISTINGS = 4;
+const LISTING_READ_MS = 60_000;
+const LISTING_IDLE_MS = 30_000;
+const LISTING_CHUNK_BYTES = 8 * 1024;
+
+interface ListingAdmission {
+  active: number;
+  reads: Map<DocumentSource, { active: number }>;
+}
+
 async function startReaderServer(
   reader: ReaderConfiguration,
   configuration: ViewerNetworkConfig,
@@ -126,6 +137,7 @@ async function startReaderServer(
     ...reader.renderOptions,
     deletion: deletion ? { token: deletion.token } : undefined,
   } };
+  const listings: ListingAdmission = { active: 0, reads: new Map() };
   const pendingMutations = new Set<Promise<void>>();
   let isClosing = false;
   let closing: Promise<void> | undefined;
@@ -149,7 +161,7 @@ async function startReaderServer(
       }
     }
 
-    const handling = routeReaderRequest(reader, config, urls, request, response, deletion).catch((error: unknown) => {
+    const handling = routeReaderRequest(reader, config, urls, request, response, deletion, listings).catch((error: unknown) => {
       console.error(error);
 
       if (response.headersSent) {
@@ -199,6 +211,7 @@ async function routeReaderRequest(
   request: IncomingMessage,
   response: ServerResponse,
   deletion: ReturnType<typeof createViewerDocumentDeletion>,
+  listings: ListingAdmission,
 ): Promise<void> {
   if (!hasSingleHeader(request, "host") || !isAllowedViewerHost(request.headers.host, config, urls)) {
     sendText(response, 421, "Misdirected Request");
@@ -247,25 +260,18 @@ async function routeReaderRequest(
   }
 
   if (url.pathname === "/") {
-    const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
-    if ("mounts" in reader) {
-      const sources = await Promise.all(reader.mounts.map(async ({ name, source }) => {
-        try {
-          return { name, available: true, documents: await source.listDocuments() };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          console.error(`html-inbox: Hub source ${name} unavailable: ${message}`);
-
-          return { name, available: false, documents: [] };
-        }
-      }));
-      sendLibrary(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    if (listings.active >= MAX_ACTIVE_LISTINGS) {
+      sendLibraryBusy(response);
       return;
     }
 
-    const preferences = await readViewerPreferences(reader.preferencesHome);
-    const renderOptions = { ...reader.renderOptions, ...preferences };
-    sendLibrary(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    listings.active++;
+    try {
+      await serveLibrary(reader, url, request, response, listings, deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    } finally {
+      listings.active--;
+    }
+
     return;
   }
 
@@ -343,6 +349,153 @@ async function routeReaderRequest(
     console.error(`html-inbox: Hub source ${sourceName} unavailable: ${message}`);
 
     sendText(response, 503, "Inbox unavailable. Results may be incomplete.");
+  }
+}
+
+function sendLibraryBusy(response: ServerResponse) {
+  response.setHeader("Retry-After", "1");
+  sendText(response, 503, "Library busy. Try again shortly.");
+}
+
+async function readListing(
+  reads: ListingAdmission["reads"],
+  source: DocumentSource,
+  signal: AbortSignal,
+  preferencesHome?: string,
+) {
+  const pending = reads.get(source) ?? { active: 0 };
+  if (pending.active >= MAX_ACTIVE_LISTINGS) {
+    return;
+  }
+
+  // A timeout cannot interrupt a native read. Keep it charged to its source
+  // until it settles, without retaining the HTTP request or other mounts.
+  pending.active++;
+  reads.set(source, pending);
+
+  try {
+    const preferences = preferencesHome ? await readViewerPreferences(preferencesHome) : undefined;
+    if (signal.aborted) {
+      return;
+    }
+
+    const documents = await source.listDocuments(signal);
+
+    return { documents, preferences };
+  } finally {
+    pending.active--;
+    if (pending.active === 0) {
+      reads.delete(source);
+    }
+  }
+}
+
+async function renderListing(
+  reader: ReaderConfiguration,
+  url: URL,
+  reads: ListingAdmission["reads"],
+  socket: IncomingMessage["socket"],
+) {
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  socket.once("close", cancel);
+
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+      cancel();
+    }, LISTING_READ_MS);
+    timer.unref?.();
+  });
+
+  try {
+    if ("mounts" in reader) {
+      const sources = await Promise.all(reader.mounts.map(async ({ name, source }) => {
+        try {
+          const result = await Promise.race([readListing(reads, source, controller.signal), expired]);
+
+          return { name, available: !!result, documents: result?.documents ?? [] };
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error(`html-inbox: Hub source ${name} unavailable: ${message}`);
+          }
+
+          return { name, available: false, documents: [] };
+        }
+      }));
+
+      if (socket.destroyed) {
+        return;
+      }
+
+      return renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions);
+    }
+
+    const result = await Promise.race([readListing(reads, reader.source, controller.signal, reader.preferencesHome), expired]);
+    if (!result || socket.destroyed) {
+      return;
+    }
+
+    return renderIndex(result.documents, query, { ...reader.renderOptions, ...result.preferences });
+  } catch (error) {
+    if (!socket.destroyed) {
+      throw error;
+    }
+  } finally {
+    clearTimeout(timer);
+    socket.off("close", cancel);
+  }
+}
+
+async function serveLibrary(
+  reader: ReaderConfiguration,
+  url: URL,
+  request: IncomingMessage,
+  response: ServerResponse,
+  listings: ListingAdmission,
+  csp: string,
+) {
+  const socket = request.socket;
+  const body = await renderListing(reader, url, listings.reads, socket);
+  if (response.destroyed || socket.destroyed) {
+    return;
+  }
+
+  if (body === undefined) {
+    sendLibraryBusy(response);
+    return;
+  }
+
+  // Node 20 may never close a response queued behind another pipelined request.
+  let release = () => {};
+  const closed = new Promise<void>(resolve => { release = resolve; });
+  response.once("close", release);
+  socket.once("close", release);
+
+  let timer: NodeJS.Timeout | undefined;
+  function watchProgress() {
+    const written = socket.bytesWritten;
+    timer = setTimeout(() => {
+      if (socket.bytesWritten === written) {
+        socket.destroy();
+        return;
+      }
+
+      watchProgress();
+    }, LISTING_IDLE_MS);
+  }
+
+  try {
+    sendLibrary(response, body, csp);
+    watchProgress();
+    await closed;
+  } finally {
+    clearTimeout(timer);
+    response.off("close", release);
+    socket.off("close", release);
   }
 }
 
@@ -488,7 +641,32 @@ function sendLibrary(response: ServerResponse, body: string, csp: string): void 
     }),
     "Cache-Control": "private, no-cache",
   });
-  response.end(body);
+  if (response.req.method === "HEAD" || Buffer.byteLength(body) <= LISTING_CHUNK_BYTES) {
+    response.end(body);
+    return;
+  }
+
+  // bytesWritten includes queued bytes. Submit only one chunk at a time so
+  // a large page reports progress only as previous writes complete.
+  const bytes = Buffer.from(body);
+  let offset = 0;
+  function writeNext(error?: Error | null) {
+    if (error || response.destroyed) {
+      response.destroy();
+      return;
+    }
+
+    if (bytes.length - offset <= LISTING_CHUNK_BYTES) {
+      response.end(bytes.subarray(offset));
+      return;
+    }
+
+    const start = offset;
+    offset += LISTING_CHUNK_BYTES;
+    response.write(bytes.subarray(start, offset), writeNext);
+  }
+
+  writeNext();
 }
 
 function sendJson(response: ServerResponse, body: unknown): void {

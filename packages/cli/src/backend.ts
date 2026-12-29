@@ -123,15 +123,20 @@ export class LocalDocumentBackend implements DocumentBackend {
     }), operation, signal);
   }
 
-  async listDocuments(): Promise<DocumentMetadata[]> {
-    return this.listCurrentDocuments();
+  async listDocuments(signal?: AbortSignal): Promise<DocumentMetadata[]> {
+    signal?.throwIfAborted();
+
+    return this.listCurrentDocuments(undefined, signal);
   }
 
-  private async listCurrentDocuments(managed?: DocumentReadView): Promise<DocumentMetadata[]> {
+  private async listCurrentDocuments(managed?: DocumentReadView, signal?: AbortSignal): Promise<DocumentMetadata[]> {
     if (await ManagedSyncStore.isEnrolled(this.home)) {
-      return (managed ?? new ManagedSyncStore(this.home)).listDocuments();
+      return managed
+        ? managed.listDocuments()
+        : new ManagedSyncStore(this.home).listDocuments(signal);
     }
 
+    signal?.throwIfAborted();
     await this.prepareStorage();
     const documentsDir = path.join(this.home, "documents");
     let entries: string[];
@@ -159,6 +164,7 @@ export class LocalDocumentBackend implements DocumentBackend {
             return;
           }
 
+          signal?.throwIfAborted();
           documents[index] = await this.readMetadata(entries[index]);
         } catch (error) {
           if (!hasFailed) {
@@ -181,6 +187,8 @@ export class LocalDocumentBackend implements DocumentBackend {
     if (hasFailed) {
       throw firstError;
     }
+
+    signal?.throwIfAborted();
 
     return documents
       .filter((metadata): metadata is DocumentMetadata => metadata !== null)
