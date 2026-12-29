@@ -14,6 +14,12 @@ Use it to revisit a report after a coding session or keep it when removing a Git
 - [Sync reports over a local network (LAN) or Tailscale](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync): Back up before opting in on Linux or macOS. Configure approved routes, TLS, credentials and workers separately. Sync uses HTTPS on either network. Neither viewer mode enables sync. Verify delivery at the destination. Deleting an original propagates on authorized reconnection. Deleting an import hides it locally. Managed storage retains the bytes.
 - [CLI reference](https://deveshsangwan.github.io/html-inbox/docs/cli-reference.html): Commands, library selection, structured output and managed delivery states.
 
+## Tutorials
+
+- [Keep a review across chats and worktrees](https://deveshsangwan.github.io/html-inbox/docs/saved-reviews.html): Check the saved copy before Git cleanup. Reopen it in Codex or Claude Code and search for a specific version.
+- [Read a Claude Code report on a phone](https://deveshsangwan.github.io/html-inbox/docs/phone-reading.html): Check the host's viewer, choose trusted LAN or Tailscale access and switch back to loopback.
+- [Sync a Mac’s personal inbox to a home server](https://deveshsangwan.github.io/html-inbox/docs/personal-sync.html): Leave work out of the route, configure both workers and verify the test report on the destination.
+
 ## Storage and sharing
 
 - [HTML compatibility](https://deveshsangwan.github.io/html-inbox/docs/html-compatibility.html): Standalone files, scripts, images and viewer restrictions.

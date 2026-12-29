@@ -140,7 +140,7 @@ jobs:
 
       - name: Website integrity
         if: startsWith(matrix.shard, '1/')
-        run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs scripts/site-discovery.test.mjs
+        run: node scripts/verify-site.mjs && node --test scripts/site-theme.test.mjs scripts/site-discovery.test.mjs scripts/site-indexnow.test.mjs
 
   skills:
     needs: plan
@@ -200,6 +200,10 @@ jobs:
       - name: Build
         id: build
         run: pnpm build
+
+      # Checkout's temporary Git config is gone when the plugin tests read HEAD.
+      - name: Trust the mounted checkout in the browser container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Browser tests on Node 24
         run: node scripts/run-browser-tests.mjs

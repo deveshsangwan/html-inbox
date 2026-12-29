@@ -268,12 +268,19 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
       'archive="html-inbox-${RELEASE_VERSION}.tgz"',
       'sha512sum "$archive" > "$RUNNER_TEMP/release.sha512"',
       'echo "sha512=$digest" >> "$GITHUB_OUTPUT"',
-      'node scripts/package-smoke.mjs "$archive"', digestCheck],
+      "bash scripts/smoke-release.sh", digestCheck],
     ["node-version: 20"],
-    [version, 'node scripts/package-smoke.mjs "html-inbox-${RELEASE_VERSION}.tgz"', digestCheck],
+    [version, "bash scripts/smoke-release.sh", digestCheck],
     ["uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
       "name: html-inbox-v${{ steps.release.outputs.version }}", "path: html-inbox-${{ steps.release.outputs.version }}.tgz"],
   ]);
+
+  const smoke = readFileSync(new URL("./smoke-release.sh", import.meta.url), "utf8");
+  assert.ok(smoke.includes('archive="html-inbox-${RELEASE_VERSION:?}.tgz"'));
+  assert.ok(smoke.includes('exec node scripts/package-smoke.mjs "$archive"'));
+  const pin = smoke.indexOf("sha512sum --strict --check -");
+  assert.ok(pin >= 0 && smoke.indexOf('node scripts/package-smoke.mjs "$archive" --upgrade-from "$previous"') > pin);
+  assert.doesNotMatch(publish, /smoke-release/);
 
   checkSteps(publish, [
     ["uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53",
