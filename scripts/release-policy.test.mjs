@@ -280,6 +280,8 @@ test("the publish workflow checks the tested archive, tip and tag in order", () 
   assert.ok(smoke.includes('exec node scripts/package-smoke.mjs "$archive"'));
   const pin = smoke.indexOf("sha512sum --strict --check -");
   assert.ok(pin >= 0 && smoke.indexOf('node scripts/package-smoke.mjs "$archive" --upgrade-from "$previous"') > pin);
+  assert.ok(smoke.indexOf('node scripts/patch-upgrade-network.mjs "$work/previous/package/bundle/index.js" "$work/candidate/package/bundle/index.js"') >
+    smoke.indexOf('node scripts/package-smoke.mjs "$archive" --upgrade-from "$previous"'));
   assert.doesNotMatch(publish, /smoke-release/);
 
   checkSteps(publish, [

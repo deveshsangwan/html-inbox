@@ -28,11 +28,11 @@ PATH="$NODE20_BIN:$PATH" node scripts/package-smoke.mjs "$candidate" --upgrade-f
 sha512sum -c "$candidate.sha512"
 ```
 
-The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Network replication and service upgrades need separate checks.
+The optional second archive must be the preceding stable patch. The check installs both archives offline, creates disposable named libraries and stops the previous viewer before opening the same library with the candidate. It checks original and new report bytes in the replacement export, appearance, export ownership and managed document identity. The managed case uses local-only delivery on POSIX. Follow the [mixed-version HTTPS check](../scripts/patch-upgrade-network.md) with these same archives before discarding them. Installed service upgrades require separate checks. Retain the candidate digest with the release evidence and compare it with the artifact from the approved build.
 
 **Before approving the `npm` deployment**, download the `html-inbox-v0.7.4` artifact from that Publish npm release run and extract it into an empty directory. Compare the SHA-512 of the extracted `html-inbox-0.7.4.tgz` with the local digest in `$candidate.sha512`. The workflow runs the installed upgrade from the checksum-pinned 0.7.3 package on both Node 24 and 20 for 0.7.4, using this same candidate archive before upload. Other versions retain the ordinary smoke checks.
 
-If the digests differ, hold approval and investigate. From the dispatched commit, set `candidate` to the absolute path of the extracted tarball and repeat the last five commands above. Approve only after accounting for the difference, passing both upgrade checks against the verified 0.7.3 archive and confirming the workflow tarball stayed unchanged. Record both digests and the results with the release evidence.
+If the digests differ, hold approval and investigate. From the dispatched commit, set `candidate` to the absolute path of the extracted tarball and repeat the last five commands above. Approve only after accounting for the difference, passing both upgrade checks and the mixed-version HTTPS check against the verified 0.7.3 archive, and confirming the workflow tarball stayed unchanged. Record both digests and the results with the release evidence.
 
 ## Prepare 0.7.2
 
