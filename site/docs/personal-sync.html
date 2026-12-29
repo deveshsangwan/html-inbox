@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#e6ebee" />
+    <meta
+      name="description"
+      content="Keep work on your Mac and copy personal HTML reports to a home server over Tailscale. Set up one managed route and verify delivery."
+    />
+    <title>Sync personal reports from a Mac to a home server | HTML Inbox docs</title>
+    <link
+      rel="canonical"
+      href="https://deveshsangwan.github.io/html-inbox/docs/personal-sync.html"
+    />
+    <link rel="icon" type="image/png" sizes="192x192" href="../assets/favicon.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="../assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="../assets/favicon.png" />
+    <script src="../assets/theme.js"></script>
+    <link rel="stylesheet" href="../assets/site.css" />
+    <link rel="stylesheet" href="../assets/docs.css" />
+    <script src="../assets/site.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell nav">
+        <a class="brand" href="../" aria-label="HTML Inbox home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+              <path
+                d="M3.5 4h13v12h-13zM3.5 11h3.25l1.5 2h3.5l1.5-2h3.25"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
+          <span>HTML Inbox</span>
+        </a>
+        <nav class="nav-links" aria-label="Main navigation">
+          <a href="index.html" aria-current="true">Documentation</a>
+          <a href="https://github.com/deveshsangwan/html-inbox">GitHub</a>
+          <a href="https://www.npmjs.com/package/html-inbox">npm</a>
+          <button
+            class="theme-toggle"
+            type="button"
+            data-theme-toggle
+            aria-label="Switch to dark mode"
+            hidden
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="10"
+                cy="10"
+                r="7"
+                stroke="currentColor"
+                stroke-width="1.5"
+              />
+              <path d="M10 3a7 7 0 0 1 0 14V3Z" fill="currentColor" />
+            </svg>
+            <span data-theme-label>Dark mode</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+    <div class="shell docs-layout">
+      <aside class="docs-sidebar">
+        <nav class="docs-nav" aria-label="Documentation">
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Use HTML Inbox</p>
+            <ul>
+              <li>
+                <a href="index.html">Getting started</a>
+              </li>
+              <li><a href="agent-setup.html">Agent setup</a></li>
+              <li><a href="named-inboxes.html">Named inboxes and hubs</a></li>
+              <li><a href="publishing.html">Publish documents</a></li>
+              <li><a href="html-compatibility.html">HTML compatibility</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Tutorials</p>
+            <ul>
+              <li><a href="saved-reviews.html">Save and find reviews</a></li>
+              <li><a href="phone-reading.html">Read on your phone</a></li>
+              <li><a href="personal-sync.html" aria-current="page">Sync personal reports</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Run and share</p>
+            <ul>
+              <li><a href="viewer.html">Viewer</a></li>
+              <li><a href="lan.html">LAN access</a></li>
+              <li><a href="tailscale.html">Tailscale access</a></li>
+              <li><a href="boot-services.html">Boot services</a></li>
+              <li><a href="remote.html">Static and remote publishing</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
+            <p class="docs-nav-label">Reference</p>
+            <ul>
+              <li><a href="security-storage.html">Security and storage</a></li>
+              <li><a href="cli-reference.html">CLI reference</a></li>
+              <li><a href="troubleshooting.html">Troubleshooting</a></li>
+              <li><a href="development.html">Development</a></li>
+            </ul>
+          </div>
+        </nav>
+      </aside>
+      <main class="docs-article" id="main">
+        <details class="docs-mobile-nav">
+          <summary>Documentation navigation</summary>
+          <nav class="docs-nav" aria-label="Mobile documentation">
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Use HTML Inbox</p>
+              <ul>
+                <li>
+                  <a href="index.html">Getting started</a>
+                </li>
+                <li><a href="agent-setup.html">Agent setup</a></li>
+                <li><a href="named-inboxes.html">Named inboxes and hubs</a></li>
+                <li><a href="publishing.html">Publish documents</a></li>
+                <li>
+                  <a href="html-compatibility.html">HTML compatibility</a>
+                </li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Tutorials</p>
+              <ul>
+                <li><a href="saved-reviews.html">Save and find reviews</a></li>
+                <li><a href="phone-reading.html">Read on your phone</a></li>
+                <li><a href="personal-sync.html" aria-current="page">Sync personal reports</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Run and share</p>
+              <ul>
+                <li><a href="viewer.html">Viewer</a></li>
+                <li><a href="lan.html">LAN access</a></li>
+                <li><a href="tailscale.html">Tailscale access</a></li>
+                <li><a href="boot-services.html">Boot services</a></li>
+                <li><a href="remote.html">Static and remote publishing</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
+              <p class="docs-nav-label">Reference</p>
+              <ul>
+                <li>
+                  <a href="security-storage.html">Security and storage</a>
+                </li>
+                <li><a href="cli-reference.html">CLI reference</a></li>
+                <li><a href="troubleshooting.html">Troubleshooting</a></li>
+                <li><a href="development.html">Development</a></li>
+              </ul>
+            </div>
+          </nav>
+        </details>
+        <h1>Sync personal reports from a Mac to a home server</h1>
+        <p class="docs-lead">
+          Keep work reviews on your Mac. Send personal reports over Tailscale
+          to an always-on Linux or macOS server so you can read them after you
+          close the laptop. Start with a harmless test report and verify the
+          copy on the server.
+        </p>
+        <p>
+          If you only need a link while the Mac is awake,
+          <a href="phone-reading.html">open its viewer on your phone</a>.
+          Sync is a separate setup with two workers, HTTPS certificates
+          and an approved route. Tailscale provides network connectivity.
+          Tailscale Serve and the HTML Inbox viewer can stay off during setup.
+        </p>
+
+        <h2 id="scope">Decide what can leave the Mac</h2>
+        <p>
+          Select by inbox. A route can carry earlier reports as well as new
+          ones. A filename, type or search filter won’t exclude work documents.
+          If your current archive is mixed, create a fresh personal inbox and
+          publish only the files you intend to share. Leave work out of shared
+          hubs as well.
+        </p>
+        <p>
+          Use compatible <a href="index.html#install">0.7 CLIs</a> on both
+          machines. Inspect <code>html-inbox inbox list --json</code> on each.
+          For new libraries, use unused names and private directories.
+          <a href="named-inboxes.html#catalog">Register existing libraries</a>
+          in place instead of recreating them.
+        </p>
+        <p>
+          On each host, give scripts an
+          <a href="named-inboxes.html#selection">explicit destination</a>
+          before registering the first inbox. Scripts that relied on the
+          automatic choice of <code>~/.html-inbox</code> can keep using it
+          with <code>--home "$HOME/.html-inbox"</code>.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Create separate inboxes on the Mac"><code>html-inbox inbox create work --home "$HOME/html-work"
+html-inbox inbox create personal --home "$HOME/html-personal"</code></pre>
+        </div>
+        <p>On the home server, create just the receiving library.</p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Create the server inbox"><code>html-inbox inbox create personal --home "$HOME/html-personal"</code></pre>
+        </div>
+        <p>
+          The names match for convenience. Each library needs its own identity.
+          Don’t copy an enrolled directory between machines.
+        </p>
+
+        <h2 id="enroll">Enroll only the two personal inboxes</h2>
+        <aside class="docs-note">
+          <p>
+            Enrollment changes the storage format. Before proceeding, stop
+            writers, viewers, hubs and any independent workers for these
+            libraries, verify they’ve stopped and
+            <a href="security-storage.html#backup">make private backups</a>.
+            Review <a href="named-inboxes.html#upgrade-060">compatibility</a>
+            first. Managed sync requires Linux or macOS.
+          </p>
+        </aside>
+        <p>Run this once on each host for its own new personal inbox.</p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Enroll each personal inbox"><code>html-inbox sync enroll --inbox personal --yes --json</code></pre>
+        </div>
+        <p>
+          Expect <code>enrolled</code> to be true and the two
+          <code>peerId</code> values to differ. Each is the local inbox UUID.
+          Keep both IDs and the Mac’s public <code>origin</code> details handy.
+          Get them again with <code>html-inbox sync status --inbox personal --json</code>.
+        </p>
+
+        <h2 id="route">Configure one Mac-to-server route</h2>
+        <p>
+          Reports flow from Mac to server. The Mac can push and the server
+          can pull, so allow each host to reach the other’s worker port over
+          the tailnet. On each host, prepare <code>runtime.json</code> and
+          <code>mapping.json</code> in <code>$HOME/.config/inbox-sync</code>
+          using the <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-interface.md#configuration">complete JSON templates</a>.
+          Keep the required fields and replace the loopback examples.
+        </p>
+        <ul>
+          <li>
+            Give each listener its own machine’s Tailscale IP and an available
+            port, for example <code>43210</code>. Provision a TLS key and
+            certificate on each host, valid for the address the other peer
+            uses. Configure trust for the issuing CA. The CLI won’t generate
+            certificates, pair devices or change your tailnet policy.
+          </li>
+          <li>
+            Provision the same random credential securely to both machines
+            in separate private files. Use a base64url token made from 32 to
+            96 random bytes. Keep secrets out of chat, arguments and JSON.
+            Reference owned files by absolute paths without symlinks. Use
+            mode <code>0700</code> for the directory and <code>0600</code>
+            for configuration, tokens and private keys.
+          </li>
+          <li>
+            Use one new route UUID at both ends, with
+            <code>expectedRevision</code> zero. Generate it once with
+            <code>node -p "crypto.randomUUID()"</code>. Both mappings use the
+            Mac UUID for <code>sourceInboxId</code>, the server UUID for
+            <code>destinationInboxId</code> and <code>personal</code> for
+            <code>localInboxName</code>.
+          </li>
+          <li>
+            In both <code>allowedOrigins</code> arrays, grant only the Mac’s
+            personal origin. Verify its ID, history epoch and public key
+            against the Mac’s output. Use <code>completeHistory: true</code>
+            and <code>redistribute: false</code> for this route. Match the
+            credential and trust references to each local runtime.
+          </li>
+        </ul>
+        <div class="docs-table-wrap" role="region" tabindex="0" aria-label="Values that differ by host">
+          <table>
+            <thead>
+              <tr><th scope="col">Field</th><th scope="col">Mac</th><th scope="col">Home server</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Runtime <code>intendedTarget</code></th><td>Server UUID for both <code>peerId</code> and <code>destinationInboxId</code></td><td><code>null</code></td></tr>
+              <tr><th scope="row">Route <code>direction</code></th><td><code>outbound</code></td><td><code>inbound</code></td></tr>
+              <tr><th scope="row">Route <code>peerId</code></th><td>Server UUID</td><td>Mac UUID</td></tr>
+              <tr><th scope="row">Route <code>peerUrl</code></th><td>Server worker HTTPS origin</td><td>Mac worker HTTPS origin</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Use an origin like <code>https://100.90.80.70:43210</code> with the
+          peer’s real address and worker port. The viewer URL won’t work here.
+          On each host, apply its own files.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Apply the local runtime and mapping on each host"><code>config="$HOME/.config/inbox-sync"
+html-inbox sync configure --inbox personal --config "$config/runtime.json" --json
+html-inbox sync mapping add --inbox personal --config "$config/mapping.json" --json</code></pre>
+        </div>
+        <p>
+          Compare the two hosts’ <code>sync mapping add</code> results.
+          The route ID and revision should match.
+          <code>reconnecting</code> is normal during setup. Enable the server
+          worker first, then run the same commands on the Mac.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Start each worker and inspect the route"><code>html-inbox sync worker enable --inbox personal --json
+html-inbox sync status --inbox personal --json</code></pre>
+        </div>
+        <p>
+          Check <code>worker.running</code> on both hosts and wait for the
+          route to become active. Enablement alone doesn’t prove startup
+          or install a boot service. If the route stalls, check peer addresses,
+          certificate names, credentials and the route’s retry error. See
+          <a href="https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md">worker operations</a>
+          for retries, supervision and removing a mapping.
+        </p>
+
+        <h2 id="verify">Prove the server has a copy</h2>
+        <p>
+          On the Mac, save the <a href="index.html#first-document">sample page</a>
+          as <code>sync-check.html</code>. Check saved viewer access before
+          publishing, since publishing can start a viewer.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Publish a test from the Mac"><code>html-inbox publish ./sync-check.html --title "Home copy 01" \
+  --type test --inbox personal --json
+html-inbox list --inbox work</code></pre>
+        </div>
+        <p>
+          The work list should be unchanged. In the publish result,
+          <code>local.durable</code> confirms the Mac save. Look for
+          <code>delivery.state</code> of <code>confirmed</code> and the
+          server’s UUID in <code>delivery.receipt.receiverInboxId</code>.
+          If available, <code>viewer.url</code> opens the Mac’s reader.
+          On the server, check the received document separately.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Verify the received copy on the server"><code>html-inbox list --inbox personal
+html-inbox viewer --inbox personal</code></pre>
+        </div>
+        <p>
+          Find <strong>Home copy 01</strong> and open it on the server.
+          For phone access, <a href="phone-reading.html#access">configure
+          the server’s viewer</a> using <code>--inbox personal</code> throughout.
+          Anyone who can reach it can read and delete reports in that inbox.
+        </p>
+        <p>
+          For <code>pending</code> or <code>blocked</code> with a durable save,
+          keep <code>document.localId</code>. Replace <code>LOCAL_ID</code>
+          below and inspect the original delivery on the Mac. Republishing
+          creates a duplicate.
+        </p>
+        <div class="docs-code">
+          <pre role="region" tabindex="0" aria-label="Inspect a saved delivery on the Mac"><code>html-inbox sync status --inbox personal --document LOCAL_ID --json</code></pre>
+        </div>
+        <p>
+          Check <code>document.deliveries</code> for the route and
+          <code>isCommitted</code>. A
+          <a href="cli-reference.html#sync">local-only result</a> means no
+          foreground target was set. Background routes can still send the page.
+          Stopping a viewer leaves its worker running.
+        </p>
+        <p>For the next personal report, give your agent an explicit destination.</p>
+        <blockquote>
+          Publish my standalone garden plan to the personal inbox on this
+          Mac. Tell me separately whether it was saved locally and whether
+          the home server confirmed delivery. If it’s pending, keep the ID
+          and check status without republishing. Leave work and network
+          settings alone.
+        </blockquote>
+        <p>
+          Keep a separate backup. Deleting an original on the Mac propagates
+          to authorized copies when they reconnect. Deleting an import hides
+          it locally. Managed storage retains the bytes in both cases.
+        </p>
+
+        <nav class="docs-page-links" aria-label="Adjacent documentation pages">
+          <a href="phone-reading.html">Read on your phone</a>
+          <a href="named-inboxes.html">Next: Named inboxes and hubs</a>
+        </nav>
+        <p class="docs-source">
+          See a mistake?
+          <a href="https://github.com/deveshsangwan/html-inbox/issues">Report a documentation issue</a>.
+        </p>
+      </main>
+      <aside class="docs-toc">
+        <nav aria-label="On this page">
+          <p class="docs-toc-label">On this page</p>
+          <ul>
+            <li><a href="#scope">Choose the scope</a></li>
+            <li><a href="#enroll">Enroll personal inboxes</a></li>
+            <li><a href="#route">Configure the route</a></li>
+            <li><a href="#verify">Verify the copy</a></li>
+          </ul>
+        </nav>
+      </aside>
+    </div>
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <p>HTML Inbox is free, open source and MIT licensed.</p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/deveshsangwan/html-inbox">Source on GitHub</a>
+          <a href="https://github.com/deveshsangwan/html-inbox/blob/main/LICENSE">License</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

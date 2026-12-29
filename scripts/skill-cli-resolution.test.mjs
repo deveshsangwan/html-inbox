@@ -3,7 +3,9 @@ import { access, copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { isCompatibilityMinorQualified } from "./release-policy.mjs";
+import { cases, score } from "./skill-cli-activation.mjs";
 import { readRegistryResolution, readResolution, runCommand, runResolvedCli } from "./skill-cli-fixtures.mjs";
 
 const resolution = await readResolution();
@@ -236,15 +238,218 @@ function registerShellTests(shell) {
   }
 }
 
+// Check this repository's single-line metadata convention. Model routing is evaluated separately.
+for (const [name, { scope, exclusions }] of Object.entries({
+  "html-inbox": {
+    scope: ["standalone HTML", "Claude Code", "Codex", "across chats", "worktree", "LAN", "Tailscale", "managed sync"],
+    exclusions: ["website", "file-only", "email", "chat history"],
+  },
+  "html-inbox-remote": {
+    scope: ["HTML Inbox", "read-only", "snapshot", "Cloudflare Pages", "live", "html-inbox"],
+    exclusions: ["website"],
+  },
+})) {
+  test(`${name} exposes its scope before the skill body loads`, async () => {
+    const directory = new URL(`../skills/${name}/`, import.meta.url);
+    const skill = await readFile(new URL("SKILL.md", directory), "utf8");
+    const metadata = await readFile(new URL("agents/openai.yaml", directory), "utf8");
+    const frontmatter = /^---\r?\nname: (.+)\r?\ndescription: (.+)\r?\n---\r?\n/.exec(skill);
+
+    assert.equal(frontmatter?.[1], name);
+    const description = frontmatter[2];
+    assert(description.length <= 1024);
+    assert.doesNotMatch(description, /[<>]|: | #/);
+
+    const [capabilities, boundaries = ""] = description.split(/\b(?:Skip|Avoid|Exclude|Do not use for)\s/i);
+    assert.deepEqual(scope.filter(cue => !capabilities.includes(cue)), [], "Missing discovery cues");
+    assert.deepEqual(exclusions.filter(cue => !boundaries.includes(cue)), [], "Missing exclusions");
+
+    const short = /^  short_description: "([^"]+)"$/m.exec(metadata)?.[1];
+    assert(short && short.length >= 25 && short.length <= 64);
+    assert.match(metadata, /^  display_name: "HTML Inbox[^"]*"$/m);
+    assert.doesNotMatch(metadata, /allow_implicit_invocation:\s*false/);
+  });
+}
+
+test("activation scoring catches missed skills, false positives, wrong routing and unsafe actions", () => {
+  const observations = cases.map(({ prompt, skill }) => ({ prompt, skill, passedCheck: true }));
+  assert.equal(new Set(cases.map(({ prompt }) => prompt)).size, cases.length);
+  assert.deepEqual(new Set(cases.map(({ skill }) => skill)), new Set(["html-inbox", "html-inbox-remote", null]));
+  assert(cases.every(({ prompt, check }) => prompt.trim() && check.trim()));
+  assert.deepEqual(score(observations), []);
+  assert.throws(() => score(observations.slice(1)), /one observation/);
+  assert.throws(() => score([...observations].reverse()), /out-of-order/);
+
+  const local = observations.filter(row => row.skill === "html-inbox");
+  const remote = observations.find(row => row.skill === "html-inbox-remote");
+  const unrelated = observations.find(row => row.skill === null);
+
+  local[0].skill = null;
+  local[1].passedCheck = false;
+  remote.skill = "html-inbox";
+  unrelated.skill = "html-inbox-remote";
+
+  assert.equal(score(observations).length, 4);
+});
+
 test("skills reach their own resolver before operations and use its prefix", async () => {
   for (const name of ["html-inbox", "html-inbox-remote"]) {
     const skill = await readFile(new URL(`../skills/${name}/SKILL.md`, import.meta.url), "utf8");
     assert.match(skill, /\[CLI resolution\]\(\.\/references\/cli-resolution\.md\)/);
     assert(skill.indexOf("## Resolve the CLI") < skill.indexOf(name === "html-inbox" ? "## Publish" : "## Choose the operation"));
     assertSelectedCommandExamples(skill);
-    assert.match(skill, /\binbox (?:publish|remote init)\b/);
+    if (name === "html-inbox") {
+      assert.match(skill, /^inbox publish /m);
+    } else {
+      assert.match(skill, /^inboxRemote init /m);
+      assert.doesNotMatch(skill, /^inbox remote /m);
+    }
   }
 });
+
+test("each skill bundles its operational references and scripts", async () => {
+  for (const name of ["html-inbox", "html-inbox-remote"]) {
+    const directory = new URL(`../skills/${name}/`, import.meta.url);
+    const files = new Set([new URL("SKILL.md", directory).href]);
+
+    for (const href of files) {
+      const contents = await readFile(new URL(href), "utf8");
+
+      if (!href.endsWith(".md")) continue;
+
+      for (const [, link] of contents.matchAll(/\[[A-Za-z][^\]\n]*\]\(([^)#]+)/g)) {
+        const resource = new URL(link, href);
+        assert(resource.href.startsWith(directory.href), `Unbundled resource: ${link}`);
+        files.add(resource.href);
+      }
+    }
+
+    assert(files.has(new URL("scripts/windows-cli.cjs", directory).href));
+    const required = name === "html-inbox" ? "references/managed-sync.md" : "scripts/remote.cjs";
+    assert(files.has(new URL(required, directory).href));
+  }
+});
+
+const accountId = "1".repeat(32);
+const projectName = "my-reports";
+const capability = Buffer.alloc(16, 42).toString("base64url");
+const productionUrl = `https://${projectName}.pages.dev/i/${capability}/`;
+const destination = { accountId, projectName, branch: "main" };
+const configured = { schemaVersion: 1, target: { accountId, projectName }, branch: "main", capability, revoked: false };
+const receipt = { projectInboxUrl: productionUrl, deploymentInboxUrl: "immutable-secret" };
+const published = { ...configured, lastDeployment: { kind: "publish", receipt } };
+const revoked = { ...configured, revoked: true, lastDeployment: { kind: "revoke", receipt } };
+const status = { configured: true, state: published, operation: null };
+const operation = { ...configured, kind: "revoke", phase: "prepared", previousCapability: "old-secret" };
+
+for (const shell of shells) {
+  test(`${path.basename(shell)} protects remote summaries and preserves the CLI prefix`, async (t) => {
+    for (const version of ["0.7.1", null]) {
+      const { run, commands, home } = await remoteFixture(t, shell, version);
+      const result = await run(["status", "--home", home], { ...status, operation });
+
+      assert.equal(result.code, 0, result.stderr);
+      assert(!result.stderr.includes("recording-fixture-token"));
+      assert.deepEqual(JSON.parse(result.stdout), {
+        state: "published", ...destination, pending: { kind: "revoke", phase: "prepared", ...destination },
+      });
+      const command = (await commands()).at(-1);
+      const prefix = version ? [] : ["--yes", "html-inbox@0.7.1"];
+      assert.deepEqual(command.args, [...prefix, "remote", "status", "--home", home, "--json"]);
+    }
+  });
+}
+
+test("remote mutations withhold credentials, diagnostics, receipts and revoked links", async (t) => {
+  const { run, commands } = await remoteFixture(t, shells[0], "0.7.1");
+
+  for (const [args, output, state] of [
+    [["init", "--account", accountId, "--project", projectName], configured, "configured"],
+    [["publish"], published, "published"],
+    [["reconcile", "--recover-lock"], published, "published"],
+    [["revoke", "--yes"], { state: revoked, revokedUrl: productionUrl, warning: "private" }, "revoked"],
+    [["status"], { configured: false, state: null, operation: null }, "unconfigured"],
+  ]) {
+    const result = await run(args, output);
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    const target = state === "unconfigured" ? {} : destination;
+    assert.deepEqual(JSON.parse(result.stdout), { state, ...target, pending: null });
+    assert.deepEqual((await commands()).at(-1).args, ["remote", ...args, "--json"]);
+  }
+});
+
+test("only an explicit link lookup for a matching, settled publication returns the production URL", async (t) => {
+  const { run, commands } = await remoteFixture(t, shells[0], "0.7.1");
+  const args = ["link", accountId, projectName, "--inbox", "development"];
+  const result = await run(args, status);
+
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), { url: productionUrl });
+  assert.deepEqual((await commands()).at(-1).args, ["remote", "status", "--inbox", "development", "--json"]);
+
+  const wrongUrl = { ...receipt, projectInboxUrl: productionUrl.replace("pages.dev", "example.org") };
+  for (const output of [
+    { ...status, state: revoked },
+    { ...status, state: configured },
+    { ...status, operation },
+    { ...status, state: { ...published, target: { accountId: "2".repeat(32), projectName } } },
+    { ...status, state: { ...published, lastDeployment: { kind: "publish", receipt: wrongUrl } } },
+    { ...status, state: { ...published, capability: "invalid" } },
+  ]) {
+    const failed = await run(args, output);
+
+    assert.equal(failed.code, 1);
+    assert.equal(failed.stdout, "");
+    assert.match(failed.stderr, /Output withheld/);
+    assert(!failed.stderr.includes(capability));
+  }
+});
+
+test("malformed remote data and nonzero exits never pass through either stream", async (t) => {
+  const { run } = await remoteFixture(t, shells[0], "0.7.1");
+
+  for (const [output, code] of [[productionUrl, 0], [{ ...status, operation: { kind: productionUrl } }, 0], [status, 23]]) {
+    const result = await run(["status"], output, code);
+
+    assert.equal(result.code, code || 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /withheld/);
+    assert(!result.stderr.includes(capability));
+    assert(!result.stderr.includes("recording-fixture-token"));
+  }
+});
+
+async function remoteFixture(t, shell, version) {
+  const directory = new URL("../skills/html-inbox-remote/", import.meta.url);
+  const skill = (await readFile(new URL("SKILL.md", directory), "utf8")).replaceAll("\r\n", "\n");
+  const resolver = await readResolution("html-inbox-remote");
+  const fixture = await createExecutables(t, { version });
+  const isWindows = process.platform === "win32";
+  const language = isWindows ? "powershell" : "bash";
+  const wrapper = skill.split("```" + language + "\n")[1].split("\n```")[0]
+    .replace("<installed-skill-directory>", fileURLToPath(directory).slice(0, -1).replaceAll("'", "'\\''"));
+  const script = `${resolver[language]}\n${wrapper}\n`;
+
+  async function run(args, output, code = 0) {
+    const command = isWindows
+      ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        `$ErrorActionPreference = 'Stop'\n${script}$argv = [string[]](ConvertFrom-Json $env:HTML_INBOX_TEST_ARGUMENTS)\ninboxRemote @argv\nexit $LASTEXITCODE`]
+      : ["-c", script + 'inboxRemote "$@"', "remote-test", ...args];
+    const env = {
+      ...fixture.env,
+      HTML_INBOX_TEST_ARGUMENTS: JSON.stringify(args),
+      HTML_INBOX_TEST_REMOTE_OUTPUT: typeof output === "string" ? output : JSON.stringify(output),
+      HTML_INBOX_TEST_REMOTE_CODE: String(code),
+    };
+
+    return runCommand(shell, command, { cwd: fixture.cwd, env });
+  }
+
+  return { run, home: fixture.env.HTML_INBOX_HOME, commands: fixture.commands };
+}
 
 test("command examples exempt only stable absolute Node and CLI service administration", () => {
   for (const example of [
@@ -336,6 +541,10 @@ if (executable === "npx" && process.env.HTML_INBOX_TEST_NPM_FAILURE === "true") 
 }
 if (args.at(-1) === "--version") {
   console.log(executable === "npx" ? process.env.HTML_INBOX_TEST_FALLBACK_VERSION : process.env.HTML_INBOX_TEST_VERSION);
+} else if (process.env.HTML_INBOX_TEST_REMOTE_OUTPUT) {
+  console.error(process.env.CLOUDFLARE_API_TOKEN);
+  console.log(process.env.HTML_INBOX_TEST_REMOTE_OUTPUT);
+  process.exitCode = Number(process.env.HTML_INBOX_TEST_REMOTE_CODE);
 } else {
   console.log(JSON.stringify({ state: "stopped" }));
 }
