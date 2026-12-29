@@ -275,44 +275,48 @@ for (const startup of ["normal", "recoverable history gate", "recoverable histor
       const doc = parseObject(published.document, "document");
       assert.equal(receipt.fingerprint, doc.fingerprint);
       assert.equal(doc.originInboxId, aId);
-      assert.equal(parseObject((await a.run(["sync", "status", "--inbox", a.name, "--document", parseString(doc.localId)])).document, "document").target && true, true);
-      const script = `
-        const [cliPath, ...argv] = process.argv.slice(1);
-        const path = require("node:path");
-        const Store = require(path.join(path.dirname(cliPath), "sync-store.js")).ManagedSyncStore;
-        const perform = Store.prototype.deliveryStatus;
-        let faults = 0;
-        let staleObservationHits = 0;
-        let confirmationObservations = 0;
-        let redundantLookupAttempts = 0;
-        Store.prototype.deliveryStatus = function (...args) {
-          if (confirmationObservations) {
-            redundantLookupAttempts += 1;
-            return Promise.reject(new Error("Controlled post-confirmation lookup deadline exceeded"));
-          }
-          if (faults < 2) {
-            faults += 1;
-            return Promise.reject(new Error("Managed ownership deadline exceeded"));
-          }
-          return perform.apply(this, args).then(status => {
-            if (!staleObservationHits) {
-              staleObservationHits += 1;
-              return { ...status, status: "pending", isCommitted: false, receipt: null };
+      const status = await a.run(["sync", "status", "--inbox", a.name, "--document", parseString(doc.localId)]);
+      assert.deepEqual(parseObject(status.document, "document").target, { peerId: bId, destinationInboxId: bId });
+
+      if (startup === "normal") {
+        const script = `
+          const [cliPath, ...argv] = process.argv.slice(1);
+          const path = require("node:path");
+          const Store = require(path.join(path.dirname(cliPath), "sync-store.js")).ManagedSyncStore;
+          const perform = Store.prototype.deliveryStatus;
+          let faults = 0;
+          let staleObservationHits = 0;
+          let confirmationObservations = 0;
+          let redundantLookupAttempts = 0;
+          Store.prototype.deliveryStatus = function (...args) {
+            if (confirmationObservations) {
+              redundantLookupAttempts += 1;
+              return Promise.reject(new Error("Controlled post-confirmation lookup deadline exceeded"));
             }
-            if (status.isCommitted) confirmationObservations += 1;
-            return status;
-          });
-        };
-        process.argv[1] = cliPath;
-        require(cliPath).main(argv).then(() => process.stderr.write(JSON.stringify({ lookupTimeoutFaultHits: faults, staleObservationHits, confirmationObservations, redundantLookupAttempts })))
-          .catch(error => { console.error(error); process.exitCode = 1; });
-      `;
-      const recovered = await runNode(process.execPath, ["-e", script, cliPath, "publish", source, "--title", "Poll contention", "--type", "report", "--inbox", a.name, "--wait-ms", "5000", "--json"], {
-        env: { ...a.env, HTML_INBOX_PORT: String(viewerPort) }, timeout: 10_000,
-      });
-      assert.match(recovered.stderr, /"lookupTimeoutFaultHits":2,"staleObservationHits":1,"confirmationObservations":1,"redundantLookupAttempts":0/);
-      assert.equal(parseObject(JSON.parse(recovered.stdout).delivery, "delivery").state, "confirmed");
-      assert.equal((await new ManagedSyncStore(b.home).listDocuments()).length, 2);
+            if (faults < 2) {
+              faults += 1;
+              return Promise.reject(new Error("Managed ownership deadline exceeded"));
+            }
+            return perform.apply(this, args).then(status => {
+              if (!staleObservationHits) {
+                staleObservationHits += 1;
+                return { ...status, status: "pending", isCommitted: false, receipt: null };
+              }
+              if (status.isCommitted) confirmationObservations += 1;
+              return status;
+            });
+          };
+          process.argv[1] = cliPath;
+          require(cliPath).main(argv).then(() => process.stderr.write(JSON.stringify({ lookupTimeoutFaultHits: faults, staleObservationHits, confirmationObservations, redundantLookupAttempts })))
+            .catch(error => { console.error(error); process.exitCode = 1; });
+        `;
+        const recovered = await runNode(process.execPath, ["-e", script, cliPath, "publish", source, "--title", "Poll contention", "--type", "report", "--inbox", a.name, "--wait-ms", "5000", "--json"], {
+          env: { ...a.env, HTML_INBOX_PORT: String(viewerPort) }, timeout: 10_000,
+        });
+        assert.match(recovered.stderr, /"lookupTimeoutFaultHits":2,"staleObservationHits":1,"confirmationObservations":1,"redundantLookupAttempts":0/);
+        assert.equal(parseObject(JSON.parse(recovered.stdout).delivery, "delivery").state, "confirmed");
+        assert.equal((await new ManagedSyncStore(b.home).listDocuments()).length, 2);
+      }
 
       await a.run(["viewer", "stop", "--inbox", a.name]);
       assert.equal(parseObject((await a.run(["sync", "status", "--inbox", a.name])).worker, "worker").running, true);

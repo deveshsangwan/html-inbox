@@ -22,7 +22,8 @@ const originalBytes = Buffer.from("\ufeff<!doctype html>\r\n<html><body>admitted
 const input = { originalBytes, title: "Admitted mutation", type: "report", sourceFileName: "synthetic.html" };
 
 for (const operation of ["terminal", "body", "history", "activation"] as const) {
-  for (const timeout of [false, true]) {
+  // All operations share the same drain deadline once admitted.
+  for (const timeout of operation === "body" ? [false, true] : [false]) {
     test(`real HTTPS ${operation} ${timeout ? "times out with retained authority" : "settles before successful worker close"}`, { timeout: 60_000 }, async (t) => {
       const f = await shutdownFixture(t);
       const tls = await createSyncHttpsCredentials(t);

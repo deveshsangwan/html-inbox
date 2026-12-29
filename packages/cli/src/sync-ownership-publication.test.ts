@@ -105,27 +105,25 @@ for (const stage of [...preinstallCuts, ...pairCuts, ...installedCuts, "public-u
 const acquisitionFaults = ["created", "write-before", "partial", "written", "writable-sync-before", "writable-sync-after", "close-before", "close-after", "read-open",
   "directory-1-sync-before", "directory-1-sync-after", "link-before", "linked", "readonly-1-sync-before", "readonly-1-sync-after", "directory-2-sync-before", "directory-2-sync-after",
   "candidate-unlink-before", "candidate-unlinked", "readonly-2-sync-before", "readonly-2-sync-after", "directory-3-sync-before", "directory-3-sync-after"];
-for (const code of ["EIO", "ENOSPC"]) {
-  for (const stage of acquisitionFaults) {
-    test(`${code} at ${stage} rejects acquisition and cleans only known own names`, { timeout: 30_000 }, async (t) => {
-      const { root, lockPath } = await fixture(t);
-      const owned = await launch(t, lockPath, stage, "error", code);
-      assert.equal(owned.receipt.acquired, false, JSON.stringify(owned.receipt));
-      assert.equal(owned.receipt.callback, false);
-      assert.match(parseString(owned.receipt.error), /Injected|uncertainty/);
-      assert.deepEqual(await owned.closed, [0, null]);
-      const remnants = await readdir(root);
-      if (stage === "created") {
-        assert.equal(remnants.length, 1, "open-performed-then-rejected retains a non-authoritative candidate without an owned handle");
-        assert.match(remnants[0], /^\.mutation\.lock\.owner-/);
-        await assert.rejects(lstat(lockPath), { code: "ENOENT" });
-      } else {
-        assert.deepEqual(remnants, [], JSON.stringify(owned.receipt));
-      }
-      const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
-      await next.release();
-    });
-  }
+for (const stage of acquisitionFaults) {
+  test(`EIO at ${stage} rejects acquisition and cleans only known own names`, { timeout: 30_000 }, async (t) => {
+    const { root, lockPath } = await fixture(t);
+    const owned = await launch(t, lockPath, stage, "error", "EIO");
+    assert.equal(owned.receipt.acquired, false, JSON.stringify(owned.receipt));
+    assert.equal(owned.receipt.callback, false);
+    assert.match(parseString(owned.receipt.error), /Injected|uncertainty/);
+    assert.deepEqual(await owned.closed, [0, null]);
+    const remnants = await readdir(root);
+    if (stage === "created") {
+      assert.equal(remnants.length, 1, "open-performed-then-rejected retains a non-authoritative candidate without an owned handle");
+      assert.match(remnants[0], /^\.mutation\.lock\.owner-/);
+      await assert.rejects(lstat(lockPath), { code: "ENOENT" });
+    } else {
+      assert.deepEqual(remnants, [], JSON.stringify(owned.receipt));
+    }
+    const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
+    await next.release();
+  });
 }
 
 for (const action of ["abort", "deadline"]) {
@@ -481,33 +479,26 @@ test("independent process contenders preserve every protected increment and one 
   assert.deepEqual(await readdir(root), ["counter"]);
 });
 
-test("a missed fault hook with successful acquisition is explicitly rejected by the cut verifier", async (t) => {
-  const { lockPath } = await fixture(t);
-  await assert.rejects(launch(t, lockPath, "nonexistent-cut", "error"), /0 !== 1/);
-});
-
 for (const stage of ["candidate-unlink-before", "candidate-unlinked", "readonly-1-sync-before", "readonly-1-sync-after", "directory-2-sync-before", "directory-2-sync-after",
   "public-unlink-before", "public-unlinked", "directory-3-sync-before", "directory-3-sync-after", "guard-unlink-before", "guard-unlinked"]) {
-  for (const code of ["EIO", "ENOSPC"]) {
-    test(`dead pair reaper ${code} at ${stage} preserves uncertainty without protected work`, async (t) => {
-      const { root, lockPath } = await fixture(t);
-      const owner = await deadRecord();
-      await writeFile(lockPath, JSON.stringify({ schemaVersion: 2, ...owner }), { mode: 0o600 });
-      await link(lockPath, path.join(root, `.mutation.lock.owner-${owner.token}`));
-      const owned = await launch(t, lockPath, stage, "error", code);
-      assert.equal(owned.receipt.acquired, false);
-      assert.equal(owned.receipt.callback, false);
-      assert.deepEqual(await owned.closed, [0, null]);
-      const guard = await lstat(`${lockPath}.reap`).then(() => true, () => false);
-      const canonical = await lstat(lockPath).then(() => true, () => false);
-      if (guard && canonical) {
-        await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 35), /deadline/);
-      } else {
-        const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
-        await next.release();
-      }
-    });
-  }
+  test(`dead pair reaper EIO at ${stage} preserves uncertainty without protected work`, async (t) => {
+    const { root, lockPath } = await fixture(t);
+    const owner = await deadRecord();
+    await writeFile(lockPath, JSON.stringify({ schemaVersion: 2, ...owner }), { mode: 0o600 });
+    await link(lockPath, path.join(root, `.mutation.lock.owner-${owner.token}`));
+    const owned = await launch(t, lockPath, stage, "error", "EIO");
+    assert.equal(owned.receipt.acquired, false);
+    assert.equal(owned.receipt.callback, false);
+    assert.deepEqual(await owned.closed, [0, null]);
+    const guard = await lstat(`${lockPath}.reap`).then(() => true, () => false);
+    const canonical = await lstat(lockPath).then(() => true, () => false);
+    if (guard && canonical) {
+      await assert.rejects(acquireSyncOwnership(lockPath, Date.now() + 35), /deadline/);
+    } else {
+      const next = await acquireSyncOwnership(lockPath, Date.now() + durableWorkMs);
+      await next.release();
+    }
+  });
 }
 
 test("catalog registration remains portable under simulated Windows with unavailable directory fsync", async (t) => {

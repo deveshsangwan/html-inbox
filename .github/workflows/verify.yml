@@ -25,6 +25,7 @@ jobs:
     outputs:
       preview: ${{ steps.select.outputs.preview }}
       matrix: ${{ steps.select.outputs.matrix }}
+      skillsMatrix: ${{ steps.select.outputs.skillsMatrix }}
       source: ${{ steps.select.outputs.source }}
       skills: ${{ steps.select.outputs.skills }}
       browser: ${{ steps.select.outputs.browser }}
@@ -35,7 +36,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -72,7 +73,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -94,19 +95,14 @@ jobs:
         run: pnpm build
 
       - name: Select test runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: ${{ matrix.node }}
 
       - name: Unit and integration tests (${{ matrix.shard }})
-        id: unit
         env:
           CI_FOCUSED_TESTS: ${{ needs.plan.outputs.tests }}
         run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.shard }}
-
-      - name: Durability tests
-        if: ${{ !cancelled() && matrix.secondShard && (steps.unit.outcome == 'success' || steps.unit.outcome == 'failure') }}
-        run: node scripts/run-unit-tests.mjs --ci-shard=${{ matrix.secondShard }}
 
       - name: Managed read-view GC retention
         if: runner.os != 'Windows' && matrix.shard == '1/2'
@@ -153,15 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            node: 20
-          - os: ubuntu-latest
-            node: 24
-          - os: windows-latest
-            node: 24
-          - os: macos-latest
-            node: 20
+        include: ${{ fromJSON(needs.plan.outputs.skillsMatrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -169,7 +157,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Select test runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: ${{ matrix.node }}
 
@@ -177,19 +165,9 @@ jobs:
         if: runner.os == 'macOS'
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'TMPDIR=' + require('node:fs').realpathSync(require('node:os').tmpdir()) + '\n')"
 
-      # The registry consumer has its own home, npm cache, prefix and viewer.
       - name: Check shell resolution and pinned npm fallback in parallel
         shell: bash
-        run: |
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
-          node scripts/skill-cli-package-smoke.mjs >"$log" 2>&1 &
-          registry=$!
-          result=0
-          node --test --test-concurrency=1 scripts/skill-cli-plugins.test.mjs scripts/skill-cli-resolution.test.mjs scripts/skill-cli-windows.test.mjs || result=$?
-          wait "$registry" || result=$?
-          cat "$log"
-          exit "$result"
+        run: bash scripts/skill-cli-checks.sh
 
   browser-linux:
     needs: plan
@@ -206,7 +184,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -234,7 +212,7 @@ jobs:
       - name: Select Node 20
         id: node20
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 20
 
@@ -246,6 +224,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.browser == 'true'
     name: Browser (${{ matrix.os }}, ${{ matrix.node }})
+    outputs:
+      macosSkills: ${{ steps.macos_skills.outputs.result }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,13 +235,13 @@ jobs:
           - os: macos-latest
             node: 20
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: 24
 
@@ -279,7 +259,8 @@ jobs:
         run: pnpm build
 
       - name: Select test runtime
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        id: runtime
+        uses: ./.github/actions/setup-test-node
         with:
           node-version: ${{ matrix.node }}
 
@@ -289,6 +270,13 @@ jobs:
 
       - name: Browser tests
         run: node scripts/run-browser-tests.mjs
+
+      - name: Check macOS shell resolution and pinned npm fallback
+        id: macos_skills
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.plan.outputs.skills == 'true' && steps.runtime.outcome == 'success' }}
+        run: |
+          bash scripts/skill-cli-checks.sh
+          echo "result=success" >> "$GITHUB_OUTPUT"
 
   verify:
     # A shortened draft run must never satisfy the required Verify check.
@@ -307,6 +295,7 @@ jobs:
           PREVIEW: ${{ needs.plan.outputs.preview }}
           SOURCE: ${{ needs.plan.outputs.source }}:${{ needs.source.result }}
           SKILLS: ${{ needs.plan.outputs.skills }}:${{ needs.skills.result }}
+          MACOS_SKILLS: ${{ needs.browser-native.outputs.macosSkills }}
           LINUX: ${{ needs.plan.outputs.browser }}:${{ needs.browser-linux.result }}
           NATIVE: ${{ needs.plan.outputs.browser }}:${{ needs.browser-native.result }}
         run: |
@@ -328,3 +317,6 @@ jobs:
               *) exit 1 ;;
             esac
           done
+          if [[ "$SKILLS" == true:success && "$NATIVE" == true:success ]]; then
+            test "$MACOS_SKILLS" = success
+          fi

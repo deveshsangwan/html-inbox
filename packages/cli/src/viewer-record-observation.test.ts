@@ -165,8 +165,7 @@ test("instrumented ordinary viewer stop keeps native success silent and releases
   const inbox = await f.inbox("source", false);
   const { viewer, status } = await startForegroundViewer(t, f, inbox);
   const record = object(JSON.parse(await readFile(path.join(inbox.home, "viewer.json"), "utf8")));
-  assert.equal(typeof record.controlUrl, "string");
-  if (typeof record.controlUrl !== "string") throw new Error("Missing owned control endpoint");
+  assert.ok(typeof record.controlUrl === "string", "Missing owned control endpoint");
   const controlOrigin = new URL(record.controlUrl).origin;
 
   const stopped = f.launch(["viewer", "stop", "--inbox", inbox.name, "--json"]);
@@ -193,8 +192,7 @@ test("instrumented hardlink guard retains native failure and one real nlink2 sam
   const before = await lstat(file);
   const bytes = await readFile(file);
   const record = object(JSON.parse(bytes.toString("utf8")));
-  assert.equal(typeof record.controlUrl, "string");
-  if (typeof record.controlUrl !== "string") throw new Error("Missing owned control endpoint");
+  assert.ok(typeof record.controlUrl === "string", "Missing owned control endpoint");
   const control = new URL(record.controlUrl);
   const alias = path.join(inbox.home, "owned-viewer-record-alias");
   await link(file, alias);
@@ -227,8 +225,7 @@ test("instrumented hardlink guard retains native failure and one real nlink2 sam
     assert.equal(viewer.child.exitCode, null, "unsafe record does not signal the actual viewer");
     assert.equal((await lstat(file)).mode, before.mode);
     assert.equal((await readFile(file)).equals(bytes), true, "observer and guard preserve the original bytes");
-    assert.equal(typeof observation.authorPid, "number");
-    if (typeof observation.authorPid !== "number") throw new Error("Missing observation author");
+    assert.ok(typeof observation.authorPid === "number", "Missing observation author");
     t.diagnostic(`expected native viewer-stop exit1/private-file guard; original file unchanged; ${serializeViewerReadFailure(observation.authorPid, 1, observation).trim()}`);
   } finally {
     const ownedAlias = await lstat(alias);

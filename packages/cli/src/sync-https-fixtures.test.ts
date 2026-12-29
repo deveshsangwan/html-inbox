@@ -53,16 +53,13 @@ test("real subprocess HTTPS fixtures validate trust, faults and cleanup", { time
     return running;
   }
 
-  await t.test("normal SAN verification succeeds with explicit trust for both profile labels", async () => {
-    for (const profile of ["lan", "tailscale"] as const) {
-      const running = await proxy({ profile });
-      assert.equal(running.profile, profile);
-      assert.equal(new URL(running.url).hostname, "127.0.0.1");
-      assert.equal((await requestHttps(`${running.url}/body`, ca, "input")).body.toString(), "fixture-only");
-      assert.equal((await requestHttps(`${running.url.replace("127.0.0.1", "localhost")}/body`, ca, "input")).statusCode, 201);
-      assert.equal((await running.stats()).routes.body.starts, 2);
-      assert.deepEqual(await running.stop(), { code: 0, signal: null });
-    }
+  await t.test("normal SAN verification succeeds with explicit trust", async () => {
+    const running = await proxy({});
+    assert.equal(new URL(running.url).hostname, "127.0.0.1");
+    assert.equal((await requestHttps(`${running.url}/body`, ca, "input")).body.toString(), "fixture-only");
+    assert.equal((await requestHttps(`${running.url.replace("127.0.0.1", "localhost")}/body`, ca, "input")).statusCode, 201);
+    assert.equal((await running.stats()).routes.body.starts, 2);
+    assert.deepEqual(await running.stop(), { code: 0, signal: null });
 
     if (process.platform !== "win32") {
       for (const server of [credentials.trusted, credentials.rogue, credentials.wrongHost, credentials.expired]) {
@@ -253,7 +250,7 @@ test("real subprocess HTTPS fixtures validate trust, faults and cleanup", { time
 
     await assert.rejects(startSyncHttpsProxy(t, { ...proxyOptions, requestTimeoutMs: Infinity }));
     const valid = parseSyncFixtureProxyConfig({
-      ...proxyOptions, ...credentials.trusted, host: "127.0.0.1", profile: "lan", faults: [],
+      ...proxyOptions, ...credentials.trusted, host: "127.0.0.1", faults: [],
       requestTimeoutMs: 1000, maxLifetimeMs: 5000, maxBodyBytes: 1024,
     });
     for (const host of ["0.0.0.0", "::", "192.0.2.1", "localhost"]) {

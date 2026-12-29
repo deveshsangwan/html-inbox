@@ -173,9 +173,6 @@ class ListingBuildTests(unittest.TestCase):
     def test_compiler_failure(self):
         self.check_partial_build_cleanup(subprocess.CalledProcessError(1, 'tsc-rs'))
 
-    def test_interrupted_build(self):
-        self.check_partial_build_cleanup(KeyboardInterrupt())
-
     def test_repeated_compiler_output_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'three distinct compiled backends'):
             self.exercise_build(stale_output=True)

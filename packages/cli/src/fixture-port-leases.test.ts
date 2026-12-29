@@ -487,9 +487,8 @@ test("probe permission and close failures remain failures, with no candidate adv
   await owner.release();
 });
 
-test("unknown host discovery output fails setup without a guessed range", async (t) => {
+test("unknown host discovery output fails setup without a guessed range", { skip: process.platform !== "linux" }, async (t) => {
   const ctx = await context(t);
-  if (process.platform !== "linux") return;
 
   const original = fs.readFile;
   const patch = mock.method(fs, "readFile", (...args: Parameters<typeof fs.readFile>) => {
@@ -572,9 +571,8 @@ test("release attempts every claim and closes all handles after an unlink error"
   } finally { opens.mock.restore(); unlinks.mock.restore(); }
 });
 
-test("actual host range overlap fails before opening a scope directory", async (t) => {
+test("actual host range overlap fails before opening a scope directory", { skip: process.platform !== "linux" }, async (t) => {
   const ctx = await context(t);
-  if (process.platform !== "linux") return;
 
   const original = fs.readFile;
   const patch = mock.method(fs, "readFile", (...args: Parameters<typeof fs.readFile>) => {

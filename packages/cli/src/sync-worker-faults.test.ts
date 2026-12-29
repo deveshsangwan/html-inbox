@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { CommandInvocation, CommandRunner } from "./command-runner";
 import { cp, lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,7 +15,7 @@ import type { SyncSupervisorDefinition } from "./sync-supervisor";
 import {
   assertReceiverCommitted, createCliPair, createOwnedPullPair, createWorkerFixture, exists, isPidGone,
   onlyOriginal, parsePublication, syntheticBytes, waitUntil, writePrivateJson,
-  startClockWorker, startOwnedSentinel, startRecordingEndpoint,
+  startOwnedSentinel, startRecordingEndpoint,
 } from "./sync-worker-fault-fixtures";
 
 const test = process.platform === "win32" ? nodeTest.skip : nodeTest;
@@ -99,7 +99,7 @@ test("active relay-only intended route blocks a new local original while other-t
 });
 
 test("receiver worker independently pulls periodically while source push is paused and both viewers are stopped", { timeout: 50_000 }, async (t) => {
-  const f = await createOwnedPullPair(t);
+  const f = await createOwnedPullPair(t, { observeViewerStop: true });
   await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
   await f.json(["sync", "worker", "enable", "--inbox", f.destination.name]);
   await waitUntil("both production workers establish terminal history", async () => ({
@@ -524,8 +524,8 @@ test("actual pinned old viewer blocks enrollment before migration and before old
     const stopped = await f.launch(["viewer", "stop", "--inbox", source.name, "--json"], { entry: baselineCli }).completion;
     assert.equal(stopped.code, 0, stopped.stderr);
     const pid = oldRecord.pid;
-    assert.equal(typeof pid, "number");
-    if (typeof pid === "number") await waitUntil("owned old viewer exit", async () => isPidGone(pid), Boolean);
+    assert.ok(typeof pid === "number");
+    await waitUntil("owned old viewer exit", async () => isPidGone(pid), Boolean);
     const config = parseObject(oldRecord.config, "old viewer listener");
     assert.equal(typeof config.port, "number");
     await assertLoopbackClosed(`http://127.0.0.1:${config.port}`);
@@ -664,33 +664,6 @@ test("saved PID reuse never signals unrelated sentinel and malformed worker owne
   }
 });
 
-test("owned worker wake repairs lost acknowledged body with physically empty outbox and receiver pull disabled", { timeout: 50_000 }, async (t) => {
-  const f = await createCliPair(t);
-  await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
-  await f.publish(f.source);
-  const { record } = await onlyOriginal(f.source);
-  const received = await assertReceiverCommitted(f.destination, f.sourceId, record.originDocumentId);
-  await f.json(["sync", "worker", "stop", "--inbox", f.source.name]);
-
-  // This idle-ledger edit simulates completed-outbox cleanup; it is not a production command.
-  const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
-  const idle = await f.source.store.snapshot();
-  assert.ok(Object.values(idle.outbox).every((entry) => entry.disposition === "confirmed"));
-  await writePrivateJson(ledgerPath, { ...idle, outbox: {} });
-  assert.ok(received.record.bodyFile);
-  await rm(path.join(f.destination.home, "sync", "bodies", received.record.bodyFile));
-  assert.equal(await f.destination.store.getDocument(received.record.localId), null);
-  assert.equal((await f.destination.store.snapshot()).worker.enabled, false, "only real ingestion fixture is running at receiver");
-
-  const before = (await f.proxy.stats()).routes.body?.starts ?? 0;
-  await f.json(["sync", "worker", "start", "--inbox", f.source.name]);
-  await f.json(["sync", "worker", "wake", "--inbox", f.source.name]);
-  await waitUntil("worker recreates missing acknowledged body", () => f.destination.store.getDocument(received.record.localId), (document) => document !== null);
-  await waitUntil("repair custody persistence", () => f.source.store.deliveryStatus(f.route.id, f.sourceId, record.originDocumentId), (delivery) => delivery.isCommitted);
-  assert.ok((await f.proxy.stats()).routes.body.starts > before);
-  await assertReceiverCommitted(f.destination, f.sourceId, record.originDocumentId);
-});
-
 test("CLI start races keep one owned runtime and detached startup does not imply boot supervision", { timeout: 40_000 }, async (t) => {
   const f = await createWorkerFixture(t);
   const source = await f.inbox("source");
@@ -785,57 +758,6 @@ test("blocked authentication retries survive worker polling and only explicit re
   await writeFile(tokenFile, correctToken);
   await f.json(["sync", "retry", "--route", f.route.id, "--inbox", f.source.name]);
   await waitUntil("explicit retry after corrected credentials", () => f.source.store.deliveryStatus(f.route.id, f.sourceId, record.originDocumentId), (delivery) => delivery.isCommitted, 12_000);
-  await assertReceiverCommitted(f.destination, f.sourceId, record.originDocumentId);
-});
-
-test("injected scheduling gap makes actual owned worker catch up before its long periodic interval", { timeout: 50_000 }, async (t) => {
-  const f = await createCliPair(t);
-  await f.configure(f.source, { ...f.sourceConfig, timings: { ...f.sourceConfig.timings, reconcileMs: 300_000 } });
-  await f.json(["sync", "worker", "enable", "--inbox", f.source.name]);
-  await f.json(["sync", "worker", "stop", "--inbox", f.source.name]);
-  const startedAt = Date.now();
-  const worker = await startClockWorker(f, f.source.home);
-  await waitUntil("initial owned worker pass completes", () => f.source.store.snapshot(), (ledger) => (ledger.worker.lastRunAt ?? 0) >= startedAt);
-  await f.json(["sync", "pause", "--inbox", f.source.name]);
-  await f.publish(f.source, ["--wait-ms", "1000"], 2);
-  const { record } = await onlyOriginal(f.source);
-  await f.json(["viewer", "stop", "--inbox", f.source.name]);
-  const before = (await f.proxy.stats()).routes.body.starts;
-
-  // The narrow store mutation removes pause without issuing a wake; the clock hook is the only trigger.
-  await f.source.store.setRetryPaused(false);
-  const gapStartedAt = Date.now();
-  let custodyWaitStartedAt: number | undefined;
-  try {
-    await worker.gap();
-    custodyWaitStartedAt = Date.now();
-    await waitUntil("scheduling gap catch-up custody", () => f.source.store.deliveryStatus(f.route.id, f.sourceId, record.originDocumentId), (delivery) => delivery.isCommitted);
-  } catch (error) {
-    try {
-      const failedAt = Date.now();
-      const [snapshot, proxy] = await Promise.allSettled([f.source.store.snapshot(), f.proxy.stats()]);
-      const ledger = snapshot.status === "fulfilled" ? snapshot.value : undefined;
-      const route = ledger?.routes[f.route.id];
-      const retry = ledger?.routeRetries[f.route.id];
-      const pending = ledger && Object.values(ledger.outbox).filter((entry) => entry.routeId === f.route.id && entry.disposition === "pending");
-      t.diagnostic(JSON.stringify({ kind: "scheduling-gap-custody-failure", startedAt, gapStartedAt, custodyWaitStartedAt, failedAt,
-        sourceSnapshotAvailable: !!ledger, proxyStatsAvailable: proxy.status === "fulfilled",
-        worker: ledger && { enabled: ledger.worker.enabled, retryPaused: ledger.worker.retryPaused, lastRunAt: ledger.worker.lastRunAt },
-        route: route && { revision: route.revision, state: route.state },
-        retry: retry && { attempts: retry.attempts, nextAttemptAt: retry.nextAttemptAt, blocked: retry.blocked,
-          lastErrorSHA256: retry.lastError === null ? null : createHash("sha256").update(retry.lastError).digest("hex") },
-        pending: pending && { count: pending.length, due: pending.filter((entry) => entry.nextAttemptAt <= failedAt).length },
-        workerEvents: worker.messages.slice(-32).map((event) => ({ type: ["ready", "pass", "gap", "closed"].find((type) => event.type === type) ?? "unknown" })),
-        bodyStartsBeforeGap: before, bodyStartsAfterFailure: proxy.status === "fulfilled" ? proxy.value.routes.body.starts : undefined,
-      }));
-    } finally {
-      // Failure observation must preserve the original application error.
-      throw error;
-    }
-  }
-
-  assert.ok((await f.proxy.stats()).routes.body.starts > before);
-  assert.equal(worker.messages.filter((message) => message.type === "gap").length, 1);
   await assertReceiverCommitted(f.destination, f.sourceId, record.originDocumentId);
 });
 

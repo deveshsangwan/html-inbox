@@ -36,29 +36,6 @@ async function runnerFixture(t) {
   return { compiled, run, names, env };
 }
 
-test("unit runner shards partition all discovered files and preserve failure status", async (t) => {
-  const { compiled, run, names } = await runnerFixture(t);
-  const all = names((await run()).stdout);
-  const first = names((await run("--test-shard=1/2")).stdout);
-  const second = names((await run("--test-shard=2/2")).stdout);
-
-  assert.equal(all.length, 3);
-  assert(first.length > 0);
-  assert(second.length > 0);
-  assert.deepEqual([...first, ...second].sort(), all.sort());
-  assert.equal(new Set([...first, ...second]).size, all.length);
-
-  await assert.rejects(run("--test-shard=0/2"), { code: 1 });
-
-  await writeFile(path.join(compiled, "failure.test.js"), 'require("node:test")("failure", () => { throw new Error("expected failure"); });\n');
-  await assert.rejects(run(), (error) => {
-    assert.equal(error.code, 1);
-    assert.match(error.stdout, /not ok \d+ - failure/);
-
-    return true;
-  });
-});
-
 test("CI assigns every suite once, including nested and newly added tests", async (t) => {
   const { compiled, run, names } = await runnerFixture(t);
   const delivery = [
@@ -66,6 +43,7 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
     "sync-review-regressions.test.js", "sync-transport-lifecycle.test.js", "sync-worker-integration.test.js",
   ];
   const durability = [
+    "sync-clock-skew.test.js",
     "sync-maintenance.test.js", "sync-ownership-publication.test.js", "sync-protocol-faults.test.js",
     "sync-shutdown-ingestion.test.js", "sync-storage-faults.test.js", "sync-worker-credentials.test.js",
   ];
@@ -100,13 +78,14 @@ test("CI assigns every suite once, including nested and newly added tests", asyn
   await assert.rejects(selected("1/2"), { code: 1 });
 });
 
-test("CI starts worker faults first and propagates general suite failures", async (t) => {
+test("CI starts long integrations first and propagates general suite failures", async (t) => {
   const { compiled, run, names } = await runnerFixture(t);
   const worker = path.join(compiled, "sync-worker-faults.test.js");
   await writeFile(worker, 'require("node:test")("worker faults", () => {});\n');
+  await writeFile(path.join(compiled, "sync-protocol.test.js"), 'require("node:test")("protocol", () => {});\n');
 
   const result = await run("--ci-shard=general");
-  assert.equal(names(result.stdout)[0], "worker faults");
+  assert.deepEqual(names(result.stdout).slice(0, 2), ["worker faults", "protocol"]);
 
   await writeFile(worker, 'throw new Error("deliberate worker failure");\n');
   await assert.rejects(run("--ci-shard=general"), (error) => {

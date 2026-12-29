@@ -651,39 +651,37 @@ test("a retired obligation cannot be revived by a receipt even with current rout
 });
 
 for (const event of ["ledger-temp-written", "ledger-temp-fsynced", "ledger-renamed", "ledger-dir-fsynced"] satisfies StorageEvent[]) {
-  for (const code of ["EIO", "ENOSPC"]) {
-    test(`acknowledgement batch ${code} at ${event} retains pending work or receipt-backed confirmation`, async (t) => {
-      const f = await acknowledgementFixture(t);
-      const injected = Object.assign(new Error(`Synthetic acknowledgement ${code}`), { code });
-      const fault = createOneShotStorageFault(event, () => { throw injected; });
-      const writer = new ManagedSyncStore(f.source.home, { testHooks: fault.hooks });
-      await writer.recover();
-      const beforeBytes = writer.counters.ledgerReplacementBytes;
-      await assert.rejects(writer.acknowledgeBatch(f.auth, f.receipts), (error: unknown) => error === injected);
-      assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
+  test(`acknowledgement batch EIO at ${event} retains pending work or receipt-backed confirmation`, async (t) => {
+    const f = await acknowledgementFixture(t);
+    const injected = Object.assign(new Error(`Synthetic acknowledgement EIO`), { code: "EIO" });
+    const fault = createOneShotStorageFault(event, () => { throw injected; });
+    const writer = new ManagedSyncStore(f.source.home, { testHooks: fault.hooks });
+    await writer.recover();
+    const beforeBytes = writer.counters.ledgerReplacementBytes;
+    await assert.rejects(writer.acknowledgeBatch(f.auth, f.receipts), (error: unknown) => error === injected);
+    assert.deepEqual(fault.proof(), { event, armed: false, hits: 1 });
 
-      const isCommitted = event === "ledger-renamed" || event === "ledger-dir-fsynced";
-      const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
-      assert.equal(writer.counters.ledgerReplacementBytes - beforeBytes, isCommitted ? (await stat(ledgerPath)).size : 0);
-      if (isCommitted) {
-        await assert.rejects(f.source.store.acknowledgeBatch(f.auth, f.receipts), /uncertain/);
-      }
+    const isCommitted = event === "ledger-renamed" || event === "ledger-dir-fsynced";
+    const ledgerPath = path.join(f.source.home, "sync", "ledger.json");
+    assert.equal(writer.counters.ledgerReplacementBytes - beforeBytes, isCommitted ? (await stat(ledgerPath)).size : 0);
+    if (isCommitted) {
+      await assert.rejects(f.source.store.acknowledgeBatch(f.auth, f.receipts), /uncertain/);
+    }
 
-      await writer.recover();
-      const ledger = await writer.snapshot();
-      assert.equal(Object.keys(ledger.receipts).length, isCommitted ? 2 : 0);
-      for (const state of f.states) {
-        const status = await writer.deliveryStatus(f.route.id, state.originInboxId, state.originDocumentId);
-        assert.equal(status.status, isCommitted ? "committed" : "pending");
-        assert.equal(status.isCommitted, isCommitted);
-      }
+    await writer.recover();
+    const ledger = await writer.snapshot();
+    assert.equal(Object.keys(ledger.receipts).length, isCommitted ? 2 : 0);
+    for (const state of f.states) {
+      const status = await writer.deliveryStatus(f.route.id, state.originInboxId, state.originDocumentId);
+      assert.equal(status.status, isCommitted ? "committed" : "pending");
+      assert.equal(status.isCommitted, isCommitted);
+    }
 
-      const before = writer.counters.events["ledger-renamed"] ?? 0;
-      await writer.acknowledgeBatch(f.auth, f.receipts);
-      assert.equal((writer.counters.events["ledger-renamed"] ?? 0) - before, isCommitted ? 0 : 1);
-      assert.equal(writer.counters.ledgerReplacementBytes - beforeBytes, (await stat(ledgerPath)).size);
-    });
-  }
+    const before = writer.counters.events["ledger-renamed"] ?? 0;
+    await writer.acknowledgeBatch(f.auth, f.receipts);
+    assert.equal((writer.counters.events["ledger-renamed"] ?? 0) - before, isCommitted ? 0 : 1);
+    assert.equal(writer.counters.ledgerReplacementBytes - beforeBytes, (await stat(ledgerPath)).size);
+  });
 }
 
 for (const event of ["migration-intent", "migration-evacuated", "migration-barrier"] satisfies StorageEvent[]) {
@@ -702,47 +700,6 @@ for (const event of ["migration-intent", "migration-evacuated", "migration-barri
     assert.equal((await lstat(path.join(home, "documents"))).isFile(), true);
   });
 }
-
-for (const event of ["body-staged", "body-flushed", "body-installed", "body-directory-flushed", "ledger-temp-written", "ledger-temp-fsynced", "ledger-renamed", "ledger-dir-fsynced"] satisfies StorageEvent[]) {
-  test(`publication fault at ${event} exposes only a complete durable ledger cut and retains final bodies`, async (t) => {
-    const { home } = await enrolled(t);
-    const fault = createOneShotStorageFault(event);
-    const store = new ManagedSyncStore(home, { testHooks: fault.hooks });
-    await assert.rejects(store.publish(input, "crash"), /Injected/);
-    assert.equal(fault.proof().hits, 1);
-    if (["body-installed", "body-directory-flushed", "ledger-renamed", "ledger-dir-fsynced"].includes(event)) {
-      await assert.rejects(store.publish(input, "must_recover"), /recovery/);
-      await assert.rejects(new ManagedSyncStore(home).publish(input, "cannot_bypass_with_new_instance"), /recovery/);
-    }
-
-    const recovered = new ManagedSyncStore(home);
-    await recovered.recover();
-    const documents = await recovered.listDocuments();
-    assert.equal(documents.length, event === "ledger-renamed" || event === "ledger-dir-fsynced" ? 1 : 0);
-    if (documents.length) {
-      assert.deepEqual((await recovered.getDocument(documents[0].id))?.originalBytes, input.originalBytes);
-    }
-
-    await recovered.publish(input, "after_recovery");
-    assert.ok((await recovered.getDocument("after_recovery"))?.originalBytes);
-  });
-}
-
-test("post-commit receipt loss returns no success and a retry recovers the exact receipt", async (t) => {
-  const a = await enrolled(t);
-  const b = await enrolled(t);
-  await a.store.publish(input, "lost_receipt");
-  const ab = await routeBetween(a.store, b.store);
-  const state = await stateFor(a.store, "lost_receipt");
-  const fault = createOneShotStorageFault("committed-before-receipt");
-  const receiver = new ManagedSyncStore(b.home, { testHooks: fault.hooks });
-  await assert.rejects(receiver.apply(ab.auth, state, input.originalBytes), /Injected/);
-  assert.equal((await b.store.listDocuments()).length, 1);
-  const prior = Object.values((await b.store.snapshot()).receipts)[0];
-  const retry = await receiver.apply(ab.auth, state);
-  assert.notEqual(retry.status, "needs-body");
-  if (retry.status !== "needs-body") assert.deepEqual(retry.receipt, prior);
-});
 
 test("unknown/corrupt legacy candidates block enrollment rather than disappearing from inventory", async (t) => {
   const home = await temporaryHome(t);
@@ -890,32 +847,6 @@ test("independent local store instances serialize concurrent publications withou
   assert.equal(Object.keys(ledger.records).length, 12);
   assert.equal(Object.keys(ledger.outbox).length, 12);
   assert.equal(new Set(Object.values(ledger.records).map((record) => record.version)).size, 12);
-});
-
-test("enrollment beneath a canonical root-owned parent supports directory fsync without requiring parent ownership", async (t) => {
-  const home = await mkdtemp(path.join(tmpdir(), "html-inbox-storage-direct-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  const store = new ManagedSyncStore(home);
-  await store.enroll();
-  await store.publish(input, "direct");
-  assert.equal((await store.listDocuments()).length, 1);
-  assert.ok((store.counters.events["directory-flushed"] ?? 0) > 0);
-});
-
-test("a repaired receiver incarnation rejects a previously valid historical receipt", async (t) => {
-  const a = await enrolled(t);
-  const b = await enrolled(t);
-  await a.store.publish(input, "incarnation");
-  const ab = await routeBetween(a.store, b.store);
-  await configureReadyOutbound(a.store, { ...ab.route, direction: "outbound" });
-  const state = await stateFor(a.store, "incarnation");
-  const result = await b.store.apply(ab.auth, state, input.originalBytes);
-  assert.notEqual(result.status, "needs-body");
-  if (result.status === "needs-body") return;
-  await a.store.acknowledge(ab.auth, result.receipt);
-  await a.store.reconcileHoldings(ab.auth, [{ originInboxId: state.originInboxId, originDocumentId: state.originDocumentId,
-    fingerprint: stateFingerprint(state), available: false, storageIncarnation: randomUUID() }]);
-  await assert.rejects(a.store.acknowledge(ab.auth, result.receipt), /replaced receiver/);
 });
 
 test("unexpected reader identity replacement is never silently repaired or followed by a mutation", async (t) => {

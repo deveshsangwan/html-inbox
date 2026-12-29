@@ -110,25 +110,29 @@ export function workflowOutputs(plan, isDraft) {
   const focused = plan.tests.length > 0;
   const matrix = [{ os: "windows-latest", node: 24, shard: "1/1" }];
 
-  for (const node of preview ? [24] : [20, 24]) {
-    if (focused) {
-      matrix.push({ os: "ubuntu-latest", node, shard: "1/1" });
-    } else {
-      // The two serial sync suites fit on one Linux runner. General tests
-      // run separately so their worker pool cannot compete with timers.
-      matrix.push({ os: "ubuntu-latest", node, shard: "1/2", secondShard: "2/2" });
-      matrix.push({ os: "ubuntu-latest", node, shard: "general" });
-    }
-  }
-
   // Node 24 bundles the macOS fetch crash described in nodejs/undici#5544.
-  if (!preview) {
+  const platforms = preview
+    ? [["ubuntu-latest", 24]]
+    : [["ubuntu-latest", 20], ["ubuntu-latest", 24], ["macos-latest", 20]];
+
+  for (const [os, node] of platforms) {
     for (const shard of focused ? ["1/1"] : ["1/2", "2/2", "general"]) {
-      matrix.push({ os: "macos-latest", node: 20, shard });
+      matrix.push({ os, node, shard });
     }
   }
 
-  return { ...plan, preview, matrix };
+  const skillsMatrix = [
+    { os: "ubuntu-latest", node: 20 },
+    { os: "ubuntu-latest", node: 24 },
+    { os: "windows-latest", node: 24 },
+  ];
+
+  // Share the native browser runner when both checks need macOS.
+  if (!plan.browser) {
+    skillsMatrix.push({ os: "macos-latest", node: 20 });
+  }
+
+  return { ...plan, preview, matrix, skillsMatrix };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -16,6 +16,7 @@ const delivery = new Set([
   "sync-worker-integration.test.js",
 ]);
 const durability = new Set([
+  "sync-clock-skew.test.js",
   "sync-maintenance.test.js",
   "sync-ownership-publication.test.js",
   "sync-protocol-faults.test.js",
@@ -66,8 +67,14 @@ if (shard !== undefined) {
   if (shard === "general") {
     files = files.filter((name) => !delivery.has(name) && !durability.has(name));
 
-    // Start the longest suite first so it overlaps the shorter files.
-    const priority = (name) => name === "sync-worker-faults.test.js" ? 0 : 1;
+    // Front-load the two longest files to keep the worker pool busy until the end.
+    const priority = (name) => {
+      if (name === "sync-worker-faults.test.js") return 0;
+      if (name === "sync-protocol.test.js") return 1;
+
+      return 2;
+    };
+
     files.sort((a, b) => priority(a) - priority(b));
   }
 

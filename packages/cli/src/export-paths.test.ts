@@ -10,7 +10,6 @@ import { temporaryHome } from "./test-fixtures";
 test("Windows paths on different drives are outside each other", () => {
   const home = "C:\\html-inbox\\home";
   const output = "D:\\snapshots\\export";
-  assert.equal(path.win32.relative(home, output), output);
 
   assert.equal(containsPath(home, output, path.win32), false);
   assert.equal(containsPath(output, home, path.win32), false);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -29,6 +29,12 @@ test("independent checks combine across files and product edits override focused
   assert.deepEqual(changed("scripts/browser-fixtures.mjs", "scripts/skill-cli-fixtures.mjs"),
     { ...site, skills: true, browser: true });
 
+  const standalone = workflowOutputs(changed("skills/html-inbox/SKILL.md"), false);
+  const shared = workflowOutputs(all, false);
+  assert.deepEqual(standalone.skillsMatrix, [...shared.skillsMatrix, { os: "macos-latest", node: 20 }]);
+  assert.deepEqual(shared.skillsMatrix.map(({ os, node }) => `${os} ${node}`),
+    ["ubuntu-latest 20", "ubuntu-latest 24", "windows-latest 24"]);
+
   const file = "packages/cli/src/a.test.ts";
   assert.deepEqual(changed(file, "README.md"), { ...site, source: true, tests: ["a.test.js"] });
   assert.deepEqual(changed(file, "scripts/bench/run.py"), { ...site, source: true });
@@ -36,6 +42,34 @@ test("independent checks combine across files and product edits override focused
   assert.deepEqual(planChecks([{ path: file, status: "D" }]), { ...all, skills: false });
   assert.deepEqual(changed(...Array.from({ length: 7 }, (_, i) => "packages/cli/src/a" + i + ".test.ts")),
     { ...site, source: true });
+});
+
+test("Verify requires the shared macOS skill check when both groups run", { skip: process.platform === "win32" }, () => {
+  const workflow = readFileSync(new URL("../.github/workflows/verify.yml", import.meta.url), "utf8");
+  const [native, verify] = workflow.split("\n  browser-native:\n")[1].split("\n  verify:\n");
+  const standalone = workflowOutputs({ ...site, skills: true }, false);
+  const mac = standalone.skillsMatrix.find(({ os }) => os === "macos-latest");
+  assert.equal(native.match(/- os: macos-latest\s+node: (\S+)/)?.[1], String(mac.node));
+  assert.ok(native.includes("macosSkills: ${{ steps.macos_skills.outputs.result }}"));
+  assert.ok(verify.includes("MACOS_SKILLS: ${{ needs.browser-native.outputs.macosSkills }}"));
+
+  const guard = verify.split("        run: |\n")[1];
+  function check(skills, browser, result) {
+    const selected = value => value ? "true:success" : "false:skipped";
+    execFileSync("bash", ["-ec", guard], {
+      env: {
+        PATH: process.env.PATH, PLAN: "success", PREVIEW: "false", SOURCE: selected(false),
+        SKILLS: selected(skills), LINUX: selected(browser), NATIVE: selected(browser), MACOS_SKILLS: result,
+      },
+    });
+  }
+
+  check(true, false, "");
+  check(false, true, "");
+  check(true, true, "success");
+  for (const result of ["", "skipped", "failure"]) {
+    assert.throws(() => check(true, true, result), { status: 1 });
+  }
 });
 
 test("the merge diff includes earlier commits and the old side of a rename", (t) => {
@@ -75,24 +109,14 @@ test("the source matrix runs each group once and keeps timing-sensitive suites o
   const source = changed("packages/cli/src/index.ts");
   const focused = changed("packages/cli/src/index.test.ts");
 
-  for (const [plan, draft, count, preview] of [
-    [all, true, 8, false], [source, false, 8, false], [source, true, 3, true],
-    [focused, true, 4, false], [focused, false, 4, false],
+  for (const [plan, draft, preview] of [
+    [all, true, false], [source, false, false], [source, true, true],
+    [focused, true, false], [focused, false, false],
   ]) {
     const outputs = workflowOutputs(plan, draft);
     assert.equal(outputs.preview, preview);
-    assert.equal(outputs.matrix.length, count);
 
-    const actual = outputs.matrix.flatMap(({ os, node, shard, secondShard }) => {
-      if (secondShard) {
-        assert.equal(os, "ubuntu-latest");
-        assert.equal(shard, "1/2");
-        assert.equal(secondShard, "2/2");
-      }
-
-      return [shard, secondShard].filter(Boolean).map((name) => `${os} ${node} ${name}`);
-    });
-
+    const actual = outputs.matrix.map(({ os, node, shard }) => `${os} ${node} ${shard}`);
     const expected = ["windows-latest 24 1/1"];
     for (const platform of preview ? ["ubuntu-latest 24"] : ["ubuntu-latest 20", "ubuntu-latest 24", "macos-latest 20"]) {
       const groups = plan === focused ? ["1/1"] : ["1/2", "2/2", "general"];
