@@ -126,6 +126,35 @@ test("managed canonical identities preserve case-only document IDs on every supp
   assert.deepEqual((await store.getDocument(second.id))?.originalBytes, secondBytes);
 });
 
+test("a pending offer rechecks the selected fingerprint and route against the current store", async (t) => {
+  const a = await enrolled(t);
+  const b = await enrolled(t);
+  const link = await routeBetween(a.store, b.store);
+  await configureReadyOutbound(a.store, { ...link.route, direction: "outbound" });
+  for (const id of ["last", "first", "middle"]) {
+    await a.store.publish(input, id);
+  }
+
+  const cut = await a.store.inventory(link.auth);
+  assert.deepEqual(cut.states.map(state => state.originDocumentId), ["first", "last", "middle"]);
+  for (const state of cut.states) {
+    const key = canonicalKey(state.originInboxId, state.originDocumentId);
+    assert.deepEqual(await a.store.pendingOffer(link.auth, key, stateFingerprint(state)), state);
+  }
+
+  const original = cut.states[0];
+  const key = canonicalKey(original.originInboxId, original.originDocumentId);
+  const writer = new ManagedSyncStore(a.home);
+  await writer.deleteDocument(original.originDocumentId);
+  assert.equal(await a.store.pendingOffer(link.auth, key, stateFingerprint(original)), null);
+
+  const deleted = await stateFor(writer, original.originDocumentId);
+  assert.equal(deleted.state, "deleted");
+  assert.deepEqual(await a.store.pendingOffer(link.auth, key, stateFingerprint(deleted)), deleted);
+  await writer.revokeRoute(link.route.id, link.route.revision);
+  await assert.rejects(a.store.pendingOffer(link.auth, key, stateFingerprint(deleted)), /Revoked/);
+});
+
 test("managed publication owns caller bytes before its first await and queues creation/deletion atomically", async (t) => {
   const a = await enrolled(t);
   const b = await enrolled(t);
@@ -895,6 +924,7 @@ test("a relay cannot attest an empty origin scope without a trusted complete-his
   const bc = await routeBetween(b.store, c.store, { allowedOrigins: [{ ...(await a.store.snapshot()).originKeys[0], redistribute: true, completeHistory: true }] });
   await configureReadyOutbound(b.store, { ...bc.route, direction: "outbound" }, false);
   await assert.rejects(b.store.inventory(bc.auth), /trusted origin history/);
+  await assert.rejects(b.store.pendingOffer(bc.auth, canonicalKey(bc.route.sourceInboxId, "absent"), "unused"), /trusted origin history/);
   const ab = await routeBetween(a.store, b.store);
   await b.store.completeInventory(ab.auth, completion(ab.route, []), [], "fresh_nonce");
   assert.deepEqual((await b.store.inventory(bc.auth)).states, []);

@@ -735,6 +735,27 @@ export class ManagedSyncStore {
   }
 
   async inventory(authorization: unknown): Promise<{ generation: number; states: OriginState[]; scope: OriginGrant[] }> {
+    const states: OriginState[] = [];
+    const cut = await this.visitInventory(authorization, record => states.push(toOriginState(record)));
+
+    states.sort((a, b) => canonicalKey(a.originInboxId, a.originDocumentId) < canonicalKey(b.originInboxId, b.originDocumentId) ? -1 : 1);
+    return { generation: cut.generation, states, scope: cut.scope };
+  }
+
+  async pendingOffer(authorization: unknown, key: string, fingerprint: string): Promise<OriginState | null> {
+    let selected: OriginState | null = null;
+    await this.visitInventory(authorization, record => {
+      if (stateFingerprint(record) === fingerprint) {
+        selected = toOriginState(record);
+      }
+    }, key);
+
+    return selected;
+  }
+
+  // Even a single requested descriptor must fail on an unrelated history gap.
+  // Use the current locked ledger's canonical index and never retain it across offers.
+  private async visitInventory(authorization: unknown, visit: (record: ManagedRecord) => void, onlyKey?: string) {
     const auth = parseAuthorization(authorization);
     return this.mutate(async (ledger) => {
       const route = this.authorizeRoute(ledger, auth, "outbound");
@@ -743,24 +764,27 @@ export class ManagedSyncStore {
         throw new Error("Complete inventory is unavailable during migration, quarantine, or reconnection");
       }
 
-      const states: OriginState[] = [];
       for (const grant of route.allowedOrigins) {
         if (grant.inboxId !== ledger.inboxId && !hasTrustedOriginHistory(ledger, grant.inboxId, grant.historyEpoch)) {
           throw new IncompleteSyncHistoryError("Complete inventory lacks trusted origin history, including empty scopes");
         }
       }
 
+      const selected = onlyKey === undefined ? undefined : ledger.records[onlyKey];
       for (const record of Object.values(ledger.records)) {
-        const grant = route.allowedOrigins.find((grant) => grant.inboxId === record.originInboxId && grant.historyEpoch === record.historyEpoch);
-        if (grant && canForwardRecord(ledger, route, record, true)) {
-          states.push(toOriginState(record));
-        } else if (grant) {
+        const inScope = route.allowedOrigins.some(grant => grant.inboxId === record.originInboxId && grant.historyEpoch === record.historyEpoch);
+        if (!inScope) continue;
+
+        if (!canForwardRecord(ledger, route, record, true)) {
           throw new IncompleteSyncHistoryError("Complete inventory has a detached or unverified origin-history gap");
+        }
+
+        if (onlyKey === undefined || record === selected) {
+          visit(record);
         }
       }
 
-      states.sort((a, b) => canonicalKey(a.originInboxId, a.originDocumentId) < canonicalKey(b.originInboxId, b.originDocumentId) ? -1 : 1);
-      return { generation: ledger.generation, states, scope: route.allowedOrigins };
+      return { generation: ledger.generation, scope: route.allowedOrigins };
     });
   }
 
