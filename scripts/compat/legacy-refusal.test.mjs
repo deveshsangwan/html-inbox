@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkRefusal } from "./check-refusal.mjs";
+import { checkRefusal, readReport } from "./check-refusal.mjs";
 import { changes, copyTree, observe, snapshot } from "./legacy-refusal.mjs";
 
 test("an empty library is a successful read, even if the CLI emitted a warning", () => {
@@ -73,14 +73,10 @@ test("restoring the fixture keeps the anchor and private modes", { skip: process
   assert.equal(lstatSync(join(target, "sync", "ledger.json")).mode & 0o777, 0o600);
 });
 
-const reportPath = fileURLToPath(new URL("./results/probe-20.20.2.json", import.meta.url));
-
-function readReport() {
-  return JSON.parse(readFileSync(reportPath, "utf8"));
-}
+const reportPath = fileURLToPath(new URL("./results/probe-20.20.2.json.gz", import.meta.url));
 
 test("a refusal must cover every command and leave the fixture intact", () => {
-  const result = readReport().results.find(client => client.version === "0.7.4");
+  const result = readReport(reportPath).results.find(client => client.version === "0.7.4");
   checkRefusal(result);
 
   for (const mutation of [{ outcome: "empty", exit: 0 }, { changed: ["documents"] }, { touched: ["."] }]) {
@@ -94,7 +90,7 @@ test("a refusal must cover every command and leave the fixture intact", () => {
 });
 
 test("a client that also fails on a healthy managed library cannot prove refusal", () => {
-  const result = readReport().results.find(client => client.version === "0.6.2");
+  const result = readReport(reportPath).results.find(client => client.version === "0.6.2");
   checkRefusal(result);
 
   for (const [index, row] of result.observations["missing-ledger"].entries()) {
@@ -126,7 +122,7 @@ test("symlinked entry points still validate reports and probe arguments", { skip
   assert.match(baseline.stdout, /96 refusals/);
 
   for (const layout of ["missing-ledger", "truncated-ledger"]) {
-    const report = readReport();
+    const report = readReport(reportPath);
     const legacy = report.results.find(client => client.version === "0.5.0");
     legacy.observations[layout][1].changed = [];
     writeFileSync(join(root, "bad.json"), JSON.stringify(report));
