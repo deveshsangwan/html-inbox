@@ -52,7 +52,7 @@ export async function resolveViewerConfiguration(
 export async function getViewerStatus(
   home: string,
   port?: number,
-  options: { refreshLanUrls?: boolean; readOnly?: boolean; instanceId?: string; deadlineAt?: number; signal?: AbortSignal; probeMissingRecord?: boolean } = {},
+  options: { ordinaryBytes?: number; refreshLanUrls?: boolean; readOnly?: boolean; instanceId?: string; deadlineAt?: number; signal?: AbortSignal; probeMissingRecord?: boolean } = {},
 ): Promise<ViewerStatus> {
   const managed = await assertManagedLifecycle(home);
   if (options.instanceId !== undefined) {
@@ -131,6 +131,11 @@ export async function getViewerStatus(
     return { ...base, state: "conflict", reason: "Viewer belongs to a different HTML_INBOX_HOME" };
   }
 
+  if (!managed && options.ordinaryBytes !== undefined && health.ordinaryReadLimit !== undefined &&
+      options.ordinaryBytes > health.ordinaryReadLimit) {
+    throw new Error(`The running viewer reads up to ${health.ordinaryReadLimit} bytes. Restart it with a larger HTML_INBOX_MAX_BYTES before publishing.`);
+  }
+
   const hasMatchingProcess = health.processId === selected.processId && health.pid === selected.pid &&
     selected.protocolVersion === VIEWER_PROTOCOL_VERSION;
   if (options.readOnly && !hasMatchingProcess) {
@@ -159,7 +164,7 @@ export async function getViewerStatus(
 
 type ControlHealth =
   | { state: "unavailable" | "invalid" | "incompatible" }
-  | { state: "ready"; instanceId: string; processId: string; pid: number; managedCompatible: boolean };
+  | { state: "ready"; instanceId: string; processId: string; pid: number; ordinaryReadLimit?: number; managedCompatible: boolean };
 
 function readControlHealth(controlUrl: string, signal: AbortSignal): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
@@ -230,7 +235,14 @@ export async function getControlHealth(controlUrl: string, options: { deadlineAt
     }
 
     assertUuidV4(value.processId, "Viewer process identity");
+    const { ordinaryReadLimit } = value;
+    if (ordinaryReadLimit !== undefined &&
+        (typeof ordinaryReadLimit !== "number" || !Number.isSafeInteger(ordinaryReadLimit) || ordinaryReadLimit < 0)) {
+      return { state: "invalid" };
+    }
+
     return { state: "ready", instanceId: value.instanceId, processId: value.processId, pid: value.pid,
+      ...(ordinaryReadLimit === undefined ? {} : { ordinaryReadLimit }),
       managedCompatible: isRecord(value.capabilities) && Array.isArray(value.capabilities.managedLedgerSchemas) &&
         value.capabilities.managedLedgerSchemas.includes(1) && value.capabilities.dynamicFormatSwitch === true };
   } catch (error) {

@@ -409,3 +409,26 @@ test("static export preserves bytes, metadata and atomic replacement", async (t)
     );
   }
 });
+
+test("an oversized ordinary body leaves the last exported snapshot intact", async (t) => {
+  preserveEnvironmentVariable(t, "HTML_INBOX_MAX_BYTES");
+  const home = await temporaryHome(t);
+  const outputDir = path.join(home, "snapshot");
+  const originalBytes = Buffer.from("<!doctype html><p>Original</p>");
+  process.env.HTML_INBOX_MAX_BYTES = String(originalBytes.length);
+  const backend = new LocalDocumentBackend(home);
+  const metadata = await backend.publish({ originalBytes, title: "Original", type: "report", sourceFileName: "original.html" });
+  const first = await exportStaticSnapshot(backend, { outputDir });
+  const directory = path.join(outputDir, first.inboxPath);
+  const manifestPath = path.join(directory, "snapshot-manifest.json");
+  const manifest = await readFile(manifestPath);
+
+  process.env.HTML_INBOX_MAX_BYTES = String(originalBytes.length - 1);
+  const narrower = new LocalDocumentBackend(home);
+  await assert.rejects(narrower.withReadView((reader) => exportStaticSnapshot(reader, {
+    outputDir, ownerId: first.ownerId, capability: first.capability,
+  })), /exceeds/);
+
+  assert.deepEqual(await readFile(manifestPath), manifest);
+  assert.deepEqual(await readFile(path.join(directory, "documents", metadata.id, "content", "index.html")), originalBytes);
+});

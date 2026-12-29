@@ -1,3 +1,4 @@
+import { LocalDocumentBackend } from "./backend";
 import { assertManagedLifecycle } from "./sync-lifecycle";
 import { currentViewerLocalOwner, verifyViewerLocalOwner } from "./viewer-ownership";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,7 +23,7 @@ export async function ensureViewer(
   home: string,
   input?: number | ViewerNetworkOptions,
   inboxName?: string,
-  options: { deadlineAt?: number; signal?: AbortSignal } = {},
+  options: { deadlineAt?: number; signal?: AbortSignal; ordinaryBytes?: number } = {},
 ): Promise<ViewerStatus> {
   options.signal?.throwIfAborted();
   await assertManagedLifecycle(home);
@@ -299,7 +300,8 @@ export async function startViewerLifecycle(
 
       const config = prepared ? { ...initialConfig, tailscaleHostname: prepared.hostname } : initialConfig;
       const deleteDocument = await createDocumentDeleter({ home: await realpath(home), instanceId });
-      reader = await startViewerHttpServer(backend, config, health, home, { inboxName }, deleteDocument);
+      const controlHealth = { ...health, ordinaryReadLimit: backend instanceof LocalDocumentBackend ? backend.ordinaryReadLimit : undefined };
+      reader = await startViewerHttpServer(backend, config, controlHealth, home, { inboxName }, deleteDocument);
       reader.server.once("close", () => { void close("reader-close").catch(reportShutdownFailure); });
       if (closing) {
         return;
