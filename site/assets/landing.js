@@ -1,5 +1,3 @@
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
 function clamp(value) {
   return Math.min(1, Math.max(0, value));
 }
@@ -17,135 +15,8 @@ function during(time, start, end) {
   return ease(clamp((time - start) / (end - start)));
 }
 
-/** Calls `update` with 0 to 1 over `duration` and returns a function that stops it. */
-function animate(duration, update) {
-  const startedAt = performance.now();
-  let frame = requestAnimationFrame(function step(now) {
-    const progress = clamp((now - startedAt) / duration);
-    update(progress);
-
-    if (progress < 1) {
-      frame = requestAnimationFrame(step);
-    }
-  });
-
-  return () => cancelAnimationFrame(frame);
-}
-
-function onceVisible(element, threshold, callback) {
-  // On a short screen a tall element can never show the whole share asked for.
-  const isShown = ({ boundingClientRect, intersectionRect }) => {
-    const needed = Math.min(boundingClientRect.height * threshold, window.innerHeight * 0.8);
-
-    return intersectionRect.height > 0 && intersectionRect.height >= needed;
-  };
-  const steps = Array.from({ length: 21 }, (_, index) => (threshold * index) / 20);
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries.some(isShown)) {
-        return;
-      }
-
-      observer.disconnect();
-      callback();
-    },
-    { threshold: steps },
-  );
-  observer.observe(element);
-
-  return () => observer.disconnect();
-}
-
-function enhanceLoupe() {
-  const table = document.querySelector("[data-loupe-table]");
-  const loupe = table?.querySelector("[data-loupe]");
-  const sheet = table?.querySelector(".sheet");
-  const resting = sheet?.querySelector("[data-loupe-rest]");
-
-  if (!table || !loupe || !sheet || !resting) {
-    return;
-  }
-
-  const zoom = 2.6;
-  const pagesLandedAfter = 1450;
-  const copy = sheet.cloneNode(true);
-  copy.querySelectorAll("img").forEach((image) => {
-    image.alt = "";
-  });
-  loupe.append(copy);
-
-  let stopEntrance = () => {};
-  let hasArrived = false;
-
-  function place(x, y) {
-    const radius = loupe.offsetWidth / 2;
-    copy.style.width = `${table.clientWidth}px`;
-    loupe.style.transform = `translate(${x - radius}px, ${y - radius}px)`;
-    copy.style.transform = `translate(${radius - x * zoom}px, ${radius - y * zoom}px) scale(${zoom})`;
-  }
-
-  function show() {
-    loupe.hidden = false;
-    table.dataset.loupeReady = "";
-  }
-
-  function restingPoint() {
-    return {
-      x: resting.offsetLeft + resting.offsetWidth * 0.5,
-      y: resting.offsetTop + resting.offsetHeight * 0.42,
-    };
-  }
-
-  function rest() {
-    const { x, y } = restingPoint();
-    place(x, y);
-  }
-
-  function finishEntrance() {
-    stopEntrance();
-    hasArrived = true;
-    show();
-  }
-
-  function enter() {
-    show();
-    stopEntrance = animate(1400, (progress) => {
-      const { x, y } = restingPoint();
-      const travelled = ease(progress);
-      const startX = -loupe.offsetWidth / 2;
-      place(
-        mix(startX, x, travelled),
-        mix(table.clientHeight * 0.75, y, travelled),
-      );
-      hasArrived = progress === 1;
-    });
-  }
-
-  table.addEventListener("pointermove", (event) => {
-    finishEntrance();
-    const bounds = table.getBoundingClientRect();
-    place(event.clientX - bounds.left, event.clientY - bounds.top);
-  });
-  table.addEventListener("pointerleave", rest);
-  new ResizeObserver(() => {
-    if (hasArrived) {
-      rest();
-    }
-  }).observe(table);
-
-  if (reducedMotion.matches) {
-    finishEntrance();
-    rest();
-    return;
-  }
-
-  const entrance = setTimeout(enter, pagesLandedAfter);
-  stopEntrance = () => clearTimeout(entrance);
-}
-
 const publishCommand = `$ html-inbox publish ./report.html \\
-    --title "Migration report" \\
+    --title "Slow query audit" \\
     --type report`;
 
 /**
@@ -208,20 +79,17 @@ function createScene(template) {
     };
     library.style.transform = `translate(${view.x - center.x * scale}px, ${view.y - center.y * scale}px) scale(${scale})`;
 
-    const typed = clamp((time + 0.55) / 0.45);
+    const typed = mix(0.28, 1, clamp((time + 0.62) / 0.52));
     const bringTerminal = during(time, -0.8, -0.55);
     const dropTerminal = during(time, 0.58, 0.92);
-    part("typed").textContent = publishCommand.slice(
-      0,
-      Math.round(publishCommand.length * typed),
-    );
+    part("typed").textContent = publishCommand.slice(0, Math.round(publishCommand.length * typed));
     part("caret").style.opacity = Number(time < 0);
-    part("output").style.opacity = Number(time > 0);
+    part("output").style.opacity = Number(time > -0.045);
     terminal.style.transform = `translateY(${(1 - bringTerminal + dropTerminal) * height}px)`;
 
     const rise = during(time, 0.28, 0.6);
     const settle = during(time, 0.55, 0.95);
-    const open = during(time, 2.5, 2.92);
+    const open = during(time, 2.5, 2.76);
     const tileSize = size * scale;
     const printed = {
       x: (width - size) / 2,
@@ -241,17 +109,13 @@ function createScene(template) {
     paper.style.width = `${paperWidth}px`;
     paper.style.height = `${paperHeight}px`;
     paper.style.transform = `translate(${mix(box.x, 0, open)}px, ${mix(box.y, barHeight, open)}px) rotate(${Math.sin(settle * Math.PI) * -6}deg)`;
-    pencil.style.setProperty(
-      "--pencil-sweep",
-      `${during(time, 0.93, 1.15) * 360}deg`,
-    );
+    pencil.style.setProperty("--pencil-sweep", `${during(time, 0.93, 1.15) * 360}deg`);
     pencil.style.opacity = 1 - during(time, 2.45, 2.55);
 
     const pointerDepth = mix(0.12, 0.86, during(time, 1.8, 2.3));
     const skimmed = clamp((pointerDepth - 0.15) / 0.7) * (1 - open);
-    const read = during(time, 2.98, 3.5) * 0.6;
-    const imageHeight =
-      (paperWidth * image.naturalHeight) / (image.naturalWidth || 1);
+    const read = during(time, 2.72, 2.98) * 0.67;
+    const imageHeight = (paperWidth * image.naturalHeight) / (image.naturalWidth || 1);
     const hiddenHeight = Math.max(0, imageHeight - paperHeight);
     image.style.transform = `translateY(${-(skimmed + read) * hiddenHeight}px)`;
 
@@ -260,7 +124,7 @@ function createScene(template) {
     pointer.style.opacity = during(time, 1.38, 1.45) - during(time, 2.6, 2.8);
     pointer.style.transform = `translate(${mix(width * 0.96, box.x + box.width * 0.64, arrive)}px, ${mix(height, box.y + box.height * pointerDepth, arrive)}px) scale(${1 - press * 0.25})`;
 
-    const showReader = during(time, 2.68, 2.95);
+    const showReader = during(time, 2.55, 2.76);
     part("reader-bar").style.transform = `translateY(${(showReader - 1) * 101}%)`;
     part("strip").style.transform = `translateY(${(1 - showReader) * 101}%)`;
   }
@@ -268,245 +132,230 @@ function createScene(template) {
   return { scene, image, render };
 }
 
-/** One scene stays on screen and follows the steps as they scroll past it. */
-function pinScene(story, steps, stage, template) {
-  const { scene, image, render } = createScene(template);
-  const catchUpMilliseconds = 110;
-  let shownTime;
-  let frame = 0;
-  let previousFrameAt = 0;
-  story.dataset.pinned = "";
-  stage.append(scene);
+function setupWalkthrough() {
+  const story = document.querySelector(".story");
+  const stage = story.querySelector(".story-stage");
+  const template = document.querySelector("#scene-template");
+  const steps = [...story.querySelectorAll(".story-step")];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const narrow = matchMedia("(max-width: 900px)");
+  const short = matchMedia("(max-height: 559px)");
+  let pinned;
+  let staticScenes = [];
+  let frame;
+  let shown;
+  let lastTime;
 
-  function scrolledTime() {
-    const middle = window.innerHeight / 2;
+  function position() {
+    // On phones the text moves through the space below the pinned illustration.
+    const focus = (innerHeight + (narrow.matches ? stage.clientHeight : 0)) / 2;
     const centers = steps.map((step) => {
       const bounds = step.getBoundingClientRect();
       return bounds.top + bounds.height / 2;
     });
-    const passed = centers.findLastIndex((center) => center <= middle);
-    const index = Math.min(centers.length - 2, Math.max(0, passed));
-    const time =
-      index +
-      (middle - centers[index]) / (centers[index + 1] - centers[index]);
+    const index = Math.max(
+      0,
+      Math.min(
+        centers.length - 2,
+        centers.findLastIndex((center) => center <= focus),
+      ),
+    );
 
-    return Math.min(steps.length, Math.max(-1, time));
+    return Math.max(
+      -1,
+      Math.min(3, index + (focus - centers[index]) / (centers[index + 1] - centers[index])),
+    );
   }
 
-  // Easing toward the scroll position keeps a stepped mouse wheel from looking jerky.
   function follow(now) {
-    const target = scrolledTime();
-    const elapsed = Math.min(64, now - previousFrameAt);
-    previousFrameAt = now;
-    shownTime = mix(
-      target,
-      shownTime ?? target,
-      Math.exp(-elapsed / catchUpMilliseconds),
-    );
-    const isSettled = Math.abs(target - shownTime) < 0.001;
+    frame = undefined;
 
-    if (isSettled) {
-      shownTime = target;
+    if (!pinned) {
+      return;
     }
 
-    render(shownTime);
-    frame = isSettled ? 0 : requestAnimationFrame(follow);
+    const target = position();
+    const elapsed = Math.min(64, now - lastTime);
+    shown = mix(target, shown ?? target, Math.exp(-elapsed / 100));
+    lastTime = now;
+
+    if (Math.abs(target - shown) < 0.001) {
+      shown = target;
+    } else {
+      frame = requestAnimationFrame(follow);
+    }
+
+    pinned.render(shown);
   }
 
   function schedule() {
-    if (frame) {
+    if (!pinned || frame !== undefined) {
       return;
     }
 
-    previousFrameAt = performance.now();
+    lastTime = performance.now();
     frame = requestAnimationFrame(follow);
   }
 
-  const resizing = new ResizeObserver(schedule);
-  resizing.observe(scene);
-  image.addEventListener("load", schedule);
-  window.addEventListener("scroll", schedule, { passive: true });
+  function layout() {
+    const stacked = reduced.matches || short.matches;
 
-  return () => {
-    cancelAnimationFrame(frame);
-    resizing.disconnect();
-    window.removeEventListener("scroll", schedule);
-    scene.remove();
-    delete story.dataset.pinned;
-  };
-}
+    if (stacked !== story.classList.contains("stacked") || (!pinned && !staticScenes.length)) {
+      story.classList.toggle("stacked", stacked);
+      story.querySelectorAll(".scene").forEach((scene) => scene.remove());
+      shown = undefined;
+      pinned = undefined;
+      staticScenes = [];
 
-/** Small screens and reduced motion get one picture per step instead of a pinned scene. */
-function stackScenes(steps, template) {
-  const moments = [0.2, 1.25, 2.33, 3];
-  const leadIn = 0.95;
-  const cleanups = steps.map((step, index) => {
-    const { scene, image, render } = createScene(template);
-    const moment = moments[index];
-    let time = reducedMotion.matches ? moment : moment - leadIn;
-    const draw = () => render(time);
-    const resizing = new ResizeObserver(draw);
-    let stopPlaying = () => {};
-    step.append(scene);
-    resizing.observe(scene);
-    image.addEventListener("load", draw);
-
-    const stopWatching = reducedMotion.matches
-      ? () => {}
-      : onceVisible(scene, 0.45, () => {
-          stopPlaying = animate(2200, (progress) => {
-            time = mix(moment - leadIn, moment, progress);
-            draw();
-          });
+      if (stacked) {
+        staticScenes = steps.map((step, index) => {
+          const item = createScene(template);
+          step.append(item.scene);
+          const paint = () => item.render([0.17, 1.23, 2.31, 3][index]);
+          item.image.addEventListener("load", paint);
+          return paint;
         });
+      } else {
+        pinned = createScene(template);
+        stage.append(pinned.scene);
+        pinned.image.addEventListener("load", schedule);
+      }
+    }
 
-    return () => {
-      stopWatching();
-      stopPlaying();
-      resizing.disconnect();
-      scene.remove();
-    };
-  });
-
-  return () => cleanups.forEach((cleanup) => cleanup());
-}
-
-function enhanceStory() {
-  const story = document.querySelector(".story");
-  const stage = story?.querySelector("[data-story-stage]");
-  const template = document.getElementById("scene-template");
-
-  if (!story || !stage || !template) {
-    return;
+    staticScenes.forEach((paint) => paint());
+    schedule();
   }
 
-  const steps = [...story.querySelectorAll(".story-step")];
-  const hasRoom = window.matchMedia("(min-width: 1000px) and (min-height: 600px)");
-  let removeScenes = () => {};
+  const observer = new ResizeObserver(layout);
+  observer.observe(story);
+  observer.observe(stage);
+  reduced.addEventListener("change", layout);
+  short.addEventListener("change", layout);
+  narrow.addEventListener("change", layout);
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule);
 
-  function choosePresentation() {
-    removeScenes();
-    removeScenes =
-      hasRoom.matches && !reducedMotion.matches
-        ? pinScene(story, steps, stage, template)
-        : stackScenes(steps, template);
-  }
-
-  hasRoom.addEventListener("change", choosePresentation);
-  reducedMotion.addEventListener("change", choosePresentation);
-  choosePresentation();
-}
-
-const attempts = {
-  read: {
-    direction: [1, 0],
-    result: "Stopped. A document cannot see the rest of your library.",
-  },
-  submit: {
-    direction: [0, -1],
-    result: "Stopped. A document cannot send a form anywhere.",
-  },
-  fetch: {
-    direction: [0, 1],
-    result: "Stopped. A document's scripts cannot fetch data.",
-  },
-};
-
-function enhanceFrame() {
-  const frame = document.querySelector("[data-frame]");
-  const arena = frame?.querySelector("[data-arena]");
-  const controls = frame?.querySelector("[data-escape]");
-  const result = controls?.querySelector("[data-escape-result]");
-
-  if (!arena || !controls || !result) {
-    return;
-  }
-
-  const scuffs = new Map();
-  let token;
-  let impactTimer;
-
-  function markImpact(name, [x, y], width, height) {
-    const mark = scuffs.get(name) ?? document.createElement("span");
-    const length = 72;
-    const thickness = 5;
-    const markWidth = x ? thickness : length;
-    const markHeight = x ? length : thickness;
-    mark.className = "scuff";
-    mark.style.width = `${markWidth}px`;
-    mark.style.height = `${markHeight}px`;
-    mark.style.transform = `translate(${((x + 1) / 2) * (width - markWidth)}px, ${((y + 1) / 2) * (height - markHeight)}px)`;
-    scuffs.set(name, mark);
-    arena.append(mark);
-  }
-
-  function attempt(button) {
-    const name = button.dataset.attempt;
-    const { direction, result: message } = attempts[name];
-    const [x, y] = direction;
-    const { clientWidth: width, clientHeight: height } = arena;
-    token?.remove();
-    token = document.createElement("span");
-    token.className = "token";
-    token.textContent = button.textContent;
-    arena.append(token);
-
-    const startX = (width - token.offsetWidth) / 2;
-    const startY = (height - token.offsetHeight) / 2;
-    const at = (amount, scale = "") =>
-      `translate(${startX * (1 + x * amount)}px, ${startY * (1 + y * amount)}px) ${scale}`;
-    const squash = x ? "scale(0.86, 1.12)" : "scale(1.06, 0.7)";
-    const restingPlace = 0.93;
-    token.style.transform = at(restingPlace);
-    token.style.transformOrigin = `${50 + x * 50}% ${50 + y * 50}%`;
-    result.textContent = message;
-
-    if (reducedMotion.matches) {
-      markImpact(name, direction, width, height);
+  story.addEventListener("focusin", (event) => {
+    if (!pinned || !narrow.matches || !event.target.matches(".story-text :focus-visible")) {
       return;
     }
 
-    const duration = 900;
-    const impactAt = 0.42;
-    token.animate(
-      [
-        { transform: at(0, "scale(0.5)"), opacity: 0 },
-        { transform: at(0), opacity: 1, offset: 0.18, easing: "cubic-bezier(0.6, 0, 1, 0.7)" },
-        { transform: at(1), offset: impactAt },
-        { transform: at(1, squash), offset: 0.5, easing: "ease-out" },
-        { transform: at(restingPlace - 0.1), offset: 0.74, easing: "ease-in-out" },
-        { transform: at(restingPlace), opacity: 1 },
-      ],
-      { duration },
-    );
-    clearTimeout(impactTimer);
-    impactTimer = setTimeout(
-      () => markImpact(name, direction, width, height),
-      duration * impactAt,
-    );
-  }
-
-  controls.hidden = false;
-  controls.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-attempt]");
-
-    if (button) {
-      attempt(button);
+    const overlap = stage.getBoundingClientRect().bottom + 12 - event.target.getBoundingClientRect().top;
+    if (overlap > 0) {
+      window.scrollBy(0, -overlap);
     }
   });
 
-  new ResizeObserver(() => {
-    clearTimeout(impactTimer);
-    token?.remove();
-    scuffs.forEach((mark) => mark.remove());
-  }).observe(arena);
-  onceVisible(arena, 0.6, () => {
-    if (!token) {
-      attempt(controls.querySelector("[data-attempt]"));
-    }
-  });
+  layout();
 }
 
-enhanceLoupe();
-enhanceStory();
-enhanceFrame();
+function setupLibrary(dialog) {
+  const search = dialog.querySelector("#search");
+  const clear = dialog.querySelector("#clear-search");
+  const results = dialog.querySelector("#results");
+  const samples = dialog.querySelector(".samples");
+  const count = dialog.querySelector("#match-count");
+  const reader = dialog.querySelector("#reader");
+  const back = dialog.querySelector("#back");
+  const reports = [
+    [
+      "slowquery",
+      "Slow query audit",
+      "An orange chart ranks the slowest queries. The suggested index covers customer_id and status on orders where archived_at is null.",
+    ],
+    ["queue", "Support queue dashboard", "A breakdown of support requests and response times."],
+    ["kitchen", "Kitchen quotes compared", "A side-by-side comparison of kitchen quotes."],
+    ["migration", "Migration review", "An illustrated migration report."],
+    ["running", "Half marathon plan", "A training schedule for a half marathon."],
+    ["lisbon", "Lisbon in four days", "A four-day itinerary for Lisbon."],
+  ];
+  let selected;
+  let scrollPosition;
+
+  for (const [file, title, description] of reports) {
+    const button = document.createElement("button");
+    const image = new Image();
+    image.src = "assets/samples/" + file + ".webp";
+    image.alt = "";
+    button.append(image, title);
+    samples.append(button);
+
+    button.addEventListener("click", () => {
+      selected = button;
+      scrollPosition = dialog.scrollTop;
+      results.hidden = true;
+      reader.hidden = false;
+      reader.querySelector("h3").textContent = title;
+      reader.querySelector("img").src = image.src;
+      reader.querySelector("p").textContent = description;
+      dialog.scrollTop = 0;
+      back.focus({ preventScroll: true });
+    });
+  }
+
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    let matches = 0;
+
+    for (const button of samples.children) {
+      button.hidden = !button.textContent.toLowerCase().includes(query);
+      if (!button.hidden) {
+        matches++;
+      }
+    }
+
+    clear.hidden = !search.value;
+    count.textContent =
+      matches === 0
+        ? "No reports found. Try “query” or clear the search."
+        : matches + (matches === 1 ? " report" : " reports");
+  }
+
+  search.addEventListener("input", filter);
+  clear.addEventListener("click", () => {
+    search.value = "";
+    filter();
+    search.focus();
+  });
+
+  back.addEventListener("click", () => {
+    reader.hidden = true;
+    results.hidden = false;
+    dialog.scrollTop = scrollPosition;
+    selected.focus({ preventScroll: true });
+  });
+
+  dialog.addEventListener("close", () => {
+    reader.hidden = true;
+    results.hidden = false;
+    search.value = "";
+    filter();
+  });
+  filter();
+}
+
+function setupExamples() {
+  if (typeof HTMLDialogElement === "undefined" || !HTMLDialogElement.prototype.showModal) {
+    return;
+  }
+
+  setupLibrary(document.querySelector("#library"));
+
+  for (const link of document.querySelectorAll("[data-example]")) {
+    const dialog = document.getElementById(link.dataset.example);
+    link.setAttribute("aria-haspopup", "dialog");
+
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+
+      event.preventDefault();
+      dialog.showModal();
+      dialog.scrollTop = 0;
+    });
+  }
+}
+
+setupExamples();
+setupWalkthrough();
