@@ -1,6 +1,8 @@
 # Mixed-version sync check for 0.7.4
 
-Run on Linux or macOS with OpenSSL on the path. Use the [verified 0.7.3 and candidate archives](../docs/releasing.md#prepare-074) from the package smoke test. Both archives must be trusted. This test executes their bundled code. It never installs a global CLI.
+The 0.7.4 release build runs this check before artifact upload on both Node 24 and 20, after the installed upgrade smoke check. The version assertions intentionally restrict the test to this pair of releases. A later patch requires its own archive pins and expectations.
+
+For local verification run on Linux or macOS with OpenSSL on the path. Use the [verified 0.7.3 and candidate archives](../docs/releasing.md#prepare-074) from the package smoke test. Both archives must be trusted. This test executes their bundled code. It never installs a global CLI.
 
 From the repository root, with the pinned dependencies installed and the release procedure’s `previous`, `candidate` and `NODE20_BIN` variables still set, run the following with Node 24 as the default.
 
