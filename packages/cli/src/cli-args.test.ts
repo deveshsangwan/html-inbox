@@ -12,6 +12,15 @@ test("publish accepts separated and equals options without changing metadata", (
   });
 });
 
+test("export preserves a dash-prefixed capability passed with an equals sign", () => {
+  const capability = `-${"A".repeat(21)}`;
+
+  assert.deepEqual(parseCommand(["export", "--out", "output", `--capability=${capability}`, "--json"]), {
+    command: "export",
+    options: { outputDir: "output", capability, json: true },
+  });
+});
+
 test("all commands reject unknown options and extra positional arguments", () => {
   for (const args of [
     ["list", "--unknown"], ["list", "extra"],

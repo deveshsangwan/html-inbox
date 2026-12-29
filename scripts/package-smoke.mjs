@@ -603,7 +603,7 @@ async function checkPatchUpgrade(previous, candidate, name) {
     assert.deepEqual(updated.document, status.document);
   }
 
-  const exported = await cli(candidate, "export", "--out", output, "--capability", snapshot.capability);
+  const exported = await cli(candidate, "export", "--out", output, `--capability=${snapshot.capability}`);
   assert.equal(exported.ownerId, snapshot.ownerId);
   assert.equal(exported.inboxPath, snapshot.inboxPath);
   assert.equal(exported.manifest.documentCount, 2);

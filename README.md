@@ -1,16 +1,24 @@
 # HTML Inbox
 
-**Run your agent on a home server. Read its reports on your phone or Mac.**
+**Save the HTML your coding agent makes. Find it again after you close the chat.**
 
-HTML Inbox is a searchable local library for HTML reports, dashboards and plans from Codex, Claude Code and other tools. Skim previews across projects or search by title, type or filename.
+Say your agent made a chart of slow SQL queries. Three days later you want to try the index it suggested. Which chat was that report in?
 
-- **Read from another device.** Using T3 Code from your phone while your agent runs on a home server? Open the library on your [trusted LAN](https://deveshsangwan.github.io/html-inbox/docs/lan.html) or over HTTPS with [Tailscale Serve](https://deveshsangwan.github.io/html-inbox/docs/tailscale.html). A new inbox stays local by default.
-- **Keep work and personal reports separate.** [Named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) have their own documents, viewer settings and sync configuration.
-- **Sync between your Mac and servers.** [Managed sync](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#sync) can copy personal reports from your Mac to a home server over your local network (LAN) or Tailscale while work stays local. You choose which Linux or macOS inboxes participate and configure each route.
+Ask Codex or Claude Code to save the report to HTML Inbox before you close the chat. Later, search for `query` or skim the previews. HTML Inbox keeps a local copy of each page you publish. It doesn’t read your chat history.
 
-[Watch the 30-second demo](https://deveshsangwan.github.io/html-inbox/#demo) | [Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
+**Two 30-second demos** · [Find the SQL review again](https://deveshsangwan.github.io/html-inbox/#find-it-again) · [Read a report from your home server on your phone](https://deveshsangwan.github.io/html-inbox/#demo)
 
-![HTML Inbox library showing generated reports, plans and dashboards as page previews grouped by day](docs/assets/library.png)
+[![HTML Inbox showing saved reports, plans and dashboards grouped by day](docs/assets/library.png)](https://deveshsangwan.github.io/html-inbox/#find-it-again)
+
+[Website](https://deveshsangwan.github.io/html-inbox/) | [Documentation](https://deveshsangwan.github.io/html-inbox/docs/) | [Install for Claude Code or Codex](#set-up-your-agent) | [npm](https://www.npmjs.com/package/html-inbox) | [Upgrading](#update-skills-and-the-cli)
+
+## Why I built it
+
+Thariq Shihipar’s [The Unreasonable Effectiveness of HTML](https://x.com/trq212/status/2052809885763747935) got me asking coding agents for HTML. A chart or a side-by-side comparison was often easier to read than a long answer in a terminal.
+
+Part of the idea for HTML Inbox came from using Theo Browne’s T3 Code on my phone. My agents ran on a home server. When an agent saved `review.html`, I couldn’t open that server path on my phone. A link to `localhost` just pointed back to the phone.
+
+I started by opening the inbox over my home Wi-Fi. Then I set up Tailscale Serve so I could read a review while out for a walk. I keep work and personal reports in separate inboxes on my Mac and sync just the personal one to the server.
 
 ## Try it
 
@@ -20,9 +28,13 @@ Save the [sample report](https://raw.githubusercontent.com/deveshsangwan/html-in
 npx html-inbox@0.7 publish ./report.html --title "SvelteKit migration report" --type report
 ```
 
-In a new inbox, `publish` saves the report on your computer and starts a local viewer in the background. Open the link it prints, then choose **Back to inbox** to see the library.
+In a new inbox, `publish` saves the report on your computer and starts a local viewer in the background. Open the printed link on that computer, then choose **Back to inbox**. Search for `migration` to find the saved report by title. You can also search by type or filename.
 
 Publishing saves a copy. You can close the chat or remove a temporary Git worktree and keep the report if the library lives outside the worktree. Embed images and styles in the page so they travel with it.
+
+The [saved reviews tutorial](https://deveshsangwan.github.io/html-inbox/docs/saved-reviews.html) walks through saving a review in Codex, checking the copy before removing a worktree and reopening it in Claude Code.
+
+![Searching for Checkout in the reviews inbox finds the before and after versions by filename and time](site/assets/review-search.png)
 
 ## Read the report on your phone over LAN or Tailscale
 
@@ -42,6 +54,15 @@ On the machine that saved the report, stop the running viewer with `npx html-inb
 
 Open the printed address on your phone and tap the report. The viewer must stay running. HTML Inbox remembers this mode. To return to local access, stop the viewer again and run `npx html-inbox@0.7 viewer --loopback`.
 
+See the [phone reading tutorial](https://deveshsangwan.github.io/html-inbox/docs/phone-reading.html) for a dedicated inbox and a prompt for a narrow screen.
+
+<details>
+<summary>See the example review on a phone</summary>
+
+<img src="site/assets/phone-review.png" width="320" alt="Checkout retries in the phone viewer, with the risk, change and test stacked in one column" />
+
+</details>
+
 ## Keep work and personal reports separate
 
 Create [named inboxes](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#work-personal) for `work` and `personal`. Once they exist, add `--inbox personal` to publish, list and viewer commands for that library. For example, ask your agent to “Save this report to my personal inbox in HTML Inbox.”
@@ -54,17 +75,36 @@ A shared hub gives readers access to all mounted inboxes, including deletion. Ke
 
 Suppose a migration report already lives on your home server. Configure a route from the Mac’s personal inbox to the server’s personal inbox, then publish a dashboard on your Mac. Once it arrives, you can read both pages from your phone even while the Mac is asleep. The home server and its viewer must stay online. You can also configure routes between servers.
 
-Sync uses HTTPS on both LAN and Tailscale. Neither viewer mode enables it. [Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
+Follow the [personal sync tutorial](https://deveshsangwan.github.io/html-inbox/docs/personal-sync.html) to set up a one-way route between selected inboxes on macOS or Linux. The route can carry existing reports as well as new ones. Sync uses HTTPS on both LAN and Tailscale. Neither viewer mode enables it.
+
+[Back up before enrollment](https://deveshsangwan.github.io/html-inbox/docs/named-inboxes.html#upgrade-060), then [configure workers](https://github.com/deveshsangwan/html-inbox/blob/main/docs/phase2-sync/worker-operations.md) with matching routes, credentials and TLS. Deleting an original propagates to authorized copies on reconnection. Deleting a received copy hides it only in that inbox. Managed storage retains the bytes.
 
 ## Set up your agent
 
-Start with the main skill if you want your agent to publish HTML and manage the viewer. The current skills CLI requires Node.js 22.20.0 or newer and npm for installation and updates:
+Choose **one** install method per agent. The plugins bundle the same skill you can install with the skills CLI. Run the commands on the machine where your agent works. HTML Inbox needs Node.js 20 or newer and npm for the CLI fallback.
+
+**Claude Code** · Install from the [HTML Inbox marketplace on GitHub](https://github.com/deveshsangwan/html-inbox/tree/plugin-directory).
+
+```sh
+claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory
+```
+
+**Codex** · Add the marketplace once, then install the plugin.
+
+```sh
+codex plugin marketplace add deveshsangwan/html-inbox@plugin-directory
+codex plugin add html-inbox@html-inbox-plugins
+```
+
+**Skills CLI** · For a standalone skill, use Node.js 22.20.0 or newer and npm.
 
 ```sh
 npx skills add deveshsangwan/html-inbox --skill html-inbox -g
 ```
 
-Once the skill is loaded, try this in a project with a few commits.
+### Try it in a new chat
+
+Open a new session in a project with a few commits.
 
 > Review the last five commits. Turn the main changes and risks into a standalone HTML report titled “Release review”. Save it to HTML Inbox and give me the link.
 
@@ -73,6 +113,8 @@ Later, ask “Find my Release review in HTML Inbox.” See [how to save and reop
 The skill installs agent instructions. The npm package supplies the executable. The installers are independent: adding a skill does not install a global CLI, and installing the CLI does not add a skill.
 
 On first use, the skill reuses a working, stable `html-inbox` 0.2.x, 0.3.x, 0.4.x, 0.5.x, 0.6.x, or 0.7.x executable or selects the tested fallback `npx --yes html-inbox@0.7.1`. That published fallback supports named libraries, hubs, reader copying, live-reader deletion and managed sync on Linux and macOS. The [CLI resolution reference](skills/html-inbox/references/cli-resolution.md) defines the exact acceptance rules and fallback pin. It keeps that command prefix for the operation and preserves your inbox selection, catalog, port, saved viewer exposure, and Tailscale executable override. It checks actual command support before using newer features and reports unavailable capabilities without changing your destination or upgrading the pin. The HTML Inbox runtime requires Node.js 20 or newer. The fallback needs npm and registry access or a cached package.
+
+### Skills CLI options
 
 `-g` installs the skill for your user across projects. Omit it to install in the current project. The installer lets you choose target agents; use `--agent codex` or `--agent claude-code` to choose explicitly:
 
@@ -86,7 +128,23 @@ List the repository's available skills without installing them:
 npx skills add deveshsangwan/html-inbox --list
 ```
 
-Cloudflare Pages setup, snapshot publishing, recovery, and revocation use an optional, separately installed skill:
+### Optional Cloudflare snapshots
+
+For read-only Cloudflare Pages snapshots, add the remote plugin after the main plugin. Skip this for local reports, LAN or Tailscale.
+
+**Claude Code**
+
+```sh
+claude plugin install html-inbox-remote@html-inbox-plugins
+```
+
+**Codex**
+
+```sh
+codex plugin add html-inbox-remote@html-inbox-plugins
+```
+
+**Skills CLI**
 
 ```sh
 npx skills add deveshsangwan/html-inbox --skill html-inbox-remote -g
@@ -125,7 +183,7 @@ Use `html-inbox inbox list --running [--json]` for registered, verified running 
 
 ## Update skills and the CLI
 
-Skill and CLI updates are separate. Update the global main skill by name:
+If you installed a plugin, use your agent’s plugin manager for updates. For a global skill installed with the skills CLI, run the following command.
 
 ```sh
 npx skills update html-inbox -g
@@ -363,7 +421,9 @@ Pull requests select checks from the complete merge diff, including when the tar
 
 For draft PRs that need the broad Source suite but no Skills checks, **Draft feedback** runs all source tests on Linux and Windows with Node 24. Browser coverage stays unchanged. Marking the PR ready for review triggers **Verify** with Linux and macOS Node 20 source coverage restored. Only Verify should be required for merging. Workflow edits and unknown inputs always get the full matrix, even in drafts.
 
-Linux and macOS run the two deadline-sensitive sync groups on separate runners for each Node version. Each group runs serially. When both browser and skill checks are selected, they share a macOS runner. The general job runs all other suites in parallel. When renaming a serial suite, update its [shard assignment](scripts/run-unit-tests.mjs). Each serial group checks its compiled inventory before running.
+For full Source runs, Linux and macOS run the two deadline-sensitive sync groups on separate runners for each Node version. Each group checks its compiled inventory and runs serially. The general job runs the remaining suites in parallel. When renaming a serial suite, update its [shard assignment](scripts/run-unit-tests.mjs).
+
+On Windows, the full Source job runs all suites together with Node's default test concurrency. For focused checks, each platform and Node version runs the selected files serially in a single job. When both browser and skill checks are selected, they share a macOS runner.
 
 When adding dependencies between suites, update [the selection rules](scripts/ci-scope.mjs) and run `pnpm test:harness`. Local `pnpm verify` always runs the full local suite.
 

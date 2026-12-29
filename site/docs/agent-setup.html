@@ -87,6 +87,14 @@
             </ul>
           </div>
           <div class="docs-nav-group">
+            <p class="docs-nav-label">Tutorials</p>
+            <ul>
+              <li><a href="saved-reviews.html">Save and find reviews</a></li>
+              <li><a href="phone-reading.html">Read on your phone</a></li>
+              <li><a href="personal-sync.html">Sync personal reports</a></li>
+            </ul>
+          </div>
+          <div class="docs-nav-group">
             <p class="docs-nav-label">Run and share</p>
             <ul>
               <li><a href="viewer.html">Viewer</a></li>
@@ -126,6 +134,14 @@
               </ul>
             </div>
             <div class="docs-nav-group">
+              <p class="docs-nav-label">Tutorials</p>
+              <ul>
+                <li><a href="saved-reviews.html">Save and find reviews</a></li>
+                <li><a href="phone-reading.html">Read on your phone</a></li>
+                <li><a href="personal-sync.html">Sync personal reports</a></li>
+              </ul>
+            </div>
+            <div class="docs-nav-group">
               <p class="docs-nav-label">Run and share</p>
               <ul>
                 <li><a href="viewer.html">Viewer</a></li>
@@ -156,8 +172,9 @@
           <a href="#phone">read them on a different device</a>.
         </p>
         <p>
-          <a href="#install">Install the skill</a> with Node.js 22.20.0 or newer
-          and npm, then <a href="#reports">try a report</a>. Already have an HTML
+          Choose a <a href="#plugins">Claude Code or Codex plugin</a> or
+          <a href="#install">install the skill directly</a>, then
+          <a href="#reports">try a report</a>. Already have an HTML
           file? <a href="publishing.html#publish">Publish it with the CLI</a>
           using Node.js 20 or newer. A source checkout and a global CLI
           installation are optional.
@@ -177,7 +194,35 @@
           before upgrading.
         </p>
 
-        <h2 id="install">Install the main skill</h2>
+        <h2 id="plugins">Install a Claude Code or Codex plugin</h2>
+        <p>
+          Run the commands for your agent on the machine where it works.
+          The <a href="https://github.com/deveshsangwan/html-inbox/tree/plugin-directory">HTML Inbox marketplace on GitHub</a>
+          bundles the main skill. If you already installed it with the skills CLI,
+          skip to <a href="#reports">your first report</a>.
+        </p>
+        <h3>Claude Code</h3>
+        <div class="command">
+          <code id="claude-command">claude plugin install html-inbox --marketplace deveshsangwan/html-inbox#plugin-directory</code>
+          <button class="copy-button" type="button" data-copy-target="claude-command" data-copy-status="claude-status" aria-label="Copy Claude Code install command" hidden>Copy</button>
+        </div>
+        <p class="copy-status" id="claude-status" aria-live="polite"></p>
+        <h3>Codex</h3>
+        <p>The first command adds the marketplace. Run it once.</p>
+        <div class="command">
+          <code id="codex-command">codex plugin marketplace add deveshsangwan/html-inbox@plugin-directory
+codex plugin add html-inbox@html-inbox-plugins</code>
+          <button class="copy-button" type="button" data-copy-target="codex-command" data-copy-status="codex-status" aria-label="Copy Codex install commands" hidden>Copy</button>
+        </div>
+        <p class="copy-status" id="codex-status" aria-live="polite"></p>
+        <p>
+          Start a new session after installation. Each plugin adds one skill.
+          Running HTML Inbox requires Node.js 20 or newer and npm for the
+          <a href="#first-use">CLI fallback</a>.
+        </p>
+
+        <h2 id="install">Install the skill directly</h2>
+        <p>As an alternative to the plugin, use the skills CLI with Node.js 22.20.0 or newer and npm.</p>
         <div class="command">
           <code id="skill-command">npx skills add deveshsangwan/html-inbox --skill html-inbox -g</code>
           <button
@@ -205,8 +250,9 @@
         <h2 id="reports">How do I find an agent’s report after the chat is gone?</h2>
         <p>
           Once the skill is loaded, try this in a Git repository with a few commits.
-          To invoke the skill directly, start the prompt with
-          <code>$html-inbox</code> in Codex or <code>/html-inbox</code> in Claude Code.
+          The plugin registers <code>html-inbox:html-inbox</code> in your agent’s skill list.
+          For a standalone skill, use <code>$html-inbox</code> in Codex or
+          <code>/html-inbox</code> in Claude Code.
         </p>
         <blockquote>
           Review the last five commits. Turn the main changes and risks into
@@ -220,6 +266,7 @@
           titles, types and filenames. If you remember a chart, move the pointer
           down a preview to skim the page. If the viewer has stopped, ask your
           agent to reopen the same library.
+          <a href="saved-reviews.html#reopen">Try the same lookup in a new Codex chat or Claude Code</a>.
         </p>
         <h2 id="worktrees">Will a report survive Git worktree removal?</h2>
         <p>
@@ -229,6 +276,7 @@
           <a href="html-compatibility.html">embed images and styles</a> and check
           the saved copy before removing the worktree. HTML Inbox only knows
           about pages you publish to it. It does not scan past chats or folders.
+          <a href="saved-reviews.html#worktree">Check a saved review before worktree cleanup</a>.
         </p>
         <h2 id="phone">How do I read a remote agent’s report on my phone?</h2>
         <p>
@@ -252,6 +300,7 @@
           You can separately <a href="named-inboxes.html#sync">sync personal reports
           from a Mac to a home server</a> over LAN or Tailscale.
           Open that destination inbox after delivery to see the received copy.
+          <a href="phone-reading.html">Walk through phone access with Claude Code</a>.
         </p>
 
         <h2 id="scope">Choose project scope and target agents</h2>
@@ -375,6 +424,24 @@ html-inbox viewer status --json</code></pre>
         </p>
 
         <h2 id="remote">Add the optional Cloudflare skill</h2>
+        <p>
+          Only install this for read-only Cloudflare Pages snapshots. The main skill
+          already covers live access over LAN and Tailscale. If you installed the main
+          plugin above, use the same agent’s command below.
+        </p>
+        <h3>Claude Code</h3>
+        <div class="command">
+          <code id="claude-remote-command">claude plugin install html-inbox-remote@html-inbox-plugins</code>
+          <button class="copy-button" type="button" data-copy-target="claude-remote-command" data-copy-status="claude-remote-status" aria-label="Copy Claude Code snapshot plugin command" hidden>Copy</button>
+        </div>
+        <p class="copy-status" id="claude-remote-status" aria-live="polite"></p>
+        <h3>Codex</h3>
+        <div class="command">
+          <code id="codex-remote-command">codex plugin add html-inbox-remote@html-inbox-plugins</code>
+          <button class="copy-button" type="button" data-copy-target="codex-remote-command" data-copy-status="codex-remote-status" aria-label="Copy Codex snapshot plugin command" hidden>Copy</button>
+        </div>
+        <p class="copy-status" id="codex-remote-status" aria-live="polite"></p>
+        <h3>Skills CLI</h3>
         <div class="docs-code">
           <pre role="region" tabindex="0" aria-label="Optional Cloudflare skill installation command"><code>npx skills add deveshsangwan/html-inbox --skill html-inbox-remote -g</code></pre>
         </div>
@@ -402,7 +469,7 @@ html-inbox viewer status --json</code></pre>
           shutdown and upgrade steps</a>. Publishing and process control stay
           in the CLI; original source files and existing static snapshots remain unchanged.
         </p>
-        <p>Update the global main skill by name:</p>
+        <p>Update plugins through your agent’s plugin manager. For a global skill installed with the skills CLI, run the following command.</p>
         <div class="docs-code">
           <pre role="region" tabindex="0" aria-label="Global main skill update command"><code>npx skills update html-inbox -g</code></pre>
         </div>
@@ -456,7 +523,8 @@ html-inbox viewer status --json</code></pre>
         <nav aria-label="On this page">
           <p class="docs-toc-label">On this page</p>
           <ul>
-            <li><a href="#install">Install the main skill</a></li>
+            <li><a href="#plugins">Claude Code and Codex plugins</a></li>
+            <li><a href="#install">Standalone skill</a></li>
             <li><a href="#reports">Save and find reports</a></li>
             <li><a href="#worktrees">Keep reports after cleanup</a></li>
             <li><a href="#phone">Read from a phone or Mac</a></li>

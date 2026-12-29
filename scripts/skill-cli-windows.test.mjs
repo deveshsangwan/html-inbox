@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runCommand } from "./skill-cli-fixtures.mjs";
+import { once } from "node:events";
+import { runCommand, spawnDiscoveryClient } from "./skill-cli-fixtures.mjs";
 
 const dispatcher = fileURLToPath(new URL("../skills/html-inbox/scripts/windows-cli.cjs", import.meta.url));
 
@@ -102,3 +103,19 @@ console.log(JSON.stringify({ args: process.argv.slice(2), home: process.env.HTML
 
   return { root, shim, marker };
 }
+
+test("Windows discovery passes an empty tools list through a command shim", { skip: process.platform !== "win32" }, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "discovery shim "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await writeFile(path.join(root, "record.cjs"), "console.log(JSON.stringify(process.argv.slice(2)))");
+  await writeFile(path.join(root, "claude.cmd"), '@echo off\r\n"%NODE_EXE%" "%~dp0record.cjs" %*\r\n');
+  const child = spawnDiscoveryClient("claude", { cwd: root, env: { PATH: root, NODE_EXE: process.execPath } });
+  let stdout = "";
+  child.stdout.setEncoding("utf8").on("data", text => { stdout += text; });
+  child.stdin.end();
+
+  const [code] = await once(child, "close");
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(stdout).slice(-3), ["--tools", "", "--no-session-persistence"]);
+});
