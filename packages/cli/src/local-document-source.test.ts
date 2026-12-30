@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { LocalDocumentBackend } from "./backend";
 import { LocalDocumentSource } from "./local-document-source";
 import { temporaryHome } from "./test-fixtures";
+import { renderHubIndex, renderIndex } from "./viewer-render";
 import { getInboxInstanceId } from "./viewer-records";
 
 test("source reads original metadata and bytes without changing files, directories, or permissions", async (t) => {
@@ -41,6 +42,20 @@ test("source reads original metadata and bytes without changing files, directori
         await chmod(directory, 0o700);
       }
     }
+  }
+});
+
+test("viewer and hub previews use the checked file size without changing serialized metadata", async (t) => {
+  const fixture = await sourceFixture(t);
+  const documents = await new LocalDocumentBackend(fixture.home).listDocuments();
+  const mounted = await new LocalDocumentSource(fixture).listDocuments();
+  const attribute = `data-preview-bytes="${fixture.originalBytes.length}"`;
+
+  assert.ok(renderIndex(documents, "").includes(attribute));
+  assert.ok(renderHubIndex([{ name: "demo", available: true, documents: mounted }], "", "").includes(attribute));
+
+  for (const rows of [documents, mounted]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(rows)), [fixture.metadata]);
   }
 });
 

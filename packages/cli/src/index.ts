@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 import { isRecord } from "./validation";
 import { USAGE } from "./cli-usage";
 import { VIEWER_OWNER_PREFLIGHT } from "./cli-entrypoints";
@@ -60,9 +61,12 @@ export function getCliVersion(): string {
 if (require.main === module) {
   const isDeletionWorker = process.argv.length === 3 && process.argv[2] === "__delete-document" &&
     typeof process.send === "function" && process.connected;
+  const isImageWorker = !isMainThread && process.argv[2] === "__preview-image";
   const execution = isDeletionWorker
     ? import("./document-deletion-worker.js").then(({ runDocumentDeletionWorker }) => runDocumentDeletionWorker())
-    : main();
+    : isImageWorker
+      ? import("./preview-image-worker.js").then(({ runPreviewImageWorker }) => runPreviewImageWorker())
+      : main();
 
   void execution.catch((error) => {
     const message = error instanceof Error ? error.message : String(error);

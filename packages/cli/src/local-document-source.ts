@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readBoundedFile } from "./bounded-file";
-import { type DocumentMetadata, type DocumentSource, type DocumentReadView, type StoredDocument, isSafeDocumentId, parseDocumentMetadata } from "./documents";
+import { withDocumentSize, type DocumentMetadata, type DocumentSource, type DocumentReadView, type StoredDocument, isSafeDocumentId, parseDocumentMetadata } from "./documents";
 import { checkCanonicalDirectory as checkDirectory, checkRegularFile, isOwnedRegularFile } from "./local-storage-checks";
 import { assertUuidV4 } from "./validation";
 import { withLocalDocumentReadView } from "./local-document-read-view";
@@ -183,7 +183,7 @@ export class LocalDocumentSource implements DocumentSource {
       throw error;
     }
 
-    await checkFile(path.join(this.documentDirectory(id), "index.html"), this.maximumDocumentBytes);
+    const original = await checkFile(path.join(this.documentDirectory(id), "index.html"), this.maximumDocumentBytes);
     const bytes = await readSourceFile(path.join(this.documentDirectory(id), "metadata.json"), 64 * 1024);
     const metadata = parseDocumentMetadata(JSON.parse(bytes.toString("utf8")));
 
@@ -191,7 +191,7 @@ export class LocalDocumentSource implements DocumentSource {
       throw new Error("Source metadata identity does not match its directory");
     }
 
-    return metadata;
+    return withDocumentSize(metadata, original.size);
   }
 
   private documentDirectory(id: string): string {

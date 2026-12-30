@@ -5,7 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { TextDecoder } from "node:util";
 import { readBoundedFile } from "./bounded-file";
-import { parseDocumentMetadata, type DocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
+import { withDocumentSize, parseDocumentMetadata, type DocumentMetadata, type PublishInput, type StoredDocument, type DeleteResult, type DocumentReadView } from "./documents";
 import { withDocumentReadView } from "./document-read-view";
 import { validateHtml } from "./html-validation";
 import { readInboxIdentity } from "./inbox-home";
@@ -1149,7 +1149,7 @@ export class ManagedSyncStore {
       }
 
       if (isVisible(record) && await this.bodyAvailable(record)) {
-        documents.push(readerMetadata(record, ledger.inboxId));
+        documents.push(withDocumentSize(readerMetadata(record, ledger.inboxId), record.byteLength));
       }
     }
 

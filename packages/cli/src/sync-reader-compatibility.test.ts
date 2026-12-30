@@ -135,6 +135,7 @@ test("managed backend and read-only source preserve originals, canonical collisi
   assert.match(formatDocumentTable(documents), /detached/);
 
   for (const [metadata, bytes] of [[fixture.original, originalBytes], [fixture.attachedRow, importedBytes], [fixture.detachedRow, detachedBytes]] as const) {
+    assert.equal(documents.find((row) => row.id === metadata.id)?.originalByteLength, bytes.length);
     assert.deepEqual(parseDocumentMetadata(metadata), metadata);
     for (const source of [fixture.backend, fixture.source]) {
       assert.deepEqual(await source.getDocumentMetadata(metadata.id), metadata);

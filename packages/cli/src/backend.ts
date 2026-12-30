@@ -3,7 +3,7 @@ import { lstat, readFile, readdir, realpath, rename, rm } from "node:fs/promises
 import { homedir } from "node:os";
 import path from "node:path";
 import { ManagedSyncStore } from "./sync-store";
-import { parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, DeleteResult, DocumentBackend, DocumentMetadata, isSafeDocumentId, PublishInput, StoredDocument, type DocumentReadView } from "./documents";
+import { withDocumentSize, parseDocumentMetadata, DOCUMENT_SCHEMA_VERSION, DeleteResult, DocumentBackend, DocumentMetadata, isSafeDocumentId, PublishInput, StoredDocument, type DocumentReadView } from "./documents";
 import { withLocalDocumentReadView } from "./local-document-read-view";
 import { deleteStoredDocument } from "./document-deletion";
 import {
@@ -238,6 +238,7 @@ export class LocalDocumentBackend implements DocumentBackend {
       return null;
     }
 
+    let originalByteLength: number;
     let metadataBytes: string;
     try {
       const state = await this.hardenDocument(id);
@@ -248,6 +249,7 @@ export class LocalDocumentBackend implements DocumentBackend {
         this.warnCorrupt(id, new Error("document files are incomplete"));
         return null;
       }
+      originalByteLength = state.size;
       metadataBytes = await readFile(path.join(this.documentDir(id), "metadata.json"), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -261,7 +263,9 @@ export class LocalDocumentBackend implements DocumentBackend {
       throw error;
     }
 
-    return this.parseMetadata(id, metadataBytes);
+    const metadata = this.parseMetadata(id, metadataBytes);
+
+    return metadata && withDocumentSize(metadata, originalByteLength);
   }
 
   private parseMetadata(id: string, metadataBytes: string): DocumentMetadata | null {
@@ -289,7 +293,7 @@ export class LocalDocumentBackend implements DocumentBackend {
     await ensurePrivateDirectory(this.trashDir());
   }
 
-  private async hardenDocument(id: string): Promise<"complete" | "incomplete" | "missing"> {
+  private async hardenDocument(id: string) {
     if (!isSafeDocumentId(id)) {
       return "missing";
     }
@@ -309,12 +313,13 @@ export class LocalDocumentBackend implements DocumentBackend {
         hardenPrivateFile(path.join(documentDir, "index.html")),
         hardenPrivateFile(path.join(documentDir, "metadata.json")),
       ];
-      await Promise.all(hardening).catch(async (error: unknown) => {
+      const [original] = await Promise.all(hardening).catch(async (error: unknown) => {
         // A failed sibling must finish before its listing read slot is reused.
         await Promise.allSettled(hardening);
         throw error;
       });
-      return "complete";
+
+      return original;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return "incomplete";

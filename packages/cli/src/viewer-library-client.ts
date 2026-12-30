@@ -11,6 +11,7 @@ export function initializeLibraryView(): void {
   const sizes = ["list", "small", "medium", "large"];
   const sizeLabels = ["List", "Small previews", "Medium previews", "Large previews"];
   const maximumLoadingPreviews = 4;
+  const maximumLoadingLargePreviews = 2;
   const previewWidth = 960;
   const settlingTime = 500;
 
@@ -300,11 +301,61 @@ export function initializeLibraryView(): void {
     });
   }
 
+  function isLargePreview(preview: HTMLElement) {
+    return Number(preview.dataset.previewBytes) >= 1024 * 1024;
+  }
+
+  function createRetention(unload: (preview: HTMLElement) => void) {
+    const timers = new Map<HTMLElement, number>();
+    const recent = new Set<HTMLElement>();
+    const nearby = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (target instanceof HTMLElement && !isIntersecting && recent.has(target)) {
+          discard(target);
+        }
+      }
+    }, { rootMargin: "200% 0px" });
+
+    const release = (preview: HTMLElement) => {
+      window.clearTimeout(timers.get(preview));
+      timers.delete(preview);
+      recent.delete(preview);
+      nearby.unobserve(preview);
+    };
+
+    const discard = (preview: HTMLElement) => {
+      release(preview);
+      unload(preview);
+    };
+
+    const retain = (preview: HTMLElement) => {
+      // Going back can briefly show the top before the reader's place is restored.
+      timers.set(preview, window.setTimeout(() => {
+        if (isLargePreview(preview)) {
+          discard(preview);
+          return;
+        }
+
+        // Reversing direction can reuse a few nearby frames without caching private HTML on disk.
+        recent.add(preview);
+        nearby.observe(preview);
+        timers.set(preview, window.setTimeout(() => discard(preview), 15_000));
+
+        const oldest = recent.values().next().value;
+
+        if (recent.size > 6 && oldest) {
+          discard(oldest);
+        }
+      }, 1000));
+    };
+
+    return { retain, release };
+  }
+
   function initializePreviews(list: HTMLElement) {
     const previews = Array.from(list.querySelectorAll<HTMLElement>(".doc__preview"));
     const waiting = new Set<HTMLElement>();
-    const loading = new Set<HTMLIFrameElement>();
-    const leaving = new Map<HTMLElement, number>();
+    const loading = new Map<HTMLElement, HTMLIFrameElement>();
     let openingTimer: number | undefined;
 
     const send = (preview: HTMLElement, message: { theme?: string; position?: number }) => {
@@ -313,13 +364,32 @@ export function initializeLibraryView(): void {
     };
 
     const loadNext = () => {
-      if (openingTimer !== undefined) {
+      if (openingTimer !== undefined || loading.size >= maximumLoadingPreviews || waiting.size === 0) {
         return;
       }
 
-      for (const preview of waiting) {
+      // A jump can put several offscreen rows ahead of the visible cards in DOM order.
+      // Read all positions before appending frames to avoid interleaving layout and writes.
+      const candidates = Array.from(waiting, (preview) => {
+        const { top, bottom } = preview.getBoundingClientRect();
+
+        return { preview, distance: Math.max(0, top - window.innerHeight, -bottom) };
+      });
+      candidates.sort((a, b) => a.distance - b.distance);
+      let largeCount = Array.from(loading.keys()).filter(isLargePreview).length;
+
+      for (const { preview } of candidates) {
         if (loading.size >= maximumLoadingPreviews) {
           return;
+        }
+
+        // Leave room for small pages even when the whole first row is large.
+        if (isLargePreview(preview)) {
+          if (largeCount >= maximumLoadingLargePreviews) {
+            continue;
+          }
+
+          largeCount++;
         }
 
         waiting.delete(preview);
@@ -330,52 +400,55 @@ export function initializeLibraryView(): void {
         // Set the address before attaching so loading adds no history entry.
         frame.src = preview.dataset.previewSrc ?? "";
         frame.addEventListener("load", () => {
-          loading.delete(frame);
+          if (loading.get(preview) !== frame) {
+            return;
+          }
+
+          loading.delete(preview);
           preview.dataset.loaded = "";
           send(preview, { theme: root.dataset.theme });
           loadNext();
         }, { once: true });
 
-        loading.add(frame);
+        loading.set(preview, frame);
         preview.append(frame);
       }
     };
 
     const unload = (preview: HTMLElement) => {
       waiting.delete(preview);
-      const frame = preview.querySelector("iframe");
-
-      if (frame) {
-        loading.delete(frame);
-        frame.remove();
-        delete preview.dataset.loaded;
-      }
+      loading.delete(preview);
+      preview.querySelector("iframe")?.remove();
+      delete preview.dataset.loaded;
     };
 
+    const retention = createRetention(unload);
     const visibility = new IntersectionObserver((entries) => {
       entries.forEach(({ target, isIntersecting }) => {
         if (!(target instanceof HTMLElement)) {
           return;
         }
 
-        window.clearTimeout(leaving.get(target));
-        leaving.delete(target);
+        retention.release(target);
 
-        if (!isIntersecting) {
-          waiting.delete(target);
-          // Going back can show the top of the page for a moment before the reader's
-          // place, which must not cost the previews that are already loaded there.
-          leaving.set(target, window.setTimeout(() => {
-            leaving.delete(target);
-            unload(target);
-            loadNext();
-          }, 1000));
-        } else if (!target.querySelector("iframe")) {
-          waiting.add(target);
+        if (isIntersecting) {
+          if (!target.querySelector("iframe")) {
+            waiting.add(target);
+          }
+
+          return;
+        }
+
+        waiting.delete(target);
+
+        if (loading.has(target)) {
+          unload(target);
+        } else if (target.hasAttribute("data-loaded")) {
+          retention.retain(target);
         }
       });
       loadNext();
-    }, { rootMargin: "50% 0px" });
+    }, { rootMargin: "150% 0px" });
     previews.forEach((preview) => visibility.observe(preview));
 
     const resumeLoading = () => {
@@ -395,14 +468,10 @@ export function initializeLibraryView(): void {
       // timer covers a document that never opens.
       window.clearTimeout(openingTimer);
       openingTimer = window.setTimeout(resumeLoading, 5000);
-      loading.forEach((frame) => {
-        const preview = frame.closest<HTMLElement>(".doc__preview");
-
-        if (preview) {
-          unload(preview);
-          waiting.add(preview);
-        }
-      });
+      for (const preview of loading.keys()) {
+        unload(preview);
+        waiting.add(preview);
+      }
     });
     window.addEventListener("pageshow", (event) => {
       if (event.persisted) {
@@ -476,14 +545,19 @@ export function initializeLibraryView(): void {
       const isSearch = list.hasAttribute("data-searching");
       const entries = rows
         .filter((row) => !isSearch || !row.hidden)
-        .map((row) => ({
-          key: row.dataset.documentKey,
-          title: row.querySelector(".doc__title")?.textContent,
-          path: row.querySelector(".doc__title")?.getAttribute("href"),
-          preview: row.querySelector<HTMLElement>(".doc__preview")?.dataset.previewSrc,
-          canSkim: row.querySelector<HTMLElement>(".doc__preview")?.dataset.skimmable !== undefined,
-          isEarlier: !isSearch && row.dataset.earlier !== undefined,
-        }));
+        .map((row) => {
+          const preview = row.querySelector<HTMLElement>(".doc__preview")?.dataset;
+
+          return {
+            key: row.dataset.documentKey,
+            title: row.querySelector(".doc__title")?.textContent,
+            path: row.querySelector(".doc__title")?.getAttribute("href"),
+            preview: preview?.previewSrc,
+            previewBytes: preview?.previewBytes,
+            canSkim: preview?.skimmable !== undefined,
+            isEarlier: !isSearch && row.dataset.earlier !== undefined,
+          };
+        });
 
       const row = link.closest<HTMLElement>(".doc");
       const openedFrom = {
@@ -798,6 +872,7 @@ export function initializeLibraryView(): void {
     title: string;
     path: string;
     preview: string;
+    previewBytes?: string;
     canSkim: boolean;
     isEarlier: boolean;
   } {
@@ -808,7 +883,9 @@ export function initializeLibraryView(): void {
     const entry = new Map(Object.entries(value));
     const hasLocalPaths = ["path", "preview"].every((name) => /^\/(?!\/)/.test(String(entry.get(name))));
 
-    return hasLocalPaths && typeof entry.get("key") === "string" && typeof entry.get("title") === "string";
+    const hasValidSize = !entry.has("previewBytes") || typeof entry.get("previewBytes") === "string";
+
+    return hasLocalPaths && hasValidSize && typeof entry.get("key") === "string" && typeof entry.get("title") === "string";
   }
 
   function initializeFilmstrip(openDocument: string) {
@@ -852,6 +929,10 @@ export function initializeLibraryView(): void {
       link.setAttribute("aria-label", entry.title);
       preview.className = "doc__preview";
       preview.dataset.previewSrc = entry.preview;
+
+      if (entry.previewBytes !== undefined) {
+        preview.dataset.previewBytes = entry.previewBytes;
+      }
 
       if (entry.canSkim) {
         preview.dataset.skimmable = "";

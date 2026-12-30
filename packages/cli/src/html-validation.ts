@@ -332,7 +332,7 @@ interface HtmlTag {
   attributes: HtmlAttribute[];
 }
 
-function* elements(root: DefaultTreeAdapterMap["node"]): Generator<DefaultTreeAdapterMap["element"]> {
+export function* elements(root: DefaultTreeAdapterMap["node"]): Generator<DefaultTreeAdapterMap["element"]> {
   const pending = [root];
 
   while (pending.length > 0) {
