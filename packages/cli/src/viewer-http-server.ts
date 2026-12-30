@@ -1,6 +1,8 @@
 import { assertManagedLifecycle } from "./sync-lifecycle";
 import http, { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
+import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
 import { type DocumentSource, isSafeDocumentId } from "./documents";
 import { extractDocumentCopyContent } from "./document-copy";
 import { createDocumentPreview, PREVIEW_CSP } from "./document-preview";
@@ -23,6 +25,7 @@ import {
 } from "./viewer-network";
 import type { DocumentDeleter } from "./document-deletion";
 import { createViewerDocumentDeletion, hasSingleHeader } from "./viewer-document-deletion";
+import { hasErrorCode } from "./viewer-records";
 
 export interface ViewerControlHealth {
   capabilities?: { managedLedgerSchemas: number[]; dynamicFormatSwitch: boolean };
@@ -248,6 +251,8 @@ async function routeReaderRequest(
 
   if (url.pathname === "/") {
     const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+    const csp = deletion ? LIVE_SHELL_CSP : SHELL_CSP;
+
     if ("mounts" in reader) {
       const sources = await Promise.all(reader.mounts.map(async ({ name, source }) => {
         try {
@@ -259,13 +264,17 @@ async function routeReaderRequest(
           return { name, available: false, documents: [] };
         }
       }));
-      sendLibrary(response, renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+      const listing = renderHubIndex(sources, query, url.searchParams.get("inbox") ?? "", reader.renderOptions);
+      await sendLibraryHtml(response, listing, csp, "listing");
+
       return;
     }
 
     const preferences = await readViewerPreferences(reader.preferencesHome);
     const renderOptions = { ...reader.renderOptions, ...preferences };
-    sendLibrary(response, renderIndex(await reader.source.listDocuments(), query, renderOptions), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
+    const listing = renderIndex(await reader.source.listDocuments(), query, renderOptions);
+    await sendLibraryHtml(response, listing, csp, "listing");
+
     return;
   }
 
@@ -284,6 +293,11 @@ async function routeReaderRequest(
   try {
     if (resource) {
       const document = await source.getDocument(id);
+
+      if (response.destroyed) {
+        return;
+      }
+
       if (!document) {
         sendText(response, 404, "Not Found");
         return;
@@ -292,7 +306,8 @@ async function routeReaderRequest(
       if (resource === "/copy.json") {
         sendJson(response, extractDocumentCopyContent(document.originalBytes));
       } else if (resource === "/preview") {
-        sendHtml(response, createDocumentPreview(document.originalBytes), PREVIEW_CSP);
+        const preview = await createDocumentPreview(document.originalBytes);
+        await sendLibraryHtml(response, preview, PREVIEW_CSP, "preview");
       } else {
         sendHtml(response, document.originalBytes, DOCUMENT_CSP);
       }
@@ -317,7 +332,7 @@ async function routeReaderRequest(
       } : {}),
     }), deletion ? LIVE_SHELL_CSP : SHELL_CSP);
   } catch (error) {
-    if (!("mounts" in reader)) {
+    if (response.headersSent || !("mounts" in reader)) {
       throw error;
     }
 
@@ -444,17 +459,70 @@ function sendHtml(response: ServerResponse, body: string | Buffer, csp: string):
   response.end(body);
 }
 
-// Safari never keeps a no-store HTTPS page in memory, so going back to the library
-// would load it again. Only the listing is relaxed, documents stay uncached.
-function sendLibrary(response: ServerResponse, body: string, csp: string): void {
+function selectEncoding(header: string, size: number, canCompress: boolean) {
+  const weights = new Map<string, number>();
+
+  for (const entry of header.toLowerCase().split(",")) {
+    const match = /^(gzip|identity|\*)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/.exec(entry.trim());
+
+    if (match) {
+      weights.set(match[1], Number(match[2] ?? 1));
+    }
+  }
+
+  const wildcard = weights.get("*");
+  const gzip = canCompress ? weights.get("gzip") ?? wildcard ?? 0 : 0;
+  const identity = weights.get("identity") ?? (wildcard === 0 ? 0 : undefined);
+
+  if (identity === 0) {
+    return gzip > 0 ? "gzip" : undefined;
+  }
+
+  return size >= 2048 && gzip > 0 && gzip >= (identity ?? 0) ? "gzip" : "identity";
+}
+
+async function sendLibraryHtml(response: ServerResponse, body: string | Buffer, csp: string, kind: "listing" | "preview") {
+  if (response.destroyed) {
+    return;
+  }
+
+  // Filtered listings can reflect query values alongside the deletion token.
+  const request = response.req;
+  const canCompress = kind === "preview" || !request.url?.includes("?");
+  const encoding = selectEncoding(request.headers["accept-encoding"] ?? "", Buffer.byteLength(body), canCompress);
+  response.setHeader("Vary", "Accept-Encoding");
+
+  if (!encoding) {
+    response.writeHead(406, securityHeaders({}));
+    response.end();
+
+    return;
+  }
+
+  // Safari needs the relaxed listing policy for Back navigation. Previews stay uncached.
   response.writeHead(200, {
     ...securityHeaders({
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": csp,
     }),
-    "Cache-Control": "private, no-cache",
+    "Cache-Control": kind === "listing" ? "private, no-cache" : "no-store",
+    ...(encoding === "gzip" ? { "Content-Encoding": "gzip" } : {}),
   });
-  response.end(body);
+
+  if (request.method === "HEAD" || encoding === "identity") {
+    response.end(request.method === "HEAD" ? undefined : body);
+
+    return;
+  }
+
+  // Stream compressed chunks as they become available and stop when a frame leaves.
+  try {
+    await pipeline([body], createGzip({ level: 3 }), response);
+  } catch (error) {
+    if (!hasErrorCode(error, "ERR_STREAM_PREMATURE_CLOSE") && !hasErrorCode(error, "ECONNRESET")) {
+      throw error;
+    }
+  }
 }
 
 function sendJson(response: ServerResponse, body: unknown): void {

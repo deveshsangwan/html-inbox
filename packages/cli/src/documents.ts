@@ -30,6 +30,13 @@ export interface DocumentOrigin {
 
 export interface DocumentMetadata extends OriginalDocumentMetadata {
   origin?: DocumentOrigin;
+  readonly originalByteLength?: number;
+}
+
+// Size comes from the read-time file check or ledger. Keep it out of persisted
+// metadata, signed projections, and the CLI's JSON output.
+export function withDocumentSize(metadata: DocumentMetadata, byteLength: number): DocumentMetadata {
+  return Object.defineProperty(metadata, "originalByteLength", { value: byteLength });
 }
 
 export interface PublishInput {

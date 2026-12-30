@@ -42,7 +42,8 @@
     "bundle",
     "README.md",
     "LICENSE",
-    "BARLOW-LICENSE.txt"
+    "BARLOW-LICENSE.txt",
+    "PNGJS-LICENSE.txt"
   ],
   "publishConfig": {
     "access": "public",

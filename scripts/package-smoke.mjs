@@ -15,6 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { PNG } from "pngjs";
 import { readResolution, runResolvedCli } from "./skill-cli-fixtures.mjs";
 import { superviseFixtureChild } from "./fixture-child.mjs";
 import { createPackageTailscaleFixture } from "./package-tailscale-fixture.mjs";
@@ -176,6 +177,7 @@ Module._load = function (request, ...args) {
   });
 
   await assert.rejects(runInstalledCli(["__delete-document"]), /Unknown command/);
+  await assert.rejects(runInstalledCli(["__preview-image"]), /Unknown command/);
   await assert.rejects(runInstalledCli(["--internal-viewer-owner-preflight"]), /requires one bounded input/);
   await assert.rejects(runInstalledCli(["--internal-viewer-owner-preflight", "x".repeat(8193)]), /input is too large/);
 
@@ -248,6 +250,33 @@ Module._load = function (request, ...args) {
   assert.deepEqual(JSON.parse((await runInstalledCli(["list", "--json"])).stdout), []);
   assert.deepEqual(await readFile(sourcePath), originalHtml);
   assert.deepEqual(await readFile(path.join(snapshotInbox, "documents", documentId, "content", "index.html")), originalHtml);
+
+  // A missing worker chunk silently falls back to the original PNG. Exercise
+  // the installed worker so a successful HTTP response alone cannot mask it.
+  const picture = new PNG({ width: 800, height: 100 });
+  picture.data.fill(255);
+  const png = PNG.sync.write(picture, { deflateLevel: 0 }).toString("base64");
+  const imageHtml = `<!doctype html><html><body><img src="data:image/png;base64,${png}"></body></html>`;
+  const imagePath = path.join(consumerRoot, "image.html");
+  await writeFile(imagePath, imageHtml);
+  const imageUrl = new URL((await runInstalledCli(["publish", imagePath, "--title", "Large PNG", "--type", "report"])).stdout.trim());
+  const imageDeadline = AbortSignal.timeout(10_000);
+
+  // The cold request may return the original while a slower machine finishes resizing.
+  for (;;) {
+    const preview = await fetch(`${imageUrl.href}/preview`, { signal: imageDeadline });
+    assert.equal(preview.status, 200);
+    const markup = await preview.text();
+
+    if (markup.includes("data:image/svg+xml,") && markup.length < imageHtml.length / 2) {
+      break;
+    }
+
+    await delay(100, undefined, { signal: imageDeadline });
+  }
+
+  assert.equal(await (await fetch(`${imageUrl.href}/content`, { signal: AbortSignal.timeout(3000) })).text(), imageHtml);
+  await deleteThroughViewer(viewer.origin, imageUrl);
 
   const stopped = await runInstalledCli(["viewer", "stop", "--json"]);
   assert.equal(JSON.parse(stopped.stdout).state, "stopped");

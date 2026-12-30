@@ -28,7 +28,7 @@ export async function hardenPrivateDirectory(
   await chmod(directoryPath, PRIVATE_DIRECTORY_MODE);
 }
 
-export async function hardenPrivateFile(filePath: string): Promise<void> {
+export async function hardenPrivateFile(filePath: string) {
   const fileStat = await lstat(filePath);
   if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
     throw new ManagedStorageError(
@@ -36,6 +36,8 @@ export async function hardenPrivateFile(filePath: string): Promise<void> {
     );
   }
   await chmod(filePath, PRIVATE_FILE_MODE);
+
+  return fileStat;
 }
 
 export async function writePrivateFile(

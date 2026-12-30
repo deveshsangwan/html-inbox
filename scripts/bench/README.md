@@ -1,5 +1,7 @@
 # Resource measurements
 
+For the standalone Chromium benchmark, see [Library preview scrolling](preview-scroll.md).
+
 This prerequisite for #89 changes no production behavior and claims no speedup. Use Linux 5.3 or newer, Python 3.9 or newer (for `pidfd_open`) and OpenSSL. Build tools use Node 24; select the measured runtime separately with `--node`. Engine requirements stay unchanged.
 
 The [qualification index](evidence/README.md) links the [complete Node 20 and 24 reports](evidence/bc5ffe0/README.md) and their reproduction commands.

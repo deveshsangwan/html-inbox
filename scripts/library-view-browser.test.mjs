@@ -184,6 +184,7 @@ test("the reader offers the documents around the one opened from the library", {
   await strip.waitFor();
   assert.equal(await strip.locator("[aria-current]").getAttribute("title"), "Release notes");
   assert.equal(await strip.locator(".filmstrip__frames > a").count(), 2);
+  assert.equal(await strip.locator(".doc__preview[data-preview-bytes]").count(), 2);
 
   await strip.getByRole("link", { name: "Next Status report" }).click();
   await page.waitForURL(`**/documents/${documents[1].id}`);
@@ -567,6 +568,40 @@ test("previews keep the rendering mode of their document", { timeout: 30_000 }, 
       assert.equal(await page.evaluate(() => document.compatMode), mode, `${resource} of document ${index}`);
     }
   }
+});
+
+test("a jump frees occupied preview slots and loads the visible cards first", { timeout: 30_000 }, async (t) => {
+  const largePage = `<!doctype html><h1>Large report</h1><!--${"x".repeat(1024 * 1024)}-->`;
+  const { page, inboxUrl } = await createBrowserFixture(t, "local", async (backend) => {
+    const documents = [];
+
+    for (let index = 0; index < 48; index += 1) {
+      const html = index >= 44 ? largePage : "<!doctype html><h1>Page</h1>";
+      documents.push(await publishBrowserDocument(backend, `Report ${index}`, "report.html", html));
+    }
+
+    return documents;
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // Hold every request so only cancellation can make room for the next screen.
+  const largeFrames = `.doc__preview[data-preview-bytes="${Buffer.byteLength(largePage)}"] iframe`;
+  await page.route("**/preview", () => {});
+  await page.goto(inboxUrl, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.querySelectorAll(".doc__preview iframe").length >= 4);
+  assert.equal(await page.locator(".doc__preview iframe").count(), 4);
+  assert.equal(await page.locator(largeFrames).count(), 2);
+
+  await page.locator(".doc__preview").nth(32).evaluate((card) => card.scrollIntoView({ block: "center" }));
+  await page.waitForFunction((selector) =>
+    !document.querySelector(selector) && document.querySelectorAll(".doc__preview iframe").length >= 4, largeFrames);
+
+  const cards = await page.locator(".doc__preview:has(iframe)").evaluateAll((elements) => elements.map((card) => {
+    const { top, bottom } = card.getBoundingClientRect();
+
+    return bottom > 0 && top < innerHeight;
+  }));
+  assert.deepEqual(cards, [true, true, true, true]);
 });
 
 test("a long library loads only the previews near the screen", { timeout: 60_000 }, async (t) => {

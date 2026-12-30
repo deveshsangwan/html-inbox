@@ -4,6 +4,7 @@ All notable changes to HTML Inbox will be documented here.
 
 ## Unreleased
 
+- Load visible previews first and briefly keep nearby ones ready when scrolling back. Live viewers and hubs compress previews, omit blocked inline media and shrink eligible large PNGs. Opened documents keep their original bytes.
 - Add a favicon and home screen icon to live inboxes, shared hubs and report tabs. New static exports embed the favicon without adding a file.
 
 ## 0.7.3 - 2026-12-26

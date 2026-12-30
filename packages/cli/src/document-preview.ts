@@ -1,10 +1,23 @@
 import { createHash } from "node:crypto";
+import { previewMediaEdits } from "./preview-media";
 
 // Runs inside the opaque-origin preview frame. It must stay self-contained
 // because its source text is added to the served document.
 function controlPreview(): void {
   const root = document.documentElement;
   let supportsBothThemes: boolean | undefined;
+  let deferredLayout: CSSStyleSheet | undefined;
+
+  // Leave the first screen alone. Beyond it, let the browser skip layout of
+  // offscreen prose and list items until the reader asks to skim the document.
+  if ("adoptedStyleSheets" in document && CSS.supports("content-visibility", "auto")) {
+    deferredLayout = new CSSStyleSheet();
+    deferredLayout.replaceSync(`:where(ul > li, ol > li, p):where(:nth-child(n+65)) {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 4em;
+    }`);
+    document.adoptedStyleSheets = [deferredLayout];
+  }
 
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent || event.data?.type !== "html-inbox:preview") {
@@ -22,6 +35,12 @@ function controlPreview(): void {
     }
 
     if (typeof position === "number" && position >= 0 && position <= 1) {
+      // Skimming needs the true scroll height, including the very last item.
+      if (deferredLayout) {
+        deferredLayout.disabled = true;
+        deferredLayout = undefined;
+      }
+
       const scroller = document.scrollingElement ?? root;
       scroller.scrollTo({ top: (scroller.scrollHeight - window.innerHeight) * position, behavior: "instant" });
     }
@@ -37,17 +56,25 @@ export const PREVIEW_CSP = `sandbox allow-scripts; default-src 'none'; script-sr
 
 const PREVIEW_ELEMENT = Buffer.from(`<script>${PREVIEW_SCRIPT}</script>`, "utf8");
 
-export function createDocumentPreview(originalBytes: Buffer): Buffer {
-  const position = findDoctypeEnd(originalBytes);
+export async function createDocumentPreview(originalBytes: Buffer): Promise<Buffer> {
+  // Latin-1 keeps both doctype and media offsets aligned with the original bytes.
+  const text = originalBytes.toString("latin1");
+  let position = findDoctypeEnd(text);
+  const parts = [originalBytes.subarray(0, position), PREVIEW_ELEMENT];
 
-  return Buffer.concat([originalBytes.subarray(0, position), PREVIEW_ELEMENT, originalBytes.subarray(position)]);
+  for (const edit of await previewMediaEdits(text)) {
+    parts.push(originalBytes.subarray(position, edit.start), edit.replacement);
+    position = edit.end;
+  }
+
+  parts.push(originalBytes.subarray(position));
+
+  return Buffer.concat(parts);
 }
 
 // Unclosed markup could swallow a script at the end of a document, and one
 // ahead of the doctype would switch the page to quirks mode.
-function findDoctypeEnd(bytes: Buffer): number {
-  // Latin-1 keeps one character per byte, so match positions are byte offsets.
-  const text = bytes.toString("latin1");
+function findDoctypeEnd(text: string): number {
   // Browsers also read "<?...>" and unknown "<!...>" declarations as comments.
   const spaceOrComment = /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>|<!(?!--|doctype)[^>]*>/iy;
   const doctype = /<!doctype[^>]*>/iy;

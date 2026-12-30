@@ -59,6 +59,12 @@ export function renderHubIndex(
   return renderLibrary(documents.filter((document) => !inbox || document.inboxName === inbox), query, options, { sources, inbox });
 }
 
+function previewSizeAttribute(metadata: DocumentMetadata): string {
+  const bytes = metadata.originalByteLength ?? metadata.origin?.byteLength;
+
+  return typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0 ? ` data-preview-bytes="${bytes}"` : "";
+}
+
 function renderLibrary(
   allDocuments: LibraryDocument[],
   query: string,
@@ -139,7 +145,7 @@ function renderLibrary(
                   .join(" ")
                   .toLowerCase(),
               )}">
-                <div class="doc__preview" aria-hidden="true" data-preview-src="${escapeHtml(document.documentPath.replace(/\/$/, "") + previewResource)}"${basePath ? "" : " data-skimmable"}></div>
+                <div class="doc__preview" aria-hidden="true" data-preview-src="${escapeHtml(document.documentPath.replace(/\/$/, "") + previewResource)}"${previewSizeAttribute(document.metadata)}${basePath ? "" : " data-skimmable"}></div>
                 <a class="doc__title" href="${escapeHtml(document.documentPath)}">${escapeHtml(document.metadata.title)}${document.inboxName ? ` <span class="inbox-badge">${escapeHtml(document.inboxName)}</span>` : ""}</a>
                 <div class="doc__meta">
                   <time class="document-date" datetime="${escapeHtml(document.metadata.createdAt)}" data-local-date>${escapeHtml(formatDate(document.metadata.createdAt))}</time>
